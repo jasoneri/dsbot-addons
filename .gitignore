@@ -1,0 +1,22 @@
+.DS_Store
+node_modules/
+__pycache__/
+*.pyc
+*.log
+*.mov
+*.mp4
+*.webm
+*.bak-*
+
+# Demo images are release assets, including when a global ignore covers media.
+
+# Local test and validation artifacts are not release sources.
+**/ui-verify/
+**/devui-*
+**/verify/
+**/fixtures/
+**/*gate*.sh
+
+# Local agent working material is kept outside the tracked source tree.
+/.trellis/
+/.zcode/

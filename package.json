@@ -1,0 +1,15 @@
+{
+  "name": "dsbot-addons",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build-client.mjs --all",
+    "check": "node scripts/build-client.mjs --all --check",
+    "test": "node --test test/*.test.mjs"
+  }
+}
