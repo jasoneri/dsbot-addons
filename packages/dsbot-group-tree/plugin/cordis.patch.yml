@@ -1,0 +1,12 @@
+# Register the host plugin with paths derived from the active DSH profile.
+#
+# HTTP routes use ctx.connection.fetch.register so the host authenticates every
+# request before dispatch. The browser client is exposed through package.json's
+# exports["./client"] and dsh.client declarations. Both persistent paths remain
+# under the profile's bot directory; no process-home fallback is used.
+- insert:
+    - id: dsbot-group-tree
+      name: dsbot-group-tree
+      config:
+        memoryRoot: !!js "ctx.get('profileContext').home + '/bot/memory'"
+        dbPath: !!js "ctx.get('profileContext').home + '/bot/dsbot-group-tree.sqlite'"
