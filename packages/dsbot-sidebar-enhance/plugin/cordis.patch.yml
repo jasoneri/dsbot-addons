@@ -1,0 +1,17 @@
+# Sidebar enhancements for the collapsed and expanded DSH Web sidebar.
+#
+# Browser behavior is shipped through exports["./client"] and discovered from
+# package.json's dsh.client declaration. The host exposes GET and PUT on
+# /api/dsbot-sidebar-enhance/section-colors through
+# ctx.connection.fetch.register. That channel applies the host's admit()
+# cookie authentication before dispatch; a bare webServer route would not.
+#
+# The host stores the twelve-color palette in the profile-owned dataPath below.
+# The host section.color field accepts only its five named colors, so it cannot
+# represent this palette. This file is separate from state.json and other
+# plugin data.
+- insert:
+    - id: dsbot-sidebar-enhance
+      name: dsbot-sidebar-enhance
+      config:
+        dataPath: !!js "ctx.get('profileContext').home + '/data/dsbot-sidebar-enhance/section-colors.json'"
