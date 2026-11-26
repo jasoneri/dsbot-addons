@@ -1,0 +1,16 @@
+# dsbot-todolist: sidebar todolist with plugin-owned JSON storage.
+#
+# One roster row. The Host half registers the exact Fetch route
+# /api/dsbot-todolist/todos (GET|PUT) through
+# ctx.connection.fetch.register (never a bare webServer.register: those have
+# no admit() cookie gate). The browser half ships via exports["./client"]
+# and is discovered through package.json's dsh.client declaration.
+#
+# dataPath must be derived from the active profile home. The plugin owns only
+# data/dsbot-todolist/todos.json and its scoped files; host state and shared
+# memory files are never used as fallbacks.
+- insert:
+    - id: dsbot-todolist
+      name: dsbot-todolist
+      config:
+        dataPath: !!js "ctx.get('profileContext').home + '/data/dsbot-todolist/todos.json'"
