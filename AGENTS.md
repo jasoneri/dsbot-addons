@@ -1,0 +1,10 @@
+# AGENTS.md
+
+- This repository contains three independently installable DSH Web user-layer plugins for ds-bot. Public documentation is the paired root `README.md` / `README.zh-CN.md`, each `packages/*/README.md` / `README.zh-CN.md` (also used as marketplace documentation), and the package build notes. Keep English and Chinese documentation symmetric.
+- Follow [CONTRIBUTING.md](./CONTRIBUTING.md) for development and review. Use Node.js built-ins only: there are no runtime npm dependencies and no install step.
+- Each package's installable product is `plugin/`. Maintain host modules directly; author browser code in `src/client/*.js`. Generate `plugin/lib/client.js` and `client.js.map` only through root `scripts/build-client.mjs`, never by hand. Run `npm run check` and `npm test` after changes.
+- DSH is a zero-intrusion host boundary. Do not modify an installed ds-bot or personal DSH configuration. Tests and probes use temporary directories or minimal mocks and never read personal profiles.
+- Do not add credentials, personal absolute paths, private endpoints, or internal worklogs to source, documentation, tests, or commit messages.
+- Agent specifications, rules, verification evidence, and probes belong in untracked `.trellis/`. Do not recreate those working materials in the tracked source tree.
+- Commit identity follows the explicitly assigned dsbot role type; never mix in an unrelated identity. Select the assigned name and address explicitly for each commit with `git -c user.name=<assigned-role> -c user.email=<assigned-role-email> commit`. Keep the private role-to-address mapping outside tracked files.
+- Commit subjects use `<type>(<scope>): <中文 subject>`; omit the scope for repository-wide work. Types are `feat`, `fix`, `refactor`, `perf`, `docs`, `style`, `test`, `build`, `ci`, `chore`, `revert`. Use the full `dsbot-*` package name or `scripts` as scope. Reference other commits by subject, not short hashes. `.githooks/commit-msg` checks format and the 72-code-point subject limit.
