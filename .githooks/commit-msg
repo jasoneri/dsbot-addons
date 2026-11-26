@@ -1,0 +1,45 @@
+#!/bin/sh
+# Validate the first line of a Conventional Commit message using UTF-8 code points.
+set -eu
+
+if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+  printf '%s\n' 'commit-msg: expected the path to the commit message file' >&2
+  exit 2
+fi
+
+subject=$(LC_ALL=C sed -n '1p' "$1")
+case $subject in
+  'Merge '*|'Revert '*|'fixup! '*|'squash! '*) exit 0 ;;
+esac
+
+case $subject in
+  feat:*|fix:*|refactor:*|perf:*|docs:*|style:*|test:*|build:*|ci:*|chore:*|revert:*|\
+  feat\(*|fix\(*|refactor\(*|perf\(*|docs\(*|style\(*|test\(*|build\(*|ci\(*|chore\(*|revert\(*) ;;
+  *)
+    printf '%s\n' 'commit-msg: use <type>(<scope>): <subject>' >&2
+    printf '%s\n' '  types: feat, fix, refactor, perf, docs, style, test, build, ci, chore, revert' >&2
+    exit 1
+    ;;
+esac
+
+if ! printf '%s\n' "$subject" | LC_ALL=C grep -Eq '^(feat|fix|refactor|perf|docs|style|test|build|ci|chore|revert)(\([a-z0-9-]+\))?: .+'; then
+  printf '%s\n' 'commit-msg: scope must be lowercase [a-z0-9-]+ and subject must be non-empty' >&2
+  exit 1
+fi
+
+if ! printf '%s\n' "$subject" | grep -Eq '[一-鿿]'; then
+  printf '%s\n' 'commit-msg: subject must contain Chinese text; technical identifiers may remain ASCII' >&2
+  exit 1
+fi
+
+length=$(printf '%s' "$subject" | wc -m | tr -d '[:space:]')
+case $length in
+  ''|*[!0-9]*)
+    printf '%s\n' 'commit-msg: subject is not valid text in the current UTF-8 locale' >&2
+    exit 1
+    ;;
+esac
+if [ "$length" -gt 72 ]; then
+  printf 'commit-msg: subject is %s Unicode code points; maximum is 72\n' "$length" >&2
+  exit 1
+fi
