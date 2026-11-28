@@ -9,6 +9,90 @@ const BASE_CSS = [
   ".bt-leftcol{--tp-divider:#000}",
   "body[data-ds-dark-theme] .bt-leftcol{--tp-divider:#fff}",
   ".bt-leftcol [" + SE_UNG_HEAD_ATTR + "]{pointer-events:none}",
+  /* ---- scroll-jump v3：两形态常驻（rail 叠半 / wide foot 行内） -------------
+   * 权威规格：.trellis/spec/sidebar-enhance/scroll-jump-plan-v3.md（k3 定案）。
+   *
+   * 【形态，不是视口】所有规则的门槛都是 side 上的 data-se-sj-form 属性
+   * （由 63-scroll-jump 段按「foot 是否竖排」写入 rail|wide），不是媒体查询。
+   * 用户在 11-28 明令 se-scroll-jump 是常驻 feature，1280 也必须出钮。
+   *
+   * 【rail 叠半账本（§3.1）】三条同时成立才叫叠半：
+   *   foot padding-top 24（原 8）→ 首钮下移，给条底留 2px 净空
+   *   list margin-block-end 16（= 22 − side.gap 6）→ list 底让出条的上半 22px
+   *   条 top = list.bottom（JS 写）
+   * 结果：bar.bottom − foot.top = 22（叠一半）、list +56px、foot −28px。
+   *
+   * 【wide 行内（§2.3）】条是 foot 的绝对定位子层，宽度/位置由 JS 按
+   * 「foot 右缘 − 最后一枚原生钮右缘」写入；list 零损失、foot 零改动。 */
+
+  /* rail foot 的 36px 紧凑规格（宿主窄屏会放大到 56px）。
+   * 门槛是形态属性，不是断点——条款 14：不许回退 36px、不许删这条覆盖。
+   * 特异性：宿主 `.bt-leftcol-foot-rail>:is(.bt-round,.bt-account)` = (0,2,0)；
+   * 本条加 host 属性 + 祖先类 + 形态属性 = (0,6,0) 稳压。 */
+  ".bt-leftcol .bt-leftcol-foot.bt-leftcol-foot-rail[" + SE_SCROLLJUMP_HOST_ATTR + "]" +
+    ">:is(.bt-round,.bt-account)," +
+  ".bt-leftcol .bt-leftcol-foot.bt-leftcol-foot-rail[" + SE_SCROLLJUMP_HOST_ATTR + "]" +
+    " .bt-you{" +
+    "width:36px;height:36px;min-width:36px;min-height:36px;flex:none;" +
+    "padding:0;margin:0;box-sizing:border-box}" +
+  ".bt-leftcol .bt-leftcol-foot.bt-leftcol-foot-rail[" + SE_SCROLLJUMP_HOST_ATTR + "]" +
+    ">:is(.bt-round,.bt-account)>svg{width:20px;height:20px}",
+  /* rail：foot 顶部内边距 24（原 8），给叠半的条底留 2px 净空；
+   * 钮间距显式写回宿主原值 8（本轮不动，不是杠杆）。 */
+  ".bt-side[" + SE_SCROLLJUMP_SCOPE_ATTR + "][data-se-sj-form=rail]>.bt-list{" +
+    "margin-block-end:" + SE_SJ_LIST_RESERVE + "px}",
+  ".bt-side[" + SE_SCROLLJUMP_SCOPE_ATTR + "][data-se-sj-form=rail]>.bt-leftcol-foot," +
+  ".bt-leftcol .bt-leftcol-foot.bt-leftcol-foot-rail[" + SE_SCROLLJUMP_HOST_ATTR + "]" +
+    "[data-se-sj-form=rail]{" +
+    "padding-top:" + SE_SJ_FOOT_PAD + "px;" +
+    "row-gap:" + SE_SJ_FOOT_GAP + "px}",
+  /* wide：list 不让位、foot 不改高，条挂 foot 行内右侧（foot 需 relative）。 */
+  ".bt-side[" + SE_SCROLLJUMP_SCOPE_ATTR + "][data-se-sj-form=wide]>.bt-list{" +
+    "margin-block-end:0px}",
+  ".bt-leftcol .bt-leftcol-foot[" + SE_SCROLLJUMP_HOST_ATTR + "][data-se-sj-form=wide]{" +
+    "position:relative}",
+  /* 【条：body 级 fixed layer】脱离 .bt-side 的 flex 与 React 托管子树；
+   * pointer-events:none 让空白区不挡宿主；z-index:26 高于 .bt-leftcol z25、
+   * 低于 .sidebar-func-float z30。left/top/width 全部由 JS 按形态写入。
+   * height 这里只给 wide 的默认 44（命中盒下限）；rail 28 由 JS 写 inline 覆盖。 */
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "]{" +
+    "position:fixed;left:0;top:0;width:88px;height:" + SE_SJ_BAR_HEIGHT + "px;" +
+    "pointer-events:none;z-index:26;display:block}",
+  /* 【两枚命中盒】各占条宽一半。宽达标：rail 44×28、wide 87×44。
+   * 高由 JS 按形态写 inline；这里给 wide 的 44 作默认。 */
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]{" +
+    "position:absolute;top:0;width:50%;height:" + SE_SJ_BAR_HEIGHT + "px;box-sizing:border-box;" +
+    "padding:0;margin:0;border:0;background:transparent;cursor:pointer;" +
+    "color:var(--bt-ink,CanvasText);pointer-events:auto;opacity:.78;" +
+    "display:block}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom]{left:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top]{right:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "][hidden]{display:none}",
+  /* 【视觉三角 = SVG stroke path】不用 border+clip-path：clip-path 只裁已有
+   * 边框像素，不沿斜边生成描边（11-28 实证斜边零像素）。svg 28×28 贴条上半
+   * top:0，跨过 foot 顶线 6px 形成「叠一半」的视觉暗示。 */
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > svg{" +
+    "position:absolute;top:0;width:" + SE_SJ_TRIANGLE_SIZE + "px;height:" + SE_SJ_TRIANGLE_SIZE + "px;" +
+    "pointer-events:none;color:inherit}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom] > svg{left:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top] > svg{right:0}",
+  /* hover / focus：抬 opacity（无 transition）；focus-visible 把轮廓 stroke
+   * 加粗到 2.5（键盘可见性）。 */
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:hover," +
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:focus-visible{" +
+    "opacity:1;outline:none}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:focus-visible" +
+    " svg path[data-se-sj-outline]{stroke-width:2.5}",
+  /* 【收件箱搬进弹出组（§4）】rail foot 里那枚由本插件打标隐藏：display:none
+   * 不占 flex 高度（foot 才能从 4 钮降成 3 钮），且不像摘节点那样让 React
+   * unmount 抛 NotFoundError。宽屏 foot 无此标记，收件箱留在 .bt-side-top。 */
+  ".bt-leftcol-foot[" + SE_SCROLLJUMP_HOST_ATTR + "]>.bt-ib-trigger[" + SE_FUNC_IB_HIDDEN_ATTR + "]{" +
+    "display:none}",
+  /* 弹出组第 4 枚（收件箱）的橙色未读徽标：相对自身按钮定位，只朝右下伸 3px
+   * （相邻钮间隙 8px，不压邻钮）；z-index 30 压过相邻元素。 */
+  ".sidebar-func-float .bt-round[" + SE_FUNC_IB_ITEM_ATTR + "]{position:relative}",
+  ".sidebar-func-float .bt-round[" + SE_FUNC_IB_ITEM_ATTR + "] .bt-ib-badge{" +
+    "position:absolute;top:auto;bottom:-3px;right:-3px;z-index:30;pointer-events:none}",
   /* Touch hosts enlarge every menu item. Restore compact sizing only for
    * section menus with a color palette; unrelated menus keep native sizing. */
   "@media (hover:none){" +

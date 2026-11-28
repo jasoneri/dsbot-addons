@@ -150,6 +150,13 @@ function seNewPassCore() {
         try { syncFuncFloat(); } catch { /* Best effort during layout transitions. */ }
       }
     }
+    try {
+      /* r49-d: rail foot 的 .bt-list 滚到顶/滚到底快捷钮；foot 不在（wide）
+       * 时该函数自行全拆，两形态每趟都要跑。 */
+      syncScrollJump();
+    } catch {
+      /* A missing rail footer must not affect other layers. */
+    }
     seUnreadSnapshotEnd();
     seColorSnapshotEnd();
   };
@@ -523,6 +530,8 @@ function seTeardownDom(core) {
   try { seMenuReleaseDisarm(); } catch (e) {}
   /* Remove the editor and restore the host's beginSectionRename function. */
   try { seRenameHookRestore(); } catch (e) {}
+  /* r49-d: 快捷滚动钮完整清理（监听器/观察器/本世代节点/模块态）。 */
+  try { seScrollJumpDispose(); } catch (eSj) {}
   if (window.__SE_SPRING_ACTIVE__) delete window.__SE_SPRING_ACTIVE__;
   if (window.__SE_SPRING_PENDING__) delete window.__SE_SPRING_PENDING__;
   /* Cancel optimistic animations; their map entries do not cross generations. */

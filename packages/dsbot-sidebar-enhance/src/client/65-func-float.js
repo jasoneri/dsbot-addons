@@ -7,6 +7,11 @@
 var SE_FUNC_TRIGGER_CLASS = "show-sidebar-func";
 var SE_FUNC_FLOAT_ATTR = "data-se-func-float";
 var SE_FUNC_TRIG_ATTR = "data-se-func-trigger";
+/* rail foot 里的收件箱触发钮：搬进弹出组后由本段打标隐藏（见 syncFuncFloat）。
+ * 用 display:none 而不是摘节点——宿主是 React 托管，摘掉它会在 unmount 阶段
+ * 抛 NotFoundError；display:none 同样不占 flex 布局高度，foot 仍降高。 */
+var SE_FUNC_IB_HIDDEN_ATTR = "data-se-func-ib-hidden";
+var SE_FUNC_IB_ITEM_ATTR = "data-se-func-ib-item";
 var seFuncFloatEl = null;
 var seFuncLastTrig = null;
 var seFuncWarned = false;
@@ -69,6 +74,17 @@ function seFuncIconSvg(kind) {
     svg = el("svg", { width: "16", height: "16", viewBox: "0 0 20 20", "aria-hidden": "true" });
     svg.appendChild(el("circle", { cx: "8.5", cy: "8.5", r: "5.5", stroke: "currentColor", "stroke-width": "1.6", fill: "none" }));
     svg.appendChild(el("path", { d: "M13 13l4 4", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", fill: "none" }));
+  } else if (kind === "inbox") {
+    /* 收件箱：与宿主 InboxIcon 同形（托盘 + 折线），尺寸随 36px 圆钮。 */
+    svg = el("svg", { width: "16", height: "16", viewBox: "0 0 20 20", "aria-hidden": "true" });
+    svg.appendChild(el("path", {
+      d: "M3 6.5A1.5 1.5 0 0 1 4.5 5h11A1.5 1.5 0 0 1 17 6.5v7A1.5 1.5 0 0 1 15.5 15h-11A1.5 1.5 0 0 1 3 13.5z",
+      stroke: "currentColor", "stroke-width": "1.5", fill: "none", "stroke-linejoin": "round"
+    }));
+    svg.appendChild(el("path", {
+      d: "M3 11h4l1 2h4l1-2h4",
+      stroke: "currentColor", "stroke-width": "1.5", fill: "none", "stroke-linejoin": "round"
+    }));
   } else {
     svg = el("svg", { width: "18", height: "18", viewBox: "0 0 20 20", "aria-hidden": "true" });
     svg.appendChild(el("path", { d: "M10 3.5v13M3.5 10h13", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", fill: "none" }));
@@ -88,6 +104,10 @@ function seFuncRunAction(kind, label, trigger) {
     }
     if (kind === "new-group" && acts && typeof acts.saveSection === "function") {
       seFuncRunNewGroup(acts);
+      return;
+    }
+    if (kind === "inbox" && acts && typeof acts.openInbox === "function") {
+      acts.openInbox();
       return;
     }
   } catch (e) {}
@@ -110,6 +130,12 @@ function seFuncRunAction(kind, label, trigger) {
        * pass through the plugin's flyout toggle listener. */
       trigger.dispatchEvent(evt);
       return;
+    }
+    if (kind === "inbox") {
+      /* 兜底：宿主 actions 无 openInbox 时，直接点那枚被本插件隐藏的
+       * .bt-ib-trigger（节点仍在 DOM，只是 display:none，click 仍生效）。 */
+      var ib = document.querySelector(".bt-leftcol-foot .bt-ib-trigger");
+      if (ib && typeof ib.click === "function") { ib.click(); return; }
     }
     if (kind === "search" || kind === "new-group") {
       if (!seFuncWarned) {
@@ -150,7 +176,10 @@ function seFuncHide() {
 var SE_FUNC_ITEMS = [
   { kind: "new-group", label: "新建分组" },
   { kind: "search", label: "搜索" },
-  { kind: "new-chat", label: "新建" }
+  { kind: "new-chat", label: "新建" },
+  /* v3 §4：收件箱从 rail foot 搬进本弹出组（第 4 枚，固定在末尾）。
+   * 宽屏无本弹出组，宽屏的收件箱留在 .bt-side-top，不受影响。 */
+  { kind: "inbox", label: "收件箱" }
 ];
 function seFuncEnsureFloat(trigger) {
   try {
@@ -167,6 +196,7 @@ function seFuncEnsureFloat(trigger) {
       btn.className = "bt-round";
       btn.setAttribute("aria-label", item.label);
       btn.setAttribute("title", item.label);
+      if (item.kind === "inbox") btn.setAttribute(SE_FUNC_IB_ITEM_ATTR, "");
       btn.appendChild(seFuncIconSvg(item.kind));
       btn.addEventListener("pointerdown", function (e) {
         try { e.stopPropagation(); } catch (e0) {}
@@ -182,6 +212,9 @@ function seFuncEnsureFloat(trigger) {
     wrap.addEventListener("pointerdown", function (e) {
       try { e.stopPropagation(); } catch (e2) {}
     });
+    /* v2.1：scroll 三角钮已搬出本弹出组（用户 11-28 死线「高频按钮禁止二次
+     * 点击」），现由 63-scroll-jump 段以 body 级 fixed layer 常驻渲染。
+     * 本 wrap 回到三枚 36px 圆钮的纯净形态。 */
     return wrap;
   } catch (e) {}
   return null;
@@ -196,6 +229,10 @@ function seFuncShow(trigger) {
      * unexpected containing block for an absolutely positioned descendant. */
     document.body.appendChild(wrap);
     seFuncFloatEl = wrap;
+    try {
+      var footNow = document.querySelector(".bt-leftcol-foot");
+      if (footNow) seFuncSyncInbox(footNow, wrap);
+    } catch (eIB) {}
     wrap.__seFuncTrigger = trigger;
     // Ignore the opening gesture when it bubbles to the outside-close handler.
     wrap.__seFuncOpenedAt = Date.now();
@@ -313,6 +350,52 @@ function seFuncRestoreTriggerIcon(trig) {
   } catch (e) {}
 }
 
+/* 把 rail foot 收件箱的未读数镜像到弹出组第 4 枚上，并隐藏 foot 里那枚。
+ * 只在「foot 带 bt-leftcol-foot-rail 类」时生效（宽屏 foot 无该类、无本弹出组，
+ * 宽屏的收件箱在 .bt-side-top，保持原样）。 */
+function seFuncSyncInbox(foot, wrap) {
+  try {
+    var ib = foot.querySelector(".bt-ib-trigger");
+    if (!ib) return;
+    var isRailFoot = !!(foot.classList && foot.classList.contains("bt-leftcol-foot-rail"));
+    if (!isRailFoot) {
+      if (ib.hasAttribute(SE_FUNC_IB_HIDDEN_ATTR)) ib.removeAttribute(SE_FUNC_IB_HIDDEN_ATTR);
+      return;
+    }
+    if (!ib.hasAttribute(SE_FUNC_IB_HIDDEN_ATTR)) {
+      ib.setAttribute(SE_FUNC_IB_HIDDEN_ATTR, "");
+      ib.__seFuncIbHiddenFibre = FIBRE;
+    }
+    if (!wrap) return;
+    var itemBtn = null;
+    try {
+      itemBtn = wrap.querySelector("[" + SE_FUNC_IB_ITEM_ATTR + "]");
+    } catch (e0) {}
+    if (!itemBtn) return;
+    /* 未读数：宿主 badge 文本（>99 显示 99+）。没有 badge 就清空我方镜像。 */
+    var hostBadge = ib.querySelector(".bt-ib-badge");
+    var count = hostBadge ? (hostBadge.textContent || "").trim() : "";
+    var mine = itemBtn.querySelector(".bt-ib-badge");
+    if (!count) {
+      if (mine && mine.parentNode) mine.parentNode.removeChild(mine);
+      return;
+    }
+    if (!mine) {
+      mine = document.createElement("span");
+      mine.className = "bt-ib-badge";
+      mine.setAttribute("aria-hidden", "true");
+      mine.setAttribute(SE_FUNC_IB_ITEM_ATTR + "-badge", "");
+      itemBtn.appendChild(mine);
+    }
+    if (mine.textContent !== count) mine.textContent = count;
+    var lbl = ib.getAttribute("aria-label");
+    if (lbl) {
+      itemBtn.setAttribute("aria-label", lbl);
+      itemBtn.setAttribute("title", lbl);
+    }
+  } catch (e) {}
+}
+
 function syncFuncFloat() {
   try {
     var foot = document.querySelector(".bt-leftcol-foot.bt-leftcol-foot-rail");
@@ -339,6 +422,7 @@ function syncFuncFloat() {
         (!seFuncFloatEl.__seFuncTrigger || !seFuncFloatEl.__seFuncTrigger.isConnected)) {
       seFuncHide();
     }
+    seFuncSyncInbox(foot, seFuncFloatEl);
     trig.classList.add(SE_FUNC_TRIGGER_CLASS);
     trig.setAttribute(SE_FUNC_TRIG_ATTR, "");
     seFuncLastTrig = trig;

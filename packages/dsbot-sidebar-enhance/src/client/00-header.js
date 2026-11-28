@@ -70,8 +70,18 @@ function recIsOwnMutation(rec) {
       el.hasAttribute("data-se-wide-dot-rules") ||
       el.hasAttribute(SE_FUNC_FLOAT_ATTR) ||
       el.hasAttribute(SE_FUNC_TRIG_ATTR) ||
-      el.hasAttribute("data-se-func-chev")
+      el.hasAttribute("data-se-func-chev") ||
+      /* r49 scroll-jump v2.1：body 级 fixed layer + 内部两枚三角钮 + SVG/path
+       * 都是我们自己的节点。按钮属性 + layer 容器属性在这里直过，子树经下面
+       * 的 closest 覆盖。 */
+      el.hasAttribute(SE_SCROLLJUMP_ATTR) ||
+      el.hasAttribute(SE_SCROLLJUMP_LAYER_ATTR) ||
+      /* v3：收件箱搬进弹出组后，foot 里那枚由本插件打标隐藏；
+       * 弹出组第 4 枚与镜像 badge 也是本插件节点。 */
+      el.hasAttribute(SE_FUNC_IB_HIDDEN_ATTR) ||
+      el.hasAttribute(SE_FUNC_IB_ITEM_ATTR)
     )) return true;
+    if (el.closest && el.closest("[" + SE_SCROLLJUMP_LAYER_ATTR + "]")) return true;
     // The inline rename editor and body-mounted status layer are plugin-owned.
     if (el.closest && el.closest(".se-sec-edit")) return true;
     if (el.closest && el.closest("[" + OVERLAY_ATTR + "]")) return true;
