@@ -55,15 +55,23 @@ var SE_SJ_FOOT_PAD = 24;
 /* rail foot 钮间距：回滚为宿主原值 8（11-28 曾收 0 换 16px，越权，已回滚）。
  * 保留常量只为让 85-css 显式写回宿主值，避免继承漂移。 */
 var SE_SJ_FOOT_GAP = 8;
-/* rail list 底部让位 = 22 − side.gap(6) = 16（规格 :285 定值）。
- * 这是唯一在册的 y 杠杆：每减 1px，list 高 +1、条顶同步下移 1px。 */
-var SE_SJ_LIST_RESERVE = 16;
+/* rail list 底部让位（唯一在册的 y 杠杆）。11-28 定 1：
+ * 每减 1px → list 高 +1、条顶与三角同步下移 1px；命中盒高由
+ * SE_SJ_RAIL_HIT_HEIGHT 派生（三角 28 + 让位），顶边贴 layer 顶。
+ * 1 = 用户指定的 top:15px（44 − (28 + 1) = 15）。 */
+var SE_SJ_LIST_RESERVE = 1;
 /* rail 顶部按钮组（宿主 .bt-rail-top）：11-28 曾收 gap 8→4 / padding 8→0 换 20px，
  * 越权，已整条回滚并删除对应 CSS 规则；此处不留常量。 */
 /* 形态标记属性（挂在 .bt-side 上，供 85-css 分形态写规则）。 */
 var SE_SCROLLJUMP_FORM_ATTR = "data-se-sj-form";
 /* 视觉三角 28×28 贴各自命中盒外上角（§3.1）。 */
 var SE_SJ_TRIANGLE_SIZE = 28;
+/* rail 命中盒高 = 三角高 + 让位。命中盒顶边贴 layer 顶（= list 底），
+ * 故底边恒落在 btnTop − 2（不变量，见 §2.2），钮一格不会被盖；
+ * 让位越小 → 盒越矮 → 三角越贴近首钮、list 越高。让位 1 时盒高 29、
+ * 三角顶比改前低 15px，等价于用户指定的 top:15px。
+ * wide 不受影响，仍用 SE_SJ_BAR_HEIGHT(44)。 */
+var SE_SJ_RAIL_HIT_HEIGHT = SE_SJ_TRIANGLE_SIZE + SE_SJ_LIST_RESERVE;
 var SE_SCROLLJUMP_TOP_D =
   "M6 4h12v2H6zm.707 11.707L11 11.414V20h2v-8.586l4.293 4.293l1.414-1.414L12 7.586l-6.707 6.707z";
 var SE_SCROLLJUMP_BOTTOM_D =
@@ -230,19 +238,30 @@ function seScrollJumpWideLeft(foot) {
   return right;
 }
 
-/* 条高：两形态同值 44（命中盒下限）。CSS 已写死，这里返回同值只为幂等自检。 */
+/* 条（layer）高：两形态同值 44，恒不变——它只是「三角+让位」的容器。
+ * 11-28 曾把 rail 的 layer 缩到 28，被 Chief 判为越权并回滚。 */
 function seScrollJumpBarHeight() {
   return SE_SJ_BAR_HEIGHT;
+}
+
+/* 命中盒高：rail = 三角 28 + 让位（让位 1 → 29），wide = 44。
+ * 命中盒顶边恒贴 layer 顶（top:0）——layer 顶 = list 底，所以让位每减 1px，
+ * list 底与三角同步下移 1px（让位 1 时三角比原位置低 15px = 用户要的 top:15），
+ * 盒底则停在 list 底 + 29 = btnTop − 2，钮一格不被盖。 */
+function seScrollJumpHitHeight() {
+  return seSjForm === "rail" ? SE_SJ_RAIL_HIT_HEIGHT : SE_SJ_BAR_HEIGHT;
 }
 
 function seScrollJumpApplyBarHeight() {
   if (!seSjLayer) return;
   var h = seScrollJumpBarHeight();
-  if (seSjLastBarH === h) return;
+  var hitH = seScrollJumpHitHeight();
+  if (seSjLastBarH === h + ":" + hitH) return;
   seSjLayer.style.height = h + "px";
-  if (seSjBottomBtn) seSjBottomBtn.style.height = h + "px";
-  if (seSjTopBtn) seSjTopBtn.style.height = h + "px";
-  seSjLastBarH = h;
+  /* 命中盒：顶边不动（贴 layer 顶），只按形态改高度，底边随之落位。 */
+  if (seSjBottomBtn) seSjBottomBtn.style.height = hitH + "px";
+  if (seSjTopBtn) seSjTopBtn.style.height = hitH + "px";
+  seSjLastBarH = h + ":" + hitH;
 }
 
 /* 重定位（§2.2 / §2.3）。两形态分两路，先比后写；list 内部滚动不调用。 */
