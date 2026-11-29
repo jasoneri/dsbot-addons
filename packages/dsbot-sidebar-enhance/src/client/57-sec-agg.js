@@ -306,6 +306,8 @@ function seSecAggUnbindEvents() {
 function syncSecAgg() {
   var secs = document.querySelectorAll(".bt-rail-sec[data-sec-id]");
   var marks = readUnreadMarksSnap();
+  var hiddenSet = seFocusReadHiddenSet();
+  var suppressUnread = seFocusReadSuppressUnread();
   // Reuse any existing layer so reconciliation does not duplicate its rows.
   var layer = document.querySelector("body > ." + SE_AGG_LAYER_CLASS) || null;
   var kept = Object.create(null);
@@ -315,25 +317,35 @@ function syncSecAgg() {
   for (var i = 0; i < secs.length; i++) {
     var sec = secs[i];
     var secId = sec.getAttribute("data-sec-id") || "";
+    if (!secId || hiddenSet[secId]) continue;
     var div = sec.querySelector(".bt-rail-sec-div");
     var pill = div ? div.querySelector(".bt-rail-sec-pill") : null;
     var cluster = sec.querySelector(".bt-rail-folder .bt-cluster");
     // A partially mounted folded section is not ready to render.
-    if (!secId || !pill || !cluster) continue;
+    if (!pill || !cluster) continue;
     var agg = layer && layer.querySelector(
       '.se-sec-agg[' + SE_AGG_FOR_ATTR + '="' + secId + '"]');
     var roster = seSecAggRosterOf(cluster);
     if (!roster) continue;
     var parts = seSecAggParts(roster, secId);
+    var focusState = seFocusCompute({
+      suppressUnread: suppressUnread,
+      isCollapsed: true,
+      secId: secId,
+    });
     var hasU = false, hasA = false, hasP = false;
     for (var k = 0; k < parts.length; k++) {
       var it = parts[k];
-      if (!hasU && it.part && marks.has(it.part)) hasU = true;
+      if (!focusState.showSecAggUnread) {
+        hasU = false;
+      } else if (!hasU && it.part && marks.has(it.part)) {
+        hasU = true;
+      }
       if (!hasA && seSecAggAsk(roster, it.part)) hasA = true;
       if (!hasP && (it.isRoom
         ? seSecAggRoomApproval(roster, it.roomId)
         : seSecAggApproval(roster, it.botId))) hasP = true;
-      if (hasU && hasA && hasP) break;
+      if ((hasU || !focusState.showSecAggUnread) && hasA && hasP) break;
     }
     var sig = (hasU ? "1" : "0") + (hasA ? "1" : "0") + (hasP ? "1" : "0");
     if (sig === "000") continue;

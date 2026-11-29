@@ -77,12 +77,13 @@ const BASE_CSS = [
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom] > svg{left:0}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top] > svg{right:0}",
   /* hover / focus：抬 opacity（无 transition）；focus-visible 把轮廓 stroke
-   * 加粗到 2.5（键盘可见性）。 */
+   * 加粗到 3.5（键盘可见性）。2026-11-29 用户令：斜边不渲染，垂直边
+   * 常态 2.5px 且用 var(--bt-accent) 强调色；focus 在此之上再 +1px。 */
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:hover," +
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:focus-visible{" +
     "opacity:1;outline:none}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:focus-visible" +
-    " svg path[data-se-sj-outline]{stroke-width:2.5}",
+    " svg path[data-se-sj-outline]{stroke-width:3.5}",
   /* 【收件箱搬进弹出组（§4）】rail foot 里那枚由本插件打标隐藏：display:none
    * 不占 flex 高度（foot 才能从 4 钮降成 3 钮），且不像摘节点那样让 React
    * unmount 抛 NotFoundError。宽屏 foot 无此标记，收件箱留在 .bt-side-top。 */
@@ -138,7 +139,8 @@ const BASE_CSS = [
     "box-shadow:0 4px 16px rgba(0,0,0,.25);" +
     "z-index:30;pointer-events:auto;white-space:nowrap}",
   ".sidebar-func-float .bt-round{flex:none;width:36px;height:36px;min-height:36px;" +
-    "padding:0;margin:0;cursor:pointer;color:var(--bt-ink)}",
+    "padding:0;margin:0;cursor:pointer}",
+  ".sidebar-func-float .bt-round{color:var(--bt-ink)}",
   ".sidebar-func-float .bt-round:hover{background:var(--bt-hover,transparent)}",
   /* A box-shadow ring preserves subpixel geometry better than border/outline.
    * Named sections receive rings only from the persisted per-section rules;
@@ -314,6 +316,57 @@ const BASE_CSS = [
     "100%{transform:translateX(0) scale(1);opacity:1}}",
   "@media (prefers-reduced-motion: reduce){" +
     ".se-sec-agg{animation:none}}",
+  /* 【宿主 rail 顶部升级钮的吸收（67-update-badge 守恒条件）】
+   * 升级已进 .sidebar-func-float，rail 顶部那枚宿主 .bt-round.bt-update 必须
+   * 让位——否则一式两份，且它挤占的正是 .bt-list 的可视高度。
+   * 这是加在**宿主钮自身**上的类，不能套 body > [data-se-update-badge-layer]
+   * 前缀。display:none!important 稳压宿主可能的 display:inline-flex。
+   * wide 态的 .bt-side-top 钮不吸收（那里没有浮层，是唯一入口），由 JS 保证。 */
+  ".bt-round.bt-update.se-upd-absorbed{display:none!important}",
+  /* 【升级提示 badge（67-update-badge）】锚在**触发钮**右上角外沿的悬浮圆形角标。
+   * 触发钮由 65 段打标（.bt-round.show-sidebar-func / [data-se-func-trigger]），
+   * 用户 2026-11-29 纠正：badge 不是窗口右上角，是触发钮的右上角飞出。
+   * layer 是 body 级 fixed、pointer-events:none；badge 自身 position:fixed、
+   * pointer-events:auto，left/top 由 JS 按触发钮 rect 写入（不再固定 12/12）。
+   * 用主题强调色实心圆 + 白色云图标：rail 底色是深色玻璃，中性描边的 18px 小圆
+   * 在真机上基本看不见（用户原话「badge-pill 在哪了我请问」的根因之一）；
+   * 强调色角标才是「有升级」该有的读法，也与未读点/收件箱徽章同族。
+   * z-index:40 高于触发钮所在的 .sidebar-func-float(z30)、
+   * 低于宿主 .bt-update-pop(z60)，升级弹窗仍压在 badge 之上。 */
+  "body > [" + SE_UPD_LAYER_ATTR + "]{" +
+    "position:fixed;top:0;left:0;z-index:40;pointer-events:none}",
+  /* corner-shape 是继承属性：宿主 DSH CSS 的
+   * @supports (corner-shape:superellipse(1.5)){:root{--dsw-corner-shape:superellipse(1.5)}}
+   * 让全应用继承 squircle(1.5)，border-radius:999px 会被画成圆角方块；
+   * 显式 round 恢复正圆，不支持该属性的浏览器自动忽略此行、不受影响。 */
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge{" +
+    "position:fixed;" +
+    "display:inline-flex;align-items:center;justify-content:center;" +
+    "width:18px;height:18px;padding:0;margin:0;box-sizing:border-box;" +
+    "border:0;border-radius:999px;corner-shape:round;" +
+    "background:var(--ds-accent,var(--bt-accent,#5865f2));" +
+    "color:#fff;" +
+    "cursor:pointer;pointer-events:auto;" +
+    "box-shadow:0 1px 6px rgba(0,0,0,.35)}",
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge svg{width:12px;height:12px;flex:none;display:block;stroke-width:1.8}",
+  /* 视觉 18px（36px 触发钮的一半）；命中区再向外扩 8px（向上/向右），
+   * 向左只扩 2px：badge 有一半压在触发钮上，往按钮方向扩太多会抢走
+   * 触发钮自己的点击。 */
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge::after{" +
+    "content:\"\";position:absolute;top:-8px;right:-8px;bottom:0;left:2px}",
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge:hover{" +
+    "filter:brightness(1.1)}",
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge:focus-visible{" +
+    "outline:2px solid var(--bt-ink,CanvasText);outline-offset:2px}",
+  /* 入场：从触发钮右上角外侧飞入（方向与 sec-agg 的左入相反）。只在 [data-se-upd-enter]
+   * 存在时播一次；JS 通过「移除-强制 reflow-再挂」重播。 */
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge[data-se-upd-enter]{" +
+    "animation:seUpdBandFlyIn .28s cubic-bezier(0.34,1.56,0.64,1) both}",
+  "@keyframes seUpdBandFlyIn{" +
+    "0%{transform:translate(14px,-10px) scale(.6);opacity:0}" +
+    "100%{transform:translate(0,0) scale(1);opacity:1}}",
+  "@media (prefers-reduced-motion: reduce){" +
+    "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge[data-se-upd-enter]{animation:none}}",
   /* Plugin-owned rename controls occupy the same slot as the folded pill. */
   ".bt-rail-sec-div[" + SE_RENAMING_ATTR + "] .bt-rail-sec-pill{display:none}",
   "." + SE_EDIT_CLASS + "{display:flex;align-items:center;justify-content:center;" +
@@ -321,7 +374,44 @@ const BASE_CSS = [
   "." + SE_EDIT_CLASS + " input{width:82px;height:24px;padding:0 8px;border:0;" +
     "border-radius:6px;background:var(--bt-card);color:var(--bt-ink);font:inherit;" +
     "font-size:12px;line-height:16px;font-weight:600;outline:none;box-sizing:border-box;" +
-    "text-align:center;box-shadow:inset 0 0 0 1.5px var(--bt-accent)}"
+    "text-align:center;box-shadow:inset 0 0 0 1.5px var(--bt-accent)}",
+  /* Whole-section hiding and collapsed/hidden unread suppression. */
+  "[" + SE_SEC_HIDDEN_ATTR + '="true"]{display:none!important;animation:none!important}',
+  ".bt-leftcol [" + PILL_ATTR + "][" + SE_PILL_QUIET_ATTR + "] .bt-unread-btn{" +
+    "display:none!important;animation:none!important}",
+  ".bt-side[" + SE_FOCUS_QUIET_ATTR + '="1"] .bt-rail-sec .bt-rail-folder .bt-dot:not(.bt-dot-wait):not([style*="bt-green"]){' +
+    "display:none!important;animation:none!important}",
+  ".bt-side[" + SE_FOCUS_QUIET_ATTR + '="1"] .bt-sec[data-collapsed="true"] .bt-sec-status[data-kind="unread"]{' +
+    "display:none!important;animation:none!important}",
+  "[" + SE_HIDDEN_TRAY_ATTR + "]{" +
+    "flex-shrink:0;padding:4px 8px;display:flex;justify-content:center}",
+  ".bt-side.bt-rail [" + SE_HIDDEN_TRAY_ATTR + "]{padding:4px}",
+  ".se-hidden-tray-btn{" +
+    "display:inline-flex;align-items:center;justify-content:center;gap:5px;" +
+    "width:100%;max-width:100%;height:24px;padding:0 8px;border-radius:999px;" +
+    "border:1px solid var(--bt-line-2,rgba(128,128,128,.3));" +
+    "background:var(--bt-card,Canvas);color:var(--bt-ink-2,var(--bt-ink,CanvasText));" +
+    "font:inherit;font-size:11px;line-height:1;cursor:pointer;box-sizing:border-box;" +
+    "white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+  ".se-hidden-tray-btn:hover{color:var(--bt-ink,CanvasText);border-color:var(--bt-accent,#5865f2)}",
+  ".se-hidden-tray-btn svg{width:13px;height:13px;flex-shrink:0}",
+  ".bt-side.bt-rail .se-hidden-tray-btn{padding:0 4px;font-size:10px;gap:2px}",
+  "body > [" + SE_HIDDEN_POPOVER_ATTR + "]{" +
+    "position:fixed;z-index:1200;min-width:210px;max-width:260px;" +
+    "padding:8px;border-radius:10px;border:1px solid var(--bt-line-2,rgba(128,128,128,.35));" +
+    "background:var(--bt-card,Canvas);color:var(--bt-ink,CanvasText);" +
+    "box-shadow:0 8px 24px rgba(0,0,0,.22);font:inherit;font-size:12px}",
+  ".se-hidden-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;" +
+    "padding:2px 4px 6px;border-bottom:1px solid var(--bt-line-2,rgba(128,128,128,.2));margin-bottom:4px}",
+  ".se-hidden-pop-title{font-weight:600;font-size:11px;color:var(--bt-ink-2,var(--bt-ink,CanvasText))}",
+  ".se-hidden-pop-all,.se-hidden-pop-restore{" +
+    "border:1px solid var(--bt-line-2,rgba(128,128,128,.35));border-radius:6px;" +
+    "background:transparent;color:var(--bt-accent,#5865f2);font:inherit;font-size:11px;" +
+    "padding:2px 7px;cursor:pointer;flex-shrink:0}",
+  ".se-hidden-pop-all:hover,.se-hidden-pop-restore:hover{background:rgba(128,128,128,.12)}",
+  ".se-hidden-pop-list{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto}",
+  ".se-hidden-pop-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 4px}",
+  ".se-hidden-pop-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}"
 ].join("\n");
 
 /**

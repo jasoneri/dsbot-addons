@@ -129,13 +129,22 @@ function seMenuAppendSecItems(menu, secId) {
       if (!members[i].pinned && !members[i].hidden) canHide = true;
       if (members[i].hidden) canShow = true;
     }
+    var hiddenSet = typeof seFocusReadHiddenSet === "function" ? seFocusReadHiddenSet() : {};
+    var canHideSec = !hiddenSet[sid];
+    var canShowSec = !!hiddenSet[sid];
     var mine = menu.querySelectorAll("[data-se-sec-item]");
     var haveHide = !!menu.querySelector('[data-se-sec-item="hide-unpinned"]');
     var haveShow = !!menu.querySelector('[data-se-sec-item="show-unpinned"]');
-    var wanted = (canHide ? 1 : 0) + (canShow ? 1 : 0);
+    var haveHideSec = !!menu.querySelector('[data-se-sec-item="hide-section"]');
+    var haveShowSec = !!menu.querySelector('[data-se-sec-item="show-section"]');
+    var wanted = (canHide ? 1 : 0) + (canShow ? 1 : 0) + (canHideSec ? 1 : 0) + (canShowSec ? 1 : 0);
     /* Palette changes can alter menu height even when visibility items remain
      * unchanged, so preserve the reclamp return value. */
-    if (mine.length === wanted && haveHide === canHide && haveShow === canShow) {
+    if (mine.length === wanted &&
+        haveHide === canHide &&
+        haveShow === canShow &&
+        haveHideSec === canHideSec &&
+        haveShowSec === canShowSec) {
       return paintR === 1 ? 1 : 2;
     }
     for (var mi = 0; mi < mine.length; mi++) { try { mine[mi].remove(); } catch (e0) {} }
@@ -159,6 +168,14 @@ function seMenuAppendSecItems(menu, secId) {
       item.addEventListener("click", function (e) {
         try { e.preventDefault(); e.stopPropagation(); } catch (e1) {}
         seMenuDismiss(menu, actions);
+        if (kind === "hide-section") {
+          seFocusHideSection(sid);
+          return;
+        }
+        if (kind === "show-section") {
+          seFocusShowSection(sid);
+          return;
+        }
       /* Update members sequentially so one failure does not stop later writes,
        * then reconcile after the host has applied and rendered the new flags. */
         (async function () {
@@ -183,6 +200,8 @@ function seMenuAppendSecItems(menu, secId) {
     var frag = document.createDocumentFragment();
     if (canHide) frag.appendChild(mkItem("hide-unpinned", true, zh ? "隐藏未置顶" : "Hide unpinned"));
     if (canShow) frag.appendChild(mkItem("show-unpinned", false, zh ? "显示未置顶" : "Show unpinned"));
+    if (canHideSec) frag.appendChild(mkItem("hide-section", true, zh ? "隐藏整组" : "Hide section"));
+    if (canShowSec) frag.appendChild(mkItem("show-section", false, zh ? "显示整组" : "Show section"));
     var sep = menu.querySelector(".bt-menu-sep");
     if (sep && sep.parentNode === menu) menu.insertBefore(frag, sep);
     else menu.appendChild(frag);
@@ -247,7 +266,7 @@ function syncPills() {
   if (!overlay) return;
   let rows;
   try {
-    rows = [...document.querySelectorAll(ROW_SELECTOR)];
+    rows = [...document.querySelectorAll(ROW_SELECTOR)].filter((r) => !seFocusRowIsHidden(r));
   } catch {
     return;
   }
@@ -304,8 +323,9 @@ function syncPills() {
      * is still rendered for >=UNREAD_HOLD_MS after the dot disappears. A
      * persistent source going away clears the latch immediately: the badge
      * must follow the read state, not linger for a full hold interval. */
+    const quietRow = seFocusRowShouldSuppressUnread(row);
     const unreadKey = rowUnreadKey(row);
-    const persistentUnread = (unreadKey && unreadMarks.has(unreadKey)) || hasUnreadLabel(row);
+    const persistentUnread = !quietRow && ((unreadKey && unreadMarks.has(unreadKey)) || hasUnreadLabel(row));
     const stamp = typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
       : Date.now();
@@ -314,19 +334,21 @@ function syncPills() {
     /* A storage clear reaches us before React removes the dot: refreshing the
      * latch on that same pass would resurrect the badge for UNREAD_HOLD_MS.
      * Skip the dot refresh on the one pass that leaves the persistent state. */
-    const persistentDropped = hadPersistent && !persistentUnread;
+    const persistentDropped = quietRow || (hadPersistent && !persistentUnread);
     if (persistentDropped) unreadHoldUntil.delete(row);
     /* Only a genuine unread dot refreshes the latch. Waiting rows share .bt-dot
      * but add .bt-dot-wait, matching rankCore's unread predicate. */
-    if (nativeDot && !row.querySelector(".bt-dot-wait") && !persistentDropped) {
+    if (!quietRow && nativeDot && !row.querySelector(".bt-dot-wait") && !persistentDropped) {
       unreadHoldUntil.set(row, stamp + UNREAD_HOLD_MS);
     }
-    const heldUntil = unreadHoldUntil.get(row) || 0;
-    const hasDot = persistentUnread || heldUntil > stamp;
+    const heldUntil = quietRow ? 0 : (unreadHoldUntil.get(row) || 0);
+    const hasDot = !quietRow && (persistentUnread || heldUntil > stamp);
     if (hasDot && !persistentUnread) {
       const holdLeft = heldUntil - stamp;
       if (holdLeft > 0 && holdLeft < nextHoldDelay) nextHoldDelay = holdLeft;
     }
+    if (quietRow) setAttrOnce(pill, SE_PILL_QUIET_ATTR, "1");
+    else if (pill.hasAttribute(SE_PILL_QUIET_ATTR)) pill.removeAttribute(SE_PILL_QUIET_ATTR);
 
     /* ask-user rides on the persistent aria label / BotAvatar alert badge,
      * never on .bt-dot: the dot is hidden here and gated behind !active in the

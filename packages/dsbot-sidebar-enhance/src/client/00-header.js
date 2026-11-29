@@ -26,6 +26,12 @@ const ROW_ATTR = "data-title-pill-row";
 const ASK_PLACED_ATTR = "data-title-pill-ask-placed";
 /** Marks ONLY the injected switch row; never reused on ds-bot's own rows. */
 const SWITCH_ATTR = "data-title-pill-switch";
+/** Focus-section hiding & unread-suppression attributes stamped by 69-focus-sections. */
+const SE_SEC_HIDDEN_ATTR = "data-se-sec-hidden";
+const SE_FOCUS_QUIET_ATTR = "data-se-focus-quiet";
+const SE_PILL_QUIET_ATTR = "data-se-quiet";
+const SE_HIDDEN_TRAY_ATTR = "data-se-hidden-tray";
+const SE_HIDDEN_POPOVER_ATTR = "data-se-hidden-popover";
 
 /** The observer watches `class`; identity writes must not schedule another pass. */
 function setAttrOnce(el, name, value) {
@@ -48,6 +54,11 @@ function removeClassesOnce(el, names) {
 function recIsOwnMutation(rec) {
   var n = rec && rec.target;
   if (!n) return false;
+  if (rec.type === "attributes" && (
+    rec.attributeName === SE_SEC_HIDDEN_ATTR ||
+    rec.attributeName === SE_FOCUS_QUIET_ATTR ||
+    rec.attributeName === SE_PILL_QUIET_ATTR
+  )) return true;
   var nodes = [n];
   if (rec.type === "childList") {
     nodes = nodes.concat(
@@ -79,9 +90,21 @@ function recIsOwnMutation(rec) {
       /* v3：收件箱搬进弹出组后，foot 里那枚由本插件打标隐藏；
        * 弹出组第 4 枚与镜像 badge 也是本插件节点。 */
       el.hasAttribute(SE_FUNC_IB_HIDDEN_ATTR) ||
-      el.hasAttribute(SE_FUNC_IB_ITEM_ATTR)
+      el.hasAttribute(SE_FUNC_IB_ITEM_ATTR) ||
+      /* 升级 badge：body 级 layer + badge 自身都是本插件节点。 */
+      el.hasAttribute(SE_UPD_LAYER_ATTR) ||
+      el.hasAttribute(SE_UPD_BADGE_ATTR) ||
+      /* Focus section tray & popover. */
+      el.hasAttribute(SE_HIDDEN_TRAY_ATTR) ||
+      el.hasAttribute(SE_HIDDEN_POPOVER_ATTR)
     )) return true;
     if (el.closest && el.closest("[" + SE_SCROLLJUMP_LAYER_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_UPD_LAYER_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_HIDDEN_TRAY_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_HIDDEN_POPOVER_ATTR + "]")) return true;
+    /* 宿主 rail 升级钮被浮层吸收时加的类（我们写的），其 class 变化不能反过来
+     * 触发 pass，否则形成自激。 */
+    if (el.classList && el.classList.contains("se-upd-absorbed")) return true;
     // The inline rename editor and body-mounted status layer are plugin-owned.
     if (el.closest && el.closest(".se-sec-edit")) return true;
     if (el.closest && el.closest("[" + OVERLAY_ATTR + "]")) return true;

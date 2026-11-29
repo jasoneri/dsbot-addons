@@ -25,6 +25,12 @@ const ROW_ATTR = "data-title-pill-row";
 const ASK_PLACED_ATTR = "data-title-pill-ask-placed";
 /** Marks ONLY the injected switch row; never reused on ds-bot's own rows. */
 const SWITCH_ATTR = "data-title-pill-switch";
+/** Focus-section hiding & unread-suppression attributes stamped by 69-focus-sections. */
+const SE_SEC_HIDDEN_ATTR = "data-se-sec-hidden";
+const SE_FOCUS_QUIET_ATTR = "data-se-focus-quiet";
+const SE_PILL_QUIET_ATTR = "data-se-quiet";
+const SE_HIDDEN_TRAY_ATTR = "data-se-hidden-tray";
+const SE_HIDDEN_POPOVER_ATTR = "data-se-hidden-popover";
 
 /** The observer watches `class`; identity writes must not schedule another pass. */
 function setAttrOnce(el, name, value) {
@@ -47,6 +53,11 @@ function removeClassesOnce(el, names) {
 function recIsOwnMutation(rec) {
   var n = rec && rec.target;
   if (!n) return false;
+  if (rec.type === "attributes" && (
+    rec.attributeName === SE_SEC_HIDDEN_ATTR ||
+    rec.attributeName === SE_FOCUS_QUIET_ATTR ||
+    rec.attributeName === SE_PILL_QUIET_ATTR
+  )) return true;
   var nodes = [n];
   if (rec.type === "childList") {
     nodes = nodes.concat(
@@ -78,9 +89,21 @@ function recIsOwnMutation(rec) {
       /* v3：收件箱搬进弹出组后，foot 里那枚由本插件打标隐藏；
        * 弹出组第 4 枚与镜像 badge 也是本插件节点。 */
       el.hasAttribute(SE_FUNC_IB_HIDDEN_ATTR) ||
-      el.hasAttribute(SE_FUNC_IB_ITEM_ATTR)
+      el.hasAttribute(SE_FUNC_IB_ITEM_ATTR) ||
+      /* 升级 badge：body 级 layer + badge 自身都是本插件节点。 */
+      el.hasAttribute(SE_UPD_LAYER_ATTR) ||
+      el.hasAttribute(SE_UPD_BADGE_ATTR) ||
+      /* Focus section tray & popover. */
+      el.hasAttribute(SE_HIDDEN_TRAY_ATTR) ||
+      el.hasAttribute(SE_HIDDEN_POPOVER_ATTR)
     )) return true;
     if (el.closest && el.closest("[" + SE_SCROLLJUMP_LAYER_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_UPD_LAYER_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_HIDDEN_TRAY_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_HIDDEN_POPOVER_ATTR + "]")) return true;
+    /* 宿主 rail 升级钮被浮层吸收时加的类（我们写的），其 class 变化不能反过来
+     * 触发 pass，否则形成自激。 */
+    if (el.classList && el.classList.contains("se-upd-absorbed")) return true;
     // The inline rename editor and body-mounted status layer are plugin-owned.
     if (el.closest && el.closest(".se-sec-edit")) return true;
     if (el.closest && el.closest("[" + OVERLAY_ATTR + "]")) return true;
@@ -1132,6 +1155,7 @@ function seMenuHookStop() {
     if (seMenuHookBound && typeof document.removeEventListener === "function") {
       document.removeEventListener("pointerdown", seMenuHookMark, true);
       document.removeEventListener("click", seMenuHookMark, true);
+      document.removeEventListener("contextmenu", seMenuHookMark, true);
       document.removeEventListener("keydown", seMenuHookMark, true);
     }
   } catch (e3) {}
@@ -1191,6 +1215,7 @@ function seMenuHookInstall() {
       if (!seMenuHookBound && typeof document.addEventListener === "function") {
         document.addEventListener("pointerdown", seMenuHookMark, { capture: true, passive: true });
         document.addEventListener("click", seMenuHookMark, { capture: true, passive: true });
+        document.addEventListener("contextmenu", seMenuHookMark, { capture: true, passive: true });
         document.addEventListener("keydown", seMenuHookMark, true);
         seMenuHookBound = true;
       }
@@ -2354,6 +2379,8 @@ function seSecAggUnbindEvents() {
 function syncSecAgg() {
   var secs = document.querySelectorAll(".bt-rail-sec[data-sec-id]");
   var marks = readUnreadMarksSnap();
+  var hiddenSet = seFocusReadHiddenSet();
+  var suppressUnread = seFocusReadSuppressUnread();
   // Reuse any existing layer so reconciliation does not duplicate its rows.
   var layer = document.querySelector("body > ." + SE_AGG_LAYER_CLASS) || null;
   var kept = Object.create(null);
@@ -2363,25 +2390,35 @@ function syncSecAgg() {
   for (var i = 0; i < secs.length; i++) {
     var sec = secs[i];
     var secId = sec.getAttribute("data-sec-id") || "";
+    if (!secId || hiddenSet[secId]) continue;
     var div = sec.querySelector(".bt-rail-sec-div");
     var pill = div ? div.querySelector(".bt-rail-sec-pill") : null;
     var cluster = sec.querySelector(".bt-rail-folder .bt-cluster");
     // A partially mounted folded section is not ready to render.
-    if (!secId || !pill || !cluster) continue;
+    if (!pill || !cluster) continue;
     var agg = layer && layer.querySelector(
       '.se-sec-agg[' + SE_AGG_FOR_ATTR + '="' + secId + '"]');
     var roster = seSecAggRosterOf(cluster);
     if (!roster) continue;
     var parts = seSecAggParts(roster, secId);
+    var focusState = seFocusCompute({
+      suppressUnread: suppressUnread,
+      isCollapsed: true,
+      secId: secId,
+    });
     var hasU = false, hasA = false, hasP = false;
     for (var k = 0; k < parts.length; k++) {
       var it = parts[k];
-      if (!hasU && it.part && marks.has(it.part)) hasU = true;
+      if (!focusState.showSecAggUnread) {
+        hasU = false;
+      } else if (!hasU && it.part && marks.has(it.part)) {
+        hasU = true;
+      }
       if (!hasA && seSecAggAsk(roster, it.part)) hasA = true;
       if (!hasP && (it.isRoom
         ? seSecAggRoomApproval(roster, it.roomId)
         : seSecAggApproval(roster, it.botId))) hasP = true;
-      if (hasU && hasA && hasP) break;
+      if ((hasU || !focusState.showSecAggUnread) && hasA && hasP) break;
     }
     var sig = (hasU ? "1" : "0") + (hasA ? "1" : "0") + (hasP ? "1" : "0");
     if (sig === "000") continue;
@@ -2806,11 +2843,14 @@ var SE_SJ_FOOT_PAD = 24;
 /* rail foot 钮间距：回滚为宿主原值 8（11-28 曾收 0 换 16px，越权，已回滚）。
  * 保留常量只为让 85-css 显式写回宿主值，避免继承漂移。 */
 var SE_SJ_FOOT_GAP = 8;
-/* rail list 底部让位（唯一在册的 y 杠杆）。11-28 定 1：
- * 每减 1px → list 高 +1、条顶与三角同步下移 1px；命中盒高由
+/* rail list 底部让位（唯一在册的 y 杠杆）。
+ * 11-28 定 1：每减 1px → list 高 +1、条顶与三角同步下移 1px；命中盒高由
  * SE_SJ_RAIL_HIT_HEIGHT 派生（三角 28 + 让位），顶边贴 layer 顶。
- * 1 = 用户指定的 top:15px（44 − (28 + 1) = 15）。 */
-var SE_SJ_LIST_RESERVE = 1;
+ * 1 = 用户指定的 top:15px（44 − (28 + 1) = 15）。
+ * 11-29 用户令：layer top 再下移 10px、bt-list 再高 10px → 让位 1−10=−9
+ * （584 实测 layer.top 721→731）。不变量仍闭合：foot.top = list.bottom +
+ * 让位 + side.gap 6 保持不动、btnTop 不动、盒底 = btnTop − 2 成立。 */
+var SE_SJ_LIST_RESERVE = -9;
 /* rail 顶部按钮组（宿主 .bt-rail-top）：11-28 曾收 gap 8→4 / padding 8→0 换 20px，
  * 越权，已整条回滚并删除对应 CSS 规则；此处不留常量。 */
 /* 形态标记属性（挂在 .bt-side 上，供 85-css 分形态写规则）。 */
@@ -2852,13 +2892,15 @@ var SE_SJ_EDGE_EPS = 1;
 function seScrollJumpIcon(which) {
   /* v2.1 修复：三角轮廓从「CSS border + clip-path」改为 SVG stroke path。
    * 根因：clip-path 只裁已有 border 像素，不会沿斜边生成新描边，导致 ⌐/¬
-   * 形态（顶边+竖边，斜边零像素）。改用一条带 stroke 的 path 画三角轮廓，
-   * stroke 沿路径几何（含斜边）均匀分布像素，DPR 下斜边由抗锯齿补全。
+   * 形态（顶边+竖边，斜边零像素）。改用一条带 stroke 的 path 画三角轮廓。
    *
-   * viewBox 0 0 28 28、svg 28×28；path 0.75 内缩让 1.5 stroke 不被盒边界裁半。
-   * 选「内缩 0.75」而非「overflow:visible」：内缩让 svg 盒尺寸 = 视觉尺寸 28，
-   * N6 的「三角 bbox 28×28 ±1」直接对得上 svg 盒；overflow:visible 会把 stroke
-   * 溢出 0.75px 到盒外，bbox 会变成 29.5，让量测复杂化。
+   * 2026-11-29 用户令：斜边不渲染，只留两条直角边（顶边 + 竖边），
+   * 线宽 1.5 → 2.5、颜色 currentColor → var(--bt-accent, currentColor)。
+   * 因此 path 不再闭合（去掉 Z），斜边像素归零；两条边仍是同一 stroke。
+   *
+   * viewBox 0 0 28 28、svg 28×28；2.5 stroke 半宽 1.25，path 内缩 1.25
+   * 让描边正好贴住盒边界、不被裁半。内缩而非 overflow:visible，是为了让
+   * svg 盒尺寸 = 视觉尺寸 28，N6 的「三角 bbox 28×28 ±1」直接对得上 svg 盒。
    */
   var SVG = "http://www.w3.org/2000/svg";
   var svg = document.createElementNS(SVG, "svg");
@@ -2867,18 +2909,19 @@ function seScrollJumpIcon(which) {
   svg.setAttribute("viewBox", "0 0 28 28");
   svg.setAttribute("fill", "none");
   svg.setAttribute("aria-hidden", "true");
-  /* 外层轮廓 path：三角描边。
-   * bottom（左钮，直角左上）：M0.75 0.75 H27.25 L0.75 27.25 Z
-   *   顶点 (0.75,0.75)、(27.25,0.75)、(0.75,27.25)，斜边从右上到左下。
-   * top（右钮，直角右上）：M0.75 0.75 H27.25 V27.25 Z
-   *   顶点 (0.75,0.75)、(27.25,0.75)、(27.25,27.25)，斜边从左上到右下。 */
+  /* 外层轮廓 path：两条直角边，不画斜边（2026-11-29 用户令）。
+   * bottom（左钮，直角左上）：M26.75 1.25 H1.25 V26.75
+   *   顶边从右到左，再沿左边向下；斜边不画（无 Z、无第三段）。
+   * top（右钮，直角右上）：M1.25 1.25 H26.75 V26.75
+   *   顶边从左到右，再沿右边向下；斜边不画（无 Z、无第三段）。
+   * 内缩 1.25 = 2.5 stroke 半宽，描边不越出 28 盒。 */
   var outline = document.createElementNS(SVG, "path");
   outline.setAttribute("d", which === "top"
-    ? "M0.75 0.75 H27.25 V27.25 Z"
-    : "M0.75 0.75 H27.25 L0.75 27.25 Z");
+    ? "M1.25 1.25 H26.75 V26.75"
+    : "M26.75 1.25 H1.25 V26.75");
   outline.setAttribute("fill", "none");
-  outline.setAttribute("stroke", "currentColor");
-  outline.setAttribute("stroke-width", "1.5");
+  outline.setAttribute("stroke", "var(--bt-accent, currentColor)");
+  outline.setAttribute("stroke-width", "2.5");
   outline.setAttribute("stroke-linejoin", "miter");
   outline.setAttribute("data-se-sj-outline", "");
   svg.appendChild(outline);
@@ -3268,6 +3311,34 @@ var seFuncFloatEl = null;
 var seFuncLastTrig = null;
 var seFuncWarned = false;
 
+/* 宿主升级钮定位：优先 rail 顶部区，其次展开态顶部区，最后任意。
+ * 宿主 UpdateButton 无升级时整钮 return null，所以「查到节点」＝「有升级」。 */
+function seHostUpdateBtn() {
+  try {
+    var sels = [
+      ".bt-rail-top .bt-round.bt-update",
+      ".bt-side-top .bt-round.bt-update",
+      ".bt-round.bt-update"
+    ];
+    for (var i = 0; i < sels.length; i++) {
+      var n = document.querySelector(sels[i]);
+      if (n) return n;
+    }
+  } catch (e) {}
+  return null;
+}
+
+/* 宿主升级 phase（idle/installing/installed/updated/failed/available）；
+ * 无钮时返回 ""。 */
+function seFuncUpdatePhase() {
+  try {
+    var n = seHostUpdateBtn();
+    if (!n) return "";
+    return n.getAttribute("data-phase") || "available";
+  } catch (e) {}
+  return "";
+}
+
 /* Resolve the host's action object from a bounded React fiber walk. */
 function seHostActions() {
   try {
@@ -3337,6 +3408,25 @@ function seFuncIconSvg(kind) {
       d: "M3 11h4l1 2h4l1-2h4",
       stroke: "currentColor", "stroke-width": "1.5", fill: "none", "stroke-linejoin": "round"
     }));
+  } else if (kind === "update") {
+    /* 升级：复刻宿主 CloudDownloadIcon（client.js:30941）。三态：
+   * available/installing/failed → 云+向下箭头（箭头组带 bt-cloud-arrow）；
+   * installed/updated → 云+勾。fill none、stroke currentColor、stroke-width 1.5。 */
+    svg = el("svg", { width: "16", height: "16", viewBox: "0 0 20 20", fill: "none",
+      stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round",
+      "stroke-linejoin": "round", "aria-hidden": "true" });
+    svg.appendChild(el("path", {
+      d: "M6.5 15.25H5.75a3.25 3.25 0 0 1-.55-6.45 4.75 4.75 0 0 1 9.2-1.1 3.75 3.75 0 0 1 .1 7.55H13.5"
+    }));
+    var phase = seFuncUpdatePhase();
+    if (phase === "installed" || phase === "updated") {
+      svg.appendChild(el("path", { d: "M7.75 13.25l1.75 1.75 3-3.25" }));
+    } else {
+      var arrow = el("g", { "class": "bt-cloud-arrow" });
+      arrow.appendChild(el("path", { d: "M10 9.75v7" }));
+      arrow.appendChild(el("path", { d: "M7.75 14.5L10 16.75l2.25-2.25" }));
+      svg.appendChild(arrow);
+    }
   } else {
     svg = el("svg", { width: "18", height: "18", viewBox: "0 0 20 20", "aria-hidden": "true" });
     svg.appendChild(el("path", { d: "M10 3.5v13M3.5 10h13", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", fill: "none" }));
@@ -3389,6 +3479,13 @@ function seFuncRunAction(kind, label, trigger) {
       var ib = document.querySelector(".bt-leftcol-foot .bt-ib-trigger");
       if (ib && typeof ib.click === "function") { ib.click(); return; }
     }
+    if (kind === "update") {
+      /* 升级：不复制宿主更新弹窗，收起浮层后直接点宿主那枚 .bt-round.bt-update
+       * （宿主自管 .bt-update-pop，z-index 60）。宿主钮不在则什么都不做。 */
+      var up = seHostUpdateBtn();
+      if (up && typeof up.click === "function") { up.click(); return; }
+      return;
+    }
     if (kind === "search" || kind === "new-group") {
       if (!seFuncWarned) {
         seFuncWarned = true;
@@ -3429,20 +3526,46 @@ var SE_FUNC_ITEMS = [
   { kind: "new-group", label: "新建分组" },
   { kind: "search", label: "搜索" },
   { kind: "new-chat", label: "新建" },
-  /* v3 §4：收件箱从 rail foot 搬进本弹出组（第 4 枚，固定在末尾）。
+  /* 用户 2026-11-29 二改：升级入口收敛为 se-update-badge（可点角标），浮层
+   * 不再放第 5 枚升级钮——「badge 本身就是入口，浮层里再来一枚是一式两份」。
+   * badge 的图标/点击/弹窗重锚全在 67-update-badge.js。 */
+  /* v3 §4：收件箱从 rail foot 搬进本弹出组（固定在末尾）。
    * 宽屏无本弹出组，宽屏的收件箱留在 .bt-side-top，不受影响。 */
   { kind: "inbox", label: "收件箱" }
 ];
+
+/* 当前应渲染的条目：update 项已移除（badge 是唯一入口），此处仅保留结构。 */
+function seFuncActiveItems() {
+  var out = [];
+  for (var i = 0; i < SE_FUNC_ITEMS.length; i++) {
+    out.push(SE_FUNC_ITEMS[i]);
+  }
+  return out;
+}
+
+/* 条目存在性签名：phase 变化时重建 wrap（badge 图标三态依赖它）。 */
+function seFuncItemSignature() {
+  var phase = seFuncUpdatePhase();
+  return (phase ? "u:" + phase : "u:-");
+}
 function seFuncEnsureFloat(trigger) {
   try {
-    if (seFuncFloatEl && seFuncFloatEl.isConnected) return seFuncFloatEl;
+    var sig = seFuncItemSignature();
+    if (seFuncFloatEl && seFuncFloatEl.isConnected) {
+      /* 条目签名不变 → 复用；变了 → 拆了重建（宿主升级钮中途出现/消失，
+       * 或 phase 切换要换图标）。 */
+      if (seFuncFloatEl.__seFuncSig === sig) return seFuncFloatEl;
+      seFuncHide();
+    }
     var wrap = document.createElement("div");
     wrap.className = "sidebar-func-float";
     wrap.setAttribute(SE_FUNC_FLOAT_ATTR, "");
     wrap.setAttribute("role", "menu");
     wrap.setAttribute("aria-label", "侧边栏功能");
-    for (var k = 0; k < SE_FUNC_ITEMS.length; k++) {
-      var item = SE_FUNC_ITEMS[k];
+    wrap.__seFuncSig = sig;
+    var items = seFuncActiveItems();
+    for (var k = 0; k < items.length; k++) {
+      var item = items[k];
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "bt-round";
@@ -3675,6 +3798,13 @@ function syncFuncFloat() {
       seFuncHide();
     }
     seFuncSyncInbox(foot, seFuncFloatEl);
+    /* 浮层开着时宿主升级钮中途出现/消失（或 phase 变化换图标）→ 重建条目。
+     * 只重建条目，位置由 seFuncShow 的定位算法重算（它依赖首钮，首钮不变）。 */
+    if (seFuncFloatEl && seFuncFloatEl.isConnected &&
+        seFuncFloatEl.__seFuncSig !== seFuncItemSignature()) {
+      var liveTrig = seFuncFloatEl.__seFuncTrigger || trig;
+      try { seFuncShow(liveTrig); } catch (eRe) {}
+    }
     trig.classList.add(SE_FUNC_TRIGGER_CLASS);
     trig.setAttribute(SE_FUNC_TRIG_ATTR, "");
     seFuncLastTrig = trig;
@@ -3867,6 +3997,491 @@ function hasUnreadLabel(row) {
   return UNREAD_LABEL_RE.test(label);
 }
 
+/* ---- 升级提示：触发钮右上角飞出的圆形 badge ------------------------------
+ * 用户 2026-11-28 原话：「把 bt-round bt-update 也纳入 sidebar-func-float ，
+ * 然后有升级时用 右上角飞出的 badge-pill，icon 同样是 bt-round bt-update 的 svg」；
+ * 2026-11-29 纠正：「更新提示的 bt-round show-sidebar-func 的右上角飞出 badge-pill
+ * 在哪了我请问」——badge 不是窗口右上角，是**触发钮**（.bt-round.show-sidebar-func，
+ * 即 rail foot 里那枚「新建」）的右上角飞出。
+ *
+ * 【存在性判据（宿主真值）】ds-bot UpdateButton 无升级时整钮 return null
+ * （client.js:50257）→「DOM 里存在 .bt-round.bt-update」＝「有升级」。
+ * 判据函数复用 65 段的 seHostUpdateBtn()/seFuncUpdatePhase()。
+ *
+ * 【锚点】rail 态触发钮（[data-se-func-trigger] / .show-sidebar-func，由 65 段
+ * syncFuncFloat 打标）。badge 的**圆心**落在触发钮**右上角外 2px**：一半压住
+ * 按钮角、一半悬在外面。偏移量级沿用既有徽章语言（85-css 的 .bt-ib-badge 用
+ * -3px）。触发钮 rect 每趟 pass 重读（先比后写），窗口 resize / 侧栏形态切换
+ * 都跟随。无触发钮（wide / .bt-side-top）→ 不渲染 badge。
+ *
+ * 【形态】小圆形悬浮角标（用户 1dfe 定稿语言「右上角飞出的悬浮圆形角标」），
+ * 内装 seFuncIconSvg("update") 云 svg 缩放适配；不是 32×32 云钮复刻。
+ * layer 保留（body 级，pointer-events:none），badge 自身 pointer-events:auto。
+ *
+ * 【行为】
+ *   - 有升级 → badge 出现，从触发钮右上角外侧飞入一次，之后常驻静默；
+ *   - 只在「刚变为可用」或 phase 变时飞一次（seUpdFlownSig 去重）；
+ *   - 宿主钮消失 → badge 立即撤除，清「已飞过」记忆；
+ *   - 点击 badge = 收起任意浮层后点宿主 .bt-round.bt-update（不复制宿主弹窗）；
+ *     stopPropagation，不与触发钮的浮层开合互相干扰。
+ *
+ * 【动画】入场沿用 sec-agg 同款曲线（.28s cubic-bezier(0.34,1.56,0.64,1)），
+ * 方向从右上角飞入。prefers-reduced-motion 下 animation:none（CSS 已给）。
+ *
+ * 【非破坏】不向 .bt-side / .bt-list / .bt-side-top 子树插节点；只读宿主钮状态。
+ * dispose 摘 layer、摘吸收类、清模块态。
+ */
+var SE_UPD_LAYER_ATTR = "data-se-update-badge-layer";
+var SE_UPD_BADGE_ATTR = "data-se-update-badge";
+/* 宿主 rail 顶部钮被浮层吸收后加的类（85-css 给 display:none!important）。
+ * 守恒：有升级 ⇔ rail 态吸收，与浮层开合无关（详见下方 seUpdAbsorbRailHostBtn）。 */
+var SE_UPD_ABSORBED_CLASS = "se-upd-absorbed";
+var seUpdLayer = null;
+var seUpdBadgeEl = null;
+/* 上一次飞出的 presence 签名：相同则不重飞。 */
+var seUpdFlownSig = "";
+/* 上次同步时的「有升级」布尔，用于判断「刚变为可用」。 */
+var seUpdWasAvailable = false;
+/* 本次同步里被吸收的宿主钮（用于摘类对账）。 */
+var seUpdAbsorbedBtn = null;
+/* badge 定位缓存（先比后写）。 */
+var seUpdLastLeft = null;
+var seUpdLastTop = null;
+/* badge 相对触发钮右上角的偏移：badge **圆心**落在触发钮角上。
+ * 11-29 用户令「left 减少、top 增加」→ 圆心从角外 2px 收到角内 3px
+ * （贴角偏内，badge 主体盖在按钮右上角、外悬 ≤6px），避让上方
+ * scroll-jump 三角区。数值语言沿用 .bt-ib-badge 的 -3px 量级。 */
+var SE_UPD_BADGE_OFFSET_X = -3;
+var SE_UPD_BADGE_OFFSET_Y = -3;
+
+/* 触发钮：65 段 syncFuncFloat 给 rail foot 那枚「新建」打的两个标记。
+ * wide 态无此钮 → 返回 null → badge 不渲染。
+ * 必须校验它仍在 rail foot 内：65 段在切到 wide 时只会恢复图标、不会摘掉旧节点上
+ * 的标记属性，若节点仍 isConnected，光靠属性会误判为「有触发钮」。 */
+function seUpdAnchorBtn() {
+  try {
+    var n = document.querySelector("[" + SE_FUNC_TRIG_ATTR + "]");
+    if (!n || !n.isConnected) {
+      n = document.querySelector("button.bt-round." + SE_FUNC_TRIGGER_CLASS);
+    }
+    if (!n || !n.isConnected) return null;
+    if (!n.closest || !n.closest(".bt-leftcol-foot-rail")) return null;
+    return n;
+  } catch (e) {}
+  return null;
+}
+
+/* badge 定位：触发钮 rect 的右上角外沿。layer 是 fixed，直接写视口坐标。
+ * 三种情况把 badge 藏起来（visibility:hidden，保留节点与动画状态）：
+ *   1. 量不到触发钮 rect（被折叠 / display:none），否则 fixed 会停在视口左上角；
+ *   2. 功能浮层开着——浮层从触发钮中心向右展开，首钮正好压住触发钮，
+ *      badge（z40）会盖在浮层第二个钮的左上角上，视觉打架；
+ *   3. 浮层里本就有「升级」条目，浮层开着时 badge 是冗余信息。
+ * 另外宿主升级弹层 `.bt-update-pop` 开着时也藏：弹层在 .bt-leftcol 的层叠上下文
+ * 里，它的 z60 出不来，压不过 body 级 z40 的 badge，干脆让 badge 让位。 */
+function seUpdPlaceBadge() {
+  try {
+    if (!seUpdBadgeEl || !seUpdBadgeEl.isConnected) return;
+    var occupied = false;
+    try { occupied = !!(seFuncFloatEl && seFuncFloatEl.isConnected); } catch (eF) {}
+    if (!occupied) {
+      /* 宿主弹层是否**真的显示**：节点可能是常驻的（只是 display:none /
+       * visibility:hidden / opacity:0），只看 querySelector 命中会把 badge 永久
+       * 藏掉。三重判据缺一不可，任一不满足都视为未开。 */
+      try {
+        var pop = document.querySelector(".bt-update-pop");
+        if (pop) {
+          var cs = window.getComputedStyle ? window.getComputedStyle(pop) : null;
+          var disp = cs ? cs.display : pop.style.display;
+          var vis = cs ? cs.visibility : "";
+          var op = cs ? parseFloat(cs.opacity) : 1;
+          if (disp !== "none" && vis !== "hidden" && !(op <= 0.01)) {
+            var pr0 = pop.getBoundingClientRect();
+            occupied = !!(pr0.width || pr0.height);
+          }
+        }
+      } catch (eP) {}
+    }
+    var anchor = occupied ? null : seUpdAnchorBtn();
+    var ar = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+    if (!ar || (!ar.width && !ar.height)) {
+      if (seUpdBadgeEl.style.visibility !== "hidden") seUpdBadgeEl.style.visibility = "hidden";
+      return;
+    }
+    if (seUpdBadgeEl.style.visibility === "hidden") seUpdBadgeEl.style.visibility = "";
+    var size = seUpdBadgeEl.offsetWidth || 16;
+    /* badge 圆心 = 触发钮右上角外 2px：left/top 由圆心减半径得到。
+     * 结果：徽章一半压在按钮右上角、一半悬在外面（标准角标读法）。 */
+    var left = Math.round(ar.right + SE_UPD_BADGE_OFFSET_X - size / 2);
+    var top = Math.round(ar.top - SE_UPD_BADGE_OFFSET_Y - size / 2);
+    if (seUpdLastLeft !== left) {
+      seUpdBadgeEl.style.left = left + "px";
+      seUpdLastLeft = left;
+    }
+    if (seUpdLastTop !== top) {
+      seUpdBadgeEl.style.top = top + "px";
+      seUpdLastTop = top;
+    }
+  } catch (e) {}
+}
+
+/* 触发钮 rect / 浮层开合只在 pass 时重读，但两件事都不会产生「非本插件」的
+ * DOM 变更（浮层 wrap 是我们的节点，被 00-header 过滤掉，不触发 pass），
+ * 所以这里补自己的重定位时机：
+ *   - window / visualViewport resize（移动端地址栏收放）；
+ *   - document 捕获阶段的 click（浮层的开、关都在点击里发生；捕获在目标
+ *     handler 之前跑，所以推迟一帧再量）。
+ * 只绑一次，dispose 摘。 */
+var seUpdBoundResize = false;
+var seUpdPlaceFrame = null;
+
+function seUpdSchedulePlace() {
+  if (seUpdPlaceFrame !== null) return;
+  /* 便宜的前置判据：本段没有任何东西在页面上时不排队。这个处理器挂在 document
+   * 捕获阶段，会收到应用里每一次点击，早退是必须的。 */
+  if (!(seUpdBadgeEl && seUpdBadgeEl.isConnected)) {
+    var probe = null;
+    try { probe = document.querySelector(".bt-update-pop"); } catch (ePr) {}
+    if (!probe) return;
+  }
+  var run = function () {
+    seUpdPlaceFrame = null;
+    var hasBadge = !!(seUpdBadgeEl && seUpdBadgeEl.isConnected);
+    var pop = null;
+    try { pop = document.querySelector(".bt-update-pop"); } catch (eQ) {}
+    if (!hasBadge && !pop) return;
+    try { seUpdPlaceBadge(); } catch (eP) {}
+    /* 只有弹层真的在 DOM 里才排重锚，避免每次点击都留定时器。 */
+    if (!pop) return;
+    /* 点 badge / 点浮层里的升级项都会让宿主弹层刚挂上；它自己的定位基于
+     * 被 display:none 的宿主钮（rect 全零），所以这里紧接着再重锚一次。
+     * 弹层可能在更晚一帧才插入（宿主 useLayoutEffect 时序），故补两个兜底；
+     * 每趟兜底都先 seUpdPlaceBadge 让 badge 按「pop 已开」让位，再重锚弹层——
+     * 只跑 reanchor 的话 badge 让位就再无触发点（2026-11-29 A6 探针抓到）。
+     * 两趟都幂等（先比后写）。 */
+    try { seUpdPlaceBadge(); } catch (ePB0) {}
+    try { seUpdReanchorPop(); } catch (eR0) {}
+    try {
+      setTimeout(function () {
+        try { seUpdPlaceBadge(); } catch (ePB1) {}
+        try { seUpdReanchorPop(); } catch (eR1) {}
+      }, 0);
+    } catch (eT) {}
+    try {
+      setTimeout(function () {
+        try { seUpdPlaceBadge(); } catch (ePB2) {}
+        try { seUpdReanchorPop(); } catch (eR2) {}
+      }, 120);
+    } catch (eT2) {}
+  };
+  try {
+    if (typeof requestAnimationFrame === "function") {
+      seUpdPlaceFrame = requestAnimationFrame(run);
+    } else {
+      seUpdPlaceFrame = setTimeout(run, 16);
+    }
+  } catch (e) {
+    seUpdPlaceFrame = null;
+  }
+}
+
+function seUpdBindResize() {
+  if (seUpdBoundResize) return;
+  try {
+    window.addEventListener("resize", seUpdPlaceBadge);
+    if (window.visualViewport && window.visualViewport.addEventListener) {
+      window.visualViewport.addEventListener("resize", seUpdPlaceBadge);
+    }
+    document.addEventListener("click", seUpdSchedulePlace, true);
+    /* 浮层也可能被「点空白处」经 pointerdown 关掉（seFuncOutsideDown），
+     * 那种点击不一定跟一个 click，所以 pointerdown 也排一次（rAF 内合并）。 */
+    document.addEventListener("pointerdown", seUpdSchedulePlace, true);
+    seUpdBoundResize = true;
+  } catch (e) {}
+}
+function seUpdUnbindResize() {
+  if (!seUpdBoundResize) return;
+  try {
+    window.removeEventListener("resize", seUpdPlaceBadge);
+    if (window.visualViewport && window.visualViewport.removeEventListener) {
+      window.visualViewport.removeEventListener("resize", seUpdPlaceBadge);
+    }
+    document.removeEventListener("click", seUpdSchedulePlace, true);
+    document.removeEventListener("pointerdown", seUpdSchedulePlace, true);
+  } catch (e) {}
+  if (seUpdPlaceFrame !== null) {
+    try {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(seUpdPlaceFrame);
+      else clearTimeout(seUpdPlaceFrame);
+    } catch (eC) {}
+    seUpdPlaceFrame = null;
+  }
+  seUpdBoundResize = false;
+}
+
+function seUpdAvailable() {
+  /* 与弹出组第 5 枚同源：presence 判据。宿主 UpdateButton 无升级时整钮
+   * return null（client.js:50257），所以「DOM 里存在 .bt-round.bt-update」
+   * ＝「有升级」。不能用 phase 判——宿主 available 未下载态是 data-phase="idle"
+   * （update.available=true 但还没点下载），phase 口径会把它漏掉。
+   * phase 只负责两件事：seUpdFlownSig 去重、图标三态（installed/updated → 勾）。 */
+  return seHostUpdateBtn() != null;
+}
+
+function seUpdEnsureLayer() {
+  try {
+    if (seUpdLayer && seUpdLayer.isConnected) return seUpdLayer;
+    var layer = document.createElement("div");
+    layer.setAttribute(SE_UPD_LAYER_ATTR, "");
+    /* 不设 aria-hidden：badge 是真实可聚焦按钮，挂在 aria-hidden 容器里会被
+     * 读屏整棵剪掉，等于把升级提示对无障碍用户藏起来。layer 自身无文本。 */
+    layer.__seUpdFibre = FIBRE;
+    document.body.appendChild(layer);
+    seUpdLayer = layer;
+    seUpdBadgeEl = null;
+    return layer;
+  } catch (e) {}
+  return null;
+}
+
+function seUpdMakeBadge() {
+  var btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "se-update-badge";
+  btn.setAttribute(SE_UPD_BADGE_ATTR, "");
+  var host = seHostUpdateBtn();
+  var label = (host && host.getAttribute("aria-label")) || "有可用升级";
+  btn.setAttribute("aria-label", label);
+  btn.setAttribute("title", label);
+  btn.__seUpdFibre = FIBRE;
+  btn.appendChild(seFuncIconSvg("update"));
+  /* 指针隔离：badge 有一半压在触发钮右上角上，pointerdown/click 都要挡住，
+   * 不让事件漏到下面的触发钮把浮层开出来。badge 挂在 body 级 layer 里，
+   * 本来就不是触发钮的后代，所以这里挡的是文档级处理器。 */
+  btn.addEventListener("pointerdown", function (e) {
+    try { e.stopPropagation(); } catch (e0) {}
+  });
+  btn.addEventListener("click", function (e) {
+    try { e.preventDefault(); e.stopPropagation(); } catch (e1) {}
+    /* 收起本插件的功能浮层（若开着），再点宿主升级钮。 */
+    try { if (typeof seFuncHide === "function") seFuncHide(); } catch (eH) {}
+    var up = seHostUpdateBtn();
+    if (up && typeof up.click === "function") up.click();
+  });
+  return btn;
+}
+
+/* ---- 宿主 rail 顶部钮的吸收（用户 2026-11-29：不许一式两份） -------------
+ * 用户原话：「这他妈都进 sidebar-func-float 了，还留一个顶部的 bt-round
+ * bt-update 干嘛……不就是因为有升级时挤占了 bt-list 的可视高度所以才移走吗，
+ * 我他妈不是要一式两份这种蠢 uiux」。
+ *
+ * 规则：
+ *   - 仅 rail 态（宿主钮在 .bt-rail-top 内）且**有升级**时，给宿主钮加
+ *     se-upd-absorbed（display:none!important）→ rail-top 矮一格，
+ *     .bt-list 多一格高度。
+ *   - wide 态（.bt-side-top 内）不藏不碰：那里没有浮层，宿主钮是唯一入口。
+ *   - 守恒：有升级 ⇔ rail 态吸收，**与浮层开合无关**。浮层收起时吸收类必须
+ *     保留，否则宿主钮弹回 rail-top、腾出的格子丢回，且点升级项→收层→宿主
+ *     pop 开的同屏会出现一式两份。浮层入口是触发钮（rail 态 aria-label
+ *     「新建」，在 .bt-rail-top），不是宿主升级钮，吸收不影响浮层开合。
+ *   - 无升级/teardown → 摘类。
+ * React 外挂类可存活（与 syncFuncFloat 给触发钮加 show-sider-func 同法）。 */
+function seUpdAbsorbRailHostBtn(shouldAbsorb) {
+  try {
+    var host = seHostUpdateBtn();
+    /* 只认 rail 顶部区那枚；wide 的 .bt-side-top 钮永不吸收。 */
+    var inRailTop = false;
+    try {
+      inRailTop = !!(host && host.closest && host.closest(".bt-rail-top"));
+    } catch (eRT) {}
+    var want = !!(shouldAbsorb && host && inRailTop);
+    if (want) {
+      if (!host.classList.contains(SE_UPD_ABSORBED_CLASS)) {
+        host.classList.add(SE_UPD_ABSORBED_CLASS);
+      }
+      seUpdAbsorbedBtn = host;
+    } else if (seUpdAbsorbedBtn) {
+      /* 摘类：优先摘上次记的那枚（即使宿主已换节点也按类扫一遍兜底）。 */
+      try {
+        if (seUpdAbsorbedBtn.classList) seUpdAbsorbedBtn.classList.remove(SE_UPD_ABSORBED_CLASS);
+      } catch (eRC) {}
+      seUpdAbsorbedBtn = null;
+    }
+    if (!want) {
+      /* 兜底：任何残留的 absorbed 类都摘掉（防宿主重渲染把带类的节点复制）。 */
+      try {
+        var strays = document.querySelectorAll("." + SE_UPD_ABSORBED_CLASS);
+        for (var i = 0; i < strays.length; i++) {
+          strays[i].classList.remove(SE_UPD_ABSORBED_CLASS);
+        }
+      } catch (eRS) {}
+    }
+  } catch (e) {}
+}
+
+/* ---- 宿主 .bt-update-pop 重锚 -------------------------------------------
+ * 宿主钮被 display:none 后 rect 全零，宿主弹层会锚到左上角 (0,6)。badge 现在在
+ * rail foot 触发钮的右上角（视口左下角附近），弹层若仍按「钮下方」算会跑出屏幕。
+ * 改为贴 badge 展开、并夹在视口内：
+ *   - 优先放 badge 正上方（foot 在底部，下方没空间），放不下才放下方；
+ *   - 水平向 badge 左缘对齐，右侧越界则左移。
+ * 尺寸用弹层自身 rect 实测，不猜宽高。
+ * 宿主源码不可读（权限面），无法确认 pop 定位是「开层算一次」还是「持续重算」，
+ * 故按防御式实现：每趟 pass 幂等覆盖 left/top（宿主若重算，下一趟拉回）。 */
+var SE_UPD_POP_GAP = 6;
+var SE_UPD_POP_EDGE = 8;
+
+function seUpdReanchorPop() {
+  try {
+    var pop = document.querySelector(".bt-update-pop");
+    if (!pop) return;
+    /* 只在吸收态下重锚；未吸收时宿主钮还在，宿主的定位是对的，不干预。 */
+    if (!seUpdAbsorbedBtn) return;
+    var w = (typeof window !== "undefined" && window.innerWidth) || 0;
+    var h = (typeof window !== "undefined" && window.innerHeight) || 0;
+    if (!w || !h) return;
+    var pr = null;
+    try {
+      pr = seUpdBadgeEl && seUpdBadgeEl.getBoundingClientRect ? seUpdBadgeEl.getBoundingClientRect() : null;
+    } catch (ePR) { pr = null; }
+    if (!pr || (!pr.width && !pr.height)) return;
+    var popr = pop.getBoundingClientRect();
+    var popW = popr.width || 280;
+    var popH = popr.height || 0;
+    /* 垂直：优先上方；上方塞不下且下方塞得下 → 下方；都塞不下 → 夹在视口内。 */
+    var top;
+    var above = Math.round(pr.top - SE_UPD_POP_GAP - popH);
+    var below = Math.round(pr.bottom + SE_UPD_POP_GAP);
+    if (popH && above >= SE_UPD_POP_EDGE) top = above;
+    else if (popH && below + popH <= h - SE_UPD_POP_EDGE) top = below;
+    else top = SE_UPD_POP_EDGE;
+    if (popH) {
+      var maxTop = h - SE_UPD_POP_EDGE - popH;
+      if (top > maxTop) top = maxTop;
+    }
+    if (top < SE_UPD_POP_EDGE) top = SE_UPD_POP_EDGE;
+    /* 水平：badge 左缘对齐，右侧越界则左移。 */
+    var left = Math.round(pr.left);
+    var maxLeft = Math.max(SE_UPD_POP_EDGE, w - SE_UPD_POP_EDGE - popW);
+    if (left > maxLeft) left = maxLeft;
+    if (left < SE_UPD_POP_EDGE) left = SE_UPD_POP_EDGE;
+    var wantLeft = left + "px";
+    var wantTop = top + "px";
+    if (pop.style.left !== wantLeft) pop.style.left = wantLeft;
+    if (pop.style.top !== wantTop) pop.style.top = wantTop;
+  } catch (e) {}
+}
+var seUpdIconPhase = "";
+
+function seUpdRefreshIcon() {
+  try {
+    if (!seUpdBadgeEl) return;
+    var host = seHostUpdateBtn();
+    var label = (host && host.getAttribute("aria-label")) || "有可用升级";
+    if (seUpdBadgeEl.getAttribute("aria-label") !== label) {
+      seUpdBadgeEl.setAttribute("aria-label", label);
+      seUpdBadgeEl.setAttribute("title", label);
+    }
+    /* 图标三态由 phase 决定。性能守卫（用户 2026-11-29：badge 常驻刷新是
+     * 性能缺陷）：phase 没变就不重建 svg——此前每趟 pass 无条件 replaceChild，
+     * 250ms 一趟、每趟一次 DOM 替换，控制台里 badge 一直在闪。 */
+    var phase = seFuncUpdatePhase();
+    if (phase === seUpdIconPhase) return;
+    seUpdIconPhase = phase;
+    var old = seUpdBadgeEl.querySelector("svg");
+    if (old) {
+      var fresh = seFuncIconSvg("update");
+      old.parentNode.replaceChild(fresh, old);
+    }
+  } catch (e) {}
+}
+
+/* 每趟 pass 收尾调用：维护 badge 的存在性、定位与飞入动画。幂等。 */
+function syncUpdateBadge() {
+  try {
+    var available = seUpdAvailable();
+    /* badge 锚在触发钮右上角；无触发钮（wide / .bt-side-top）不渲染 badge。 */
+    var anchor = available ? seUpdAnchorBtn() : null;
+    if (!available || !anchor) {
+      /* 无升级、或无触发钮（wide / 无 rail foot）：撤 badge，清「已飞过」记忆
+       * 与定位缓存。两种情况都摘吸收类——无触发钮即非 rail 形态，宿主钮不该
+       * 再被藏（65 段在本函数之前已跑完，rail foot 在就一定已打标，所以这里
+       * 的 anchor 为 null 只可能是真的不在 rail 形态，不会来回抖）。 */
+      if (seUpdBadgeEl && seUpdBadgeEl.parentNode) seUpdBadgeEl.parentNode.removeChild(seUpdBadgeEl);
+      seUpdBadgeEl = null;
+      seUpdFlownSig = "";
+      seUpdWasAvailable = false;
+      seUpdLastLeft = null;
+      seUpdLastTop = null;
+      seUpdAbsorbRailHostBtn(false);
+      return;
+    }
+    var layer = seUpdEnsureLayer();
+    if (!layer) return;
+    if (!seUpdBadgeEl || !seUpdBadgeEl.isConnected) {
+      seUpdBadgeEl = seUpdMakeBadge();
+      layer.appendChild(seUpdBadgeEl);
+      seUpdLastLeft = null;
+      seUpdLastTop = null;
+      /* 新 badge 挂上时给一次入场动画（CSS animation 由属性触发）。 */
+      seUpdBadgeEl.setAttribute("data-se-upd-enter", "");
+    } else {
+      seUpdRefreshIcon();
+    }
+    /* 「刚变为可用」→ 飞一次。签名 = phase；相同签名不重飞，避免每帧重播。 */
+    var sig = seFuncUpdatePhase();
+    if (!seUpdWasAvailable || seUpdFlownSig !== sig) {
+      seUpdFlownSig = sig;
+      if (seUpdBadgeEl) {
+        /* 重播入场：移除再挂属性，强制 animation 重启。 */
+        seUpdBadgeEl.removeAttribute("data-se-upd-enter");
+        /* 读取 offsetWidth 强制 reflow，让 animation 能重新触发。 */
+        void seUpdBadgeEl.offsetWidth;
+        seUpdBadgeEl.setAttribute("data-se-upd-enter", "");
+      }
+    }
+    seUpdWasAvailable = true;
+    /* 定位：贴触发钮右上角外沿（先比后写）。触发钮 rect 每趟重读，
+     * 窗口 resize / 形态切换 / 侧栏滚动都跟随。 */
+    seUpdBindResize();
+    seUpdPlaceBadge();
+    /* 吸收与重锚：守恒 = 有升级 ⇔ rail 态吸收，与浮层开合无关。
+     * （早先锚在「浮层条目在 DOM」是错的：wrap 收起即 false，浮层一收吸收类
+     * 就被摘、宿主钮弹回 rail-top，腾出的格子丢回；且点升级项→收层→宿主 pop
+     * 开的同屏会出现宿主钮+弹层＝一式两份。）
+     * 死局担忧不成立：浮层入口是触发钮（rail 态 aria-label「新建」），不是
+     * 宿主升级钮，吸收与否不影响浮层开合。wide 态由函数内 inRailTop 守卫排除。 */
+    seUpdAbsorbRailHostBtn(true);
+    seUpdReanchorPop();
+  } catch (e) {}
+}
+
+function seUpdDispose() {
+  /* 摘吸收类：本世代加过的全部清掉（含兜底扫全文档）。 */
+  try { seUpdAbsorbRailHostBtn(false); } catch (eAbs) {}
+  try { seUpdUnbindResize(); } catch (eRz) {}
+  try {
+    if (seUpdBadgeEl && seUpdBadgeEl.parentNode) seUpdBadgeEl.parentNode.removeChild(seUpdBadgeEl);
+  } catch (e0) {}
+  seUpdBadgeEl = null;
+  try {
+    if (seUpdLayer && seUpdLayer.parentNode) seUpdLayer.parentNode.removeChild(seUpdLayer);
+  } catch (e1) {}
+  seUpdLayer = null;
+  seUpdFlownSig = "";
+  seUpdWasAvailable = false;
+  seUpdAbsorbedBtn = null;
+  /* 兜底：本世代残株。 */
+  try {
+    var left = document.querySelectorAll("body > [" + SE_UPD_LAYER_ATTR + "]");
+    for (var i = 0; i < left.length; i++) {
+      if (left[i].__seUpdFibre === FIBRE && left[i].parentNode) {
+        left[i].parentNode.removeChild(left[i]);
+      }
+    }
+  } catch (e2) {}
+}
 var SE_SECTION_COLORS_KEY = "dsh-sidebar-enhance:section-colors";
 /* Extend the host palette with visually distinct colors. The two palette rows
  * alternate lightness so adjacent choices remain distinguishable. */
@@ -3937,6 +4552,540 @@ function seColorNorm(hex) {
   if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
   return s;
 }
+/* Focus mode for sections:
+ * 1) Client-side localStorage persistence for whole-section hiding
+ *    (non-destructive DOM hiding via data-se-sec-hidden="true" so React
+ *    reconciliation never fails on missing child nodes) + recovery tray/popover.
+ * 2) Collapsed & hidden section unread badge / breathing animation suppression
+ *    covering both wide (.bt-sec[data-collapsed="true"]) and rail (.bt-rail-sec
+ *    / expanded flat siblings / .se-sec-agg / syncPills overlay). */
+
+var SE_HIDDEN_SECS_KEY = "dsh-sidebar-enhance:hidden-sections";
+var SE_SUPPRESS_UNREAD_KEY = "dsh-sidebar-enhance:suppress-collapsed-unread";
+var SE_FOCUS_CHANGE_EVENT = "dsh-sidebar-enhance:focus-change";
+var SE_FOCUS_API_KEY = "__SE_FOCUS__";
+
+var seFocusPopoverOpen = false;
+var seFocusCachedIdsRaw = null;
+var seFocusCachedIds = [];
+var seFocusOutsideBound = false;
+
+function seFocusNormalizeIds(raw) {
+  var arr = raw;
+  if (typeof raw === "string") {
+    try { arr = JSON.parse(raw); } catch (e) { arr = []; }
+  }
+  if (!Array.isArray(arr)) return [];
+  var out = [];
+  var seen = Object.create(null);
+  for (var i = 0; i < arr.length; i++) {
+    var id = arr[i] == null ? "" : String(arr[i]).trim();
+    if (!id || seen[id]) continue;
+    seen[id] = true;
+    out.push(id);
+  }
+  return out;
+}
+
+/** Pure decision helper: given section/row visibility and suppress flag, return exact rendering decisions. */
+function seFocusCompute(opts) {
+  var o = opts || {};
+  var hiddenList = Array.isArray(o.hiddenSecIds) ? o.hiddenSecIds : [];
+  var collapsedList = Array.isArray(o.collapsedSecIds) ? o.collapsedSecIds : [];
+  var hiddenSet = Object.create(null);
+  for (var i = 0; i < hiddenList.length; i++) {
+    if (hiddenList[i]) hiddenSet[String(hiddenList[i])] = true;
+  }
+  var collapsedSet = Object.create(null);
+  for (var j = 0; j < collapsedList.length; j++) {
+    if (collapsedList[j]) collapsedSet[String(collapsedList[j])] = true;
+  }
+  var suppressUnread = o.suppressUnread !== false;
+  var secId = o.secId ? String(o.secId) : "";
+  var rowSecId = o.rowSecId ? String(o.rowSecId) : secId;
+  var secHidden = !!(secId && hiddenSet[secId]);
+  var rowHidden = !!(rowSecId && hiddenSet[rowSecId]);
+  var rowCollapsed = !!(rowSecId && collapsedSet[rowSecId]);
+  var secCollapsed = !!(secId && (o.isCollapsed === true || collapsedSet[secId]));
+  return {
+    secHidden: secHidden,
+    rowHidden: rowHidden,
+    suppressRowUnread: rowHidden || (suppressUnread && rowCollapsed),
+    suppressCollapsedSecUnread: secHidden || (suppressUnread && secCollapsed),
+    showSecAgg: !secHidden,
+    showSecAggUnread: !secHidden && !(suppressUnread && secCollapsed),
+  };
+}
+
+function seFocusReadHiddenIds() {
+  try {
+    if (typeof localStorage === "undefined") return [];
+    var raw = localStorage.getItem(SE_HIDDEN_SECS_KEY);
+    if (raw === seFocusCachedIdsRaw) return seFocusCachedIds.slice();
+    var parsed = seFocusNormalizeIds(raw);
+    seFocusCachedIdsRaw = raw;
+    seFocusCachedIds = parsed;
+    return parsed.slice();
+  } catch (e) {
+    return [];
+  }
+}
+
+function seFocusReadHiddenSet() {
+  var ids = seFocusReadHiddenIds();
+  var map = Object.create(null);
+  for (var i = 0; i < ids.length; i++) map[ids[i]] = true;
+  return map;
+}
+
+function seFocusNotifyChange() {
+  try {
+    if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent(SE_FOCUS_CHANGE_EVENT));
+    }
+  } catch (e) {}
+  try {
+    if (typeof seMenuKickPass === "function") seMenuKickPass();
+  } catch (e2) {}
+}
+
+function seFocusWriteHiddenIds(ids) {
+  var clean = seFocusNormalizeIds(ids);
+  try {
+    if (typeof localStorage !== "undefined") {
+      var json = JSON.stringify(clean);
+      localStorage.setItem(SE_HIDDEN_SECS_KEY, json);
+      seFocusCachedIdsRaw = json;
+      seFocusCachedIds = clean.slice();
+    }
+  } catch (e) {}
+  seFocusNotifyChange();
+  return clean;
+}
+
+function seFocusHideSection(secId) {
+  var sid = secId == null ? "" : String(secId).trim();
+  if (!sid) return seFocusReadHiddenIds();
+  var cur = seFocusReadHiddenIds();
+  if (cur.indexOf(sid) !== -1) return cur;
+  cur.push(sid);
+  return seFocusWriteHiddenIds(cur);
+}
+
+function seFocusShowSection(secId) {
+  var sid = secId == null ? "" : String(secId).trim();
+  if (!sid) return seFocusReadHiddenIds();
+  var cur = seFocusReadHiddenIds();
+  var next = cur.filter(function (item) { return item !== sid; });
+  if (next.length === 0) seFocusPopoverOpen = false;
+  return seFocusWriteHiddenIds(next);
+}
+
+function seFocusShowAllSections() {
+  seFocusPopoverOpen = false;
+  return seFocusWriteHiddenIds([]);
+}
+
+function seFocusReadSuppressUnread() {
+  try {
+    if (typeof localStorage === "undefined") return true;
+    return localStorage.getItem(SE_SUPPRESS_UNREAD_KEY) !== "0";
+  } catch (e) {
+    return true;
+  }
+}
+
+function seFocusWriteSuppressUnread(on) {
+  var val = on ? "1" : "0";
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SE_SUPPRESS_UNREAD_KEY, val);
+    }
+  } catch (e) {}
+  seFocusNotifyChange();
+  return on !== false;
+}
+
+function seFocusRowIsHidden(row) {
+  if (!row || row.nodeType !== 1) return false;
+  if (row.getAttribute(SE_SEC_HIDDEN_ATTR) === "true") return true;
+  if (row.closest && row.closest("[" + SE_SEC_HIDDEN_ATTR + '="true"]')) return true;
+  return false;
+}
+
+function seFocusRowShouldSuppressUnread(row) {
+  if (!row || row.nodeType !== 1) return false;
+  if (seFocusRowIsHidden(row)) return true;
+  if (!seFocusReadSuppressUnread()) return false;
+  if (row.closest && row.closest('.bt-rail-sec[data-sec-id], .bt-sec[data-collapsed="true"]')) {
+    return true;
+  }
+  return false;
+}
+
+function seFocusMarkHidden(el, shouldHide, stamped) {
+  if (!el || el.nodeType !== 1) return;
+  if (shouldHide) {
+    setAttrOnce(el, SE_SEC_HIDDEN_ATTR, "true");
+    if (stamped) stamped.push(el);
+  } else if (el.getAttribute(SE_SEC_HIDDEN_ATTR) !== null) {
+    el.removeAttribute(SE_SEC_HIDDEN_ATTR);
+  }
+}
+
+function seFocusDismissPopover() {
+  if (!seFocusPopoverOpen) {
+    var existing = typeof document !== "undefined" ? document.querySelector("[" + SE_HIDDEN_POPOVER_ATTR + "]") : null;
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    return;
+  }
+  seFocusPopoverOpen = false;
+  seFocusRemovePopoverDom();
+}
+
+function seFocusRemovePopoverDom() {
+  if (typeof document === "undefined") return;
+  var els = document.querySelectorAll("[" + SE_HIDDEN_POPOVER_ATTR + "]");
+  for (var i = 0; i < els.length; i++) {
+    if (els[i].parentNode) els[i].parentNode.removeChild(els[i]);
+  }
+}
+
+function seFocusOnDocPointerDown(e) {
+  if (!seFocusPopoverOpen) return;
+  var target = e && e.target;
+  if (target && target.closest && (
+    target.closest("[" + SE_HIDDEN_POPOVER_ATTR + "]") ||
+    target.closest("[" + SE_HIDDEN_TRAY_ATTR + "]")
+  )) return;
+  seFocusDismissPopover();
+}
+
+function seFocusOnDocKeyDown(e) {
+  if (!seFocusPopoverOpen) return;
+  if (e && e.key === "Escape") {
+    seFocusDismissPopover();
+  }
+}
+
+function seFocusEnsureOutsideListeners() {
+  if (seFocusOutsideBound || typeof document === "undefined") return;
+  seFocusOutsideBound = true;
+  try {
+    document.addEventListener("pointerdown", seFocusOnDocPointerDown, true);
+    document.addEventListener("keydown", seFocusOnDocKeyDown, true);
+  } catch (e) {}
+}
+
+function seFocusTeardownOutsideListeners() {
+  if (!seFocusOutsideBound || typeof document === "undefined") return;
+  seFocusOutsideBound = false;
+  try {
+    document.removeEventListener("pointerdown", seFocusOnDocPointerDown, true);
+    document.removeEventListener("keydown", seFocusOnDocKeyDown, true);
+  } catch (e) {}
+}
+
+function seFocusRenderPopover(anchorBtn, hiddenIds, metaById) {
+  if (typeof document === "undefined" || !document.body) return;
+  if (!seFocusPopoverOpen || !hiddenIds.length || !anchorBtn || !anchorBtn.isConnected) {
+    seFocusRemovePopoverDom();
+    return;
+  }
+  var zh = (document.documentElement.lang || "").indexOf("zh") === 0;
+  var pop = document.querySelector("[" + SE_HIDDEN_POPOVER_ATTR + "]");
+  if (!pop) {
+    pop = document.createElement("div");
+    setAttrOnce(pop, SE_HIDDEN_POPOVER_ATTR, "1");
+    pop.className = "se-hidden-popover";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", zh ? "已隐藏的分组" : "Hidden sections");
+    document.body.appendChild(pop);
+  }
+
+  var sig = hiddenIds.map(function (id) {
+    var meta = metaById[id];
+    return id + ":" + (meta && meta.name ? meta.name : id);
+  }).join("|") + "|" + (zh ? "zh" : "en");
+
+  if (pop.getAttribute("data-se-pop-sig") !== sig) {
+    pop.setAttribute("data-se-pop-sig", sig);
+    while (pop.firstChild) pop.removeChild(pop.firstChild);
+
+    var head = document.createElement("div");
+    head.className = "se-hidden-pop-head";
+    var title = document.createElement("span");
+    title.className = "se-hidden-pop-title";
+    title.textContent = zh
+      ? ("已隐藏 " + hiddenIds.length + " 个分组")
+      : (hiddenIds.length + " hidden");
+    head.appendChild(title);
+
+    var showAllBtn = document.createElement("button");
+    showAllBtn.type = "button";
+    showAllBtn.className = "se-hidden-pop-all";
+    showAllBtn.setAttribute("data-se-unhide-all", "1");
+    showAllBtn.textContent = zh ? "全部显示" : "Show all";
+    showAllBtn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      seFocusShowAllSections();
+      seFocusSync();
+    });
+    head.appendChild(showAllBtn);
+    pop.appendChild(head);
+
+    var list = document.createElement("div");
+    list.className = "se-hidden-pop-list";
+    for (var i = 0; i < hiddenIds.length; i++) {
+      (function (sid) {
+        var meta = metaById[sid];
+        var label = (meta && meta.name) ? meta.name : sid;
+        var item = document.createElement("div");
+        item.className = "se-hidden-pop-item";
+
+        var nameEl = document.createElement("span");
+        nameEl.className = "se-hidden-pop-name";
+        nameEl.textContent = label;
+        nameEl.title = label;
+        item.appendChild(nameEl);
+
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "se-hidden-pop-restore";
+        btn.setAttribute("data-se-unhide-id", sid);
+        btn.textContent = zh ? "显示" : "Show";
+        btn.addEventListener("click", function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          seFocusShowSection(sid);
+          seFocusSync();
+        });
+        item.appendChild(btn);
+        list.appendChild(item);
+      })(hiddenIds[i]);
+    }
+    pop.appendChild(list);
+  }
+
+  try {
+    var rect = anchorBtn.getBoundingClientRect();
+    var popRect = pop.getBoundingClientRect();
+    var popH = popRect.height || 140;
+    var popW = popRect.width || 220;
+    var top = Math.max(8, Math.min(window.innerHeight - popH - 8, rect.top - popH - 6));
+    if (top < 8) top = Math.min(window.innerHeight - popH - 8, rect.bottom + 6);
+    var left = Math.max(8, Math.min(window.innerWidth - popW - 8, rect.left));
+    pop.style.top = Math.round(top) + "px";
+    pop.style.left = Math.round(left) + "px";
+  } catch (ePos) {}
+}
+
+function seFocusSyncTray(sideEl, isRail, hiddenIds, metaById) {
+  if (typeof document === "undefined") return;
+  if (!sideEl || !hiddenIds.length) {
+    var stray = document.querySelectorAll("[" + SE_HIDDEN_TRAY_ATTR + "]");
+    for (var i = 0; i < stray.length; i++) {
+      if (stray[i].parentNode) stray[i].parentNode.removeChild(stray[i]);
+    }
+    seFocusPopoverOpen = false;
+    seFocusRemovePopoverDom();
+    return;
+  }
+
+  var zh = (document.documentElement.lang || "").indexOf("zh") === 0;
+  var tray = sideEl.querySelector(":scope > [" + SE_HIDDEN_TRAY_ATTR + "]");
+  if (!tray) {
+    tray = document.createElement("div");
+    setAttrOnce(tray, SE_HIDDEN_TRAY_ATTR, "1");
+    tray.className = "se-hidden-tray";
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "se-hidden-tray-btn";
+    btn.setAttribute("data-se-hidden-toggle", "1");
+    btn.appendChild(seMenuEyeSvg(false));
+    var lbl = document.createElement("span");
+    lbl.className = "se-hidden-tray-label";
+    btn.appendChild(lbl);
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      seFocusPopoverOpen = !seFocusPopoverOpen;
+      seFocusEnsureOutsideListeners();
+      seFocusSync();
+    });
+    tray.appendChild(btn);
+  }
+
+  var foot = sideEl.querySelector(":scope > .bt-foot");
+  if (foot) {
+    if (tray.parentElement !== sideEl || tray.nextElementSibling !== foot) {
+      sideEl.insertBefore(tray, foot);
+    }
+  } else if (tray.parentElement !== sideEl) {
+    sideEl.appendChild(tray);
+  }
+
+  var toggleBtn = tray.querySelector("[data-se-hidden-toggle]");
+  var labelEl = tray.querySelector(".se-hidden-tray-label");
+  var n = hiddenIds.length;
+  var wantText = isRail
+    ? (zh ? ("隐" + n) : ("+" + n))
+    : (zh ? ("已隐藏 " + n + " 个分组") : (n + " hidden section" + (n > 1 ? "s" : "")));
+  var wantTitle = zh ? ("点击显示或恢复已隐藏分组（" + n + "）") : ("Show hidden sections (" + n + ")");
+  if (labelEl && labelEl.textContent !== wantText) labelEl.textContent = wantText;
+  if (toggleBtn) {
+    setAttrOnce(toggleBtn, "title", wantTitle);
+    setAttrOnce(toggleBtn, "aria-label", wantTitle);
+    setAttrOnce(toggleBtn, "aria-expanded", seFocusPopoverOpen ? "true" : "false");
+  }
+
+  if (seFocusPopoverOpen) {
+    seFocusEnsureOutsideListeners();
+    seFocusRenderPopover(toggleBtn, hiddenIds, metaById);
+  } else {
+    seFocusRemovePopoverDom();
+  }
+}
+
+function seFocusCollectDomSections(sideEl) {
+  var metaById = Object.create(null);
+  if (!sideEl) return metaById;
+
+  var wideSecs = sideEl.querySelectorAll(".bt-sec[data-sec-id]");
+  for (var i = 0; i < wideSecs.length; i++) {
+    var ws = wideSecs[i];
+    var wSid = ws.getAttribute("data-sec-id") || "";
+    if (!wSid) continue;
+    var titleEl = ws.querySelector(".bt-sec-title");
+    var wName = titleEl ? (titleEl.textContent || "").trim() : "";
+    if (!metaById[wSid]) metaById[wSid] = { id: wSid, name: wName || wSid };
+  }
+
+  var railFolded = sideEl.querySelectorAll(".bt-rail-sec[data-sec-id]");
+  for (var j = 0; j < railFolded.length; j++) {
+    var rs = railFolded[j];
+    var rSid = rs.getAttribute("data-sec-id") || "";
+    if (!rSid) continue;
+    var rDiv = rs.querySelector(".bt-rail-sec-div");
+    var rBtn = rs.querySelector(".bt-rail-folder");
+    var rName = (rDiv && rDiv.getAttribute("title")) || (rBtn && rBtn.getAttribute("aria-label")) || "";
+    if (!metaById[rSid]) metaById[rSid] = { id: rSid, name: rName.trim() || rSid };
+  }
+
+  var railExpanded = sideEl.querySelectorAll(".bt-rail-sec-div[data-sec-id]");
+  for (var k = 0; k < railExpanded.length; k++) {
+    var rd = railExpanded[k];
+    var eSid = rd.getAttribute("data-sec-id") || "";
+    if (!eSid) continue;
+    var eName = rd.getAttribute("title") || "";
+    if (!metaById[eSid]) metaById[eSid] = { id: eSid, name: eName.trim() || eSid };
+  }
+
+  return metaById;
+}
+
+function seFocusSync() {
+  if (typeof document === "undefined") return;
+  var hiddenIds = seFocusReadHiddenIds();
+  var hiddenSet = Object.create(null);
+  for (var i = 0; i < hiddenIds.length; i++) hiddenSet[hiddenIds[i]] = true;
+  var suppressUnread = seFocusReadSuppressUnread();
+
+  var sideEl = document.querySelector(".bt-leftcol > .bt-side") || document.querySelector(".bt-side");
+  if (!sideEl) return;
+  var isRail = !!(sideEl.classList && sideEl.classList.contains("bt-rail"));
+
+  if (suppressUnread) setAttrOnce(sideEl, SE_FOCUS_QUIET_ATTR, "1");
+  else if (sideEl.hasAttribute(SE_FOCUS_QUIET_ATTR)) sideEl.removeAttribute(SE_FOCUS_QUIET_ATTR);
+
+  var stamped = [];
+  var metaById = seFocusCollectDomSections(sideEl);
+
+  var wideSecs = sideEl.querySelectorAll(".bt-sec[data-sec-id]");
+  for (var w = 0; w < wideSecs.length; w++) {
+    var wSec = wideSecs[w];
+    var wId = wSec.getAttribute("data-sec-id") || "";
+    seFocusMarkHidden(wSec, !!(wId && hiddenSet[wId]), stamped);
+  }
+
+  var railFolded = sideEl.querySelectorAll(".bt-rail-sec[data-sec-id]");
+  for (var rf = 0; rf < railFolded.length; rf++) {
+    var rfSec = railFolded[rf];
+    var rfId = rfSec.getAttribute("data-sec-id") || "";
+    seFocusMarkHidden(rfSec, !!(rfId && hiddenSet[rfId]), stamped);
+  }
+
+  if (isRail) {
+    var list = sideEl.querySelector(".bt-list");
+    if (list && list.children) {
+      var curSecId = "";
+      var children = list.children;
+      for (var c = 0; c < children.length; c++) {
+        var ch = children[c];
+        if (!ch || ch.nodeType !== 1) continue;
+        if (ch.matches && ch.matches(".bt-rail-sec[data-sec-id]")) {
+          curSecId = "";
+          continue;
+        }
+        var headId = rankHeadSecId(ch);
+        if (headId) {
+          curSecId = headId;
+          seFocusMarkHidden(ch, !!hiddenSet[curSecId], stamped);
+          continue;
+        }
+        if ((ch.hasAttribute && ch.hasAttribute(SE_UNG_HEAD_ATTR)) ||
+            (ch.classList && ch.classList.contains("bt-sec-ungrouped"))) {
+          curSecId = "";
+          seFocusMarkHidden(ch, false, stamped);
+          continue;
+        }
+        seFocusMarkHidden(ch, !!(curSecId && hiddenSet[curSecId]), stamped);
+      }
+    }
+  }
+
+  var allMarked = document.querySelectorAll("[" + SE_SEC_HIDDEN_ATTR + "]");
+  for (var am = 0; am < allMarked.length; am++) {
+    if (stamped.indexOf(allMarked[am]) === -1) {
+      allMarked[am].removeAttribute(SE_SEC_HIDDEN_ATTR);
+    }
+  }
+
+  seFocusSyncTray(sideEl, isRail, hiddenIds, metaById);
+}
+
+function seFocusTeardown() {
+  seFocusPopoverOpen = false;
+  seFocusTeardownOutsideListeners();
+  if (typeof document === "undefined") return;
+  var trays = document.querySelectorAll("[" + SE_HIDDEN_TRAY_ATTR + "]");
+  for (var i = 0; i < trays.length; i++) trays[i].remove();
+  var pops = document.querySelectorAll("[" + SE_HIDDEN_POPOVER_ATTR + "]");
+  for (var j = 0; j < pops.length; j++) pops[j].remove();
+  var hids = document.querySelectorAll("[" + SE_SEC_HIDDEN_ATTR + "]");
+  for (var k = 0; k < hids.length; k++) hids[k].removeAttribute(SE_SEC_HIDDEN_ATTR);
+  var quiets = document.querySelectorAll("[" + SE_FOCUS_QUIET_ATTR + "],[" + SE_PILL_QUIET_ATTR + "]");
+  for (var q = 0; q < quiets.length; q++) {
+    quiets[q].removeAttribute(SE_FOCUS_QUIET_ATTR);
+    quiets[q].removeAttribute(SE_PILL_QUIET_ATTR);
+  }
+}
+
+try {
+  if (typeof window !== "undefined") {
+    window[SE_FOCUS_API_KEY] = {
+      readHiddenIds: seFocusReadHiddenIds,
+      hideSection: seFocusHideSection,
+      showSection: seFocusShowSection,
+      showAllSections: seFocusShowAllSections,
+      readSuppressUnread: seFocusReadSuppressUnread,
+      writeSuppressUnread: seFocusWriteSuppressUnread,
+      HIDDEN_KEY: SE_HIDDEN_SECS_KEY,
+      SUPPRESS_KEY: SE_SUPPRESS_UNREAD_KEY,
+    };
+  }
+} catch (eApi) {}
 /* The host section.color field accepts only its named palette. Extended colors
  * therefore use the plugin's authenticated GET/PUT section-colors route, with
  * a versioned JSON document and compare-and-swap writes.
@@ -4492,13 +5641,22 @@ function seMenuAppendSecItems(menu, secId) {
       if (!members[i].pinned && !members[i].hidden) canHide = true;
       if (members[i].hidden) canShow = true;
     }
+    var hiddenSet = typeof seFocusReadHiddenSet === "function" ? seFocusReadHiddenSet() : {};
+    var canHideSec = !hiddenSet[sid];
+    var canShowSec = !!hiddenSet[sid];
     var mine = menu.querySelectorAll("[data-se-sec-item]");
     var haveHide = !!menu.querySelector('[data-se-sec-item="hide-unpinned"]');
     var haveShow = !!menu.querySelector('[data-se-sec-item="show-unpinned"]');
-    var wanted = (canHide ? 1 : 0) + (canShow ? 1 : 0);
+    var haveHideSec = !!menu.querySelector('[data-se-sec-item="hide-section"]');
+    var haveShowSec = !!menu.querySelector('[data-se-sec-item="show-section"]');
+    var wanted = (canHide ? 1 : 0) + (canShow ? 1 : 0) + (canHideSec ? 1 : 0) + (canShowSec ? 1 : 0);
     /* Palette changes can alter menu height even when visibility items remain
      * unchanged, so preserve the reclamp return value. */
-    if (mine.length === wanted && haveHide === canHide && haveShow === canShow) {
+    if (mine.length === wanted &&
+        haveHide === canHide &&
+        haveShow === canShow &&
+        haveHideSec === canHideSec &&
+        haveShowSec === canShowSec) {
       return paintR === 1 ? 1 : 2;
     }
     for (var mi = 0; mi < mine.length; mi++) { try { mine[mi].remove(); } catch (e0) {} }
@@ -4522,6 +5680,14 @@ function seMenuAppendSecItems(menu, secId) {
       item.addEventListener("click", function (e) {
         try { e.preventDefault(); e.stopPropagation(); } catch (e1) {}
         seMenuDismiss(menu, actions);
+        if (kind === "hide-section") {
+          seFocusHideSection(sid);
+          return;
+        }
+        if (kind === "show-section") {
+          seFocusShowSection(sid);
+          return;
+        }
       /* Update members sequentially so one failure does not stop later writes,
        * then reconcile after the host has applied and rendered the new flags. */
         (async function () {
@@ -4546,6 +5712,8 @@ function seMenuAppendSecItems(menu, secId) {
     var frag = document.createDocumentFragment();
     if (canHide) frag.appendChild(mkItem("hide-unpinned", true, zh ? "隐藏未置顶" : "Hide unpinned"));
     if (canShow) frag.appendChild(mkItem("show-unpinned", false, zh ? "显示未置顶" : "Show unpinned"));
+    if (canHideSec) frag.appendChild(mkItem("hide-section", true, zh ? "隐藏整组" : "Hide section"));
+    if (canShowSec) frag.appendChild(mkItem("show-section", false, zh ? "显示整组" : "Show section"));
     var sep = menu.querySelector(".bt-menu-sep");
     if (sep && sep.parentNode === menu) menu.insertBefore(frag, sep);
     else menu.appendChild(frag);
@@ -4610,7 +5778,7 @@ function syncPills() {
   if (!overlay) return;
   let rows;
   try {
-    rows = [...document.querySelectorAll(ROW_SELECTOR)];
+    rows = [...document.querySelectorAll(ROW_SELECTOR)].filter((r) => !seFocusRowIsHidden(r));
   } catch {
     return;
   }
@@ -4667,8 +5835,9 @@ function syncPills() {
      * is still rendered for >=UNREAD_HOLD_MS after the dot disappears. A
      * persistent source going away clears the latch immediately: the badge
      * must follow the read state, not linger for a full hold interval. */
+    const quietRow = seFocusRowShouldSuppressUnread(row);
     const unreadKey = rowUnreadKey(row);
-    const persistentUnread = (unreadKey && unreadMarks.has(unreadKey)) || hasUnreadLabel(row);
+    const persistentUnread = !quietRow && ((unreadKey && unreadMarks.has(unreadKey)) || hasUnreadLabel(row));
     const stamp = typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
       : Date.now();
@@ -4677,19 +5846,21 @@ function syncPills() {
     /* A storage clear reaches us before React removes the dot: refreshing the
      * latch on that same pass would resurrect the badge for UNREAD_HOLD_MS.
      * Skip the dot refresh on the one pass that leaves the persistent state. */
-    const persistentDropped = hadPersistent && !persistentUnread;
+    const persistentDropped = quietRow || (hadPersistent && !persistentUnread);
     if (persistentDropped) unreadHoldUntil.delete(row);
     /* Only a genuine unread dot refreshes the latch. Waiting rows share .bt-dot
      * but add .bt-dot-wait, matching rankCore's unread predicate. */
-    if (nativeDot && !row.querySelector(".bt-dot-wait") && !persistentDropped) {
+    if (!quietRow && nativeDot && !row.querySelector(".bt-dot-wait") && !persistentDropped) {
       unreadHoldUntil.set(row, stamp + UNREAD_HOLD_MS);
     }
-    const heldUntil = unreadHoldUntil.get(row) || 0;
-    const hasDot = persistentUnread || heldUntil > stamp;
+    const heldUntil = quietRow ? 0 : (unreadHoldUntil.get(row) || 0);
+    const hasDot = !quietRow && (persistentUnread || heldUntil > stamp);
     if (hasDot && !persistentUnread) {
       const holdLeft = heldUntil - stamp;
       if (holdLeft > 0 && holdLeft < nextHoldDelay) nextHoldDelay = holdLeft;
     }
+    if (quietRow) setAttrOnce(pill, SE_PILL_QUIET_ATTR, "1");
+    else if (pill.hasAttribute(SE_PILL_QUIET_ATTR)) pill.removeAttribute(SE_PILL_QUIET_ATTR);
 
     /* ask-user rides on the persistent aria label / BotAvatar alert badge,
      * never on .bt-dot: the dot is hidden here and gated behind !active in the
@@ -4883,12 +6054,13 @@ const BASE_CSS = [
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom] > svg{left:0}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top] > svg{right:0}",
   /* hover / focus：抬 opacity（无 transition）；focus-visible 把轮廓 stroke
-   * 加粗到 2.5（键盘可见性）。 */
+   * 加粗到 3.5（键盘可见性）。2026-11-29 用户令：斜边不渲染，垂直边
+   * 常态 2.5px 且用 var(--bt-accent) 强调色；focus 在此之上再 +1px。 */
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:hover," +
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:focus-visible{" +
     "opacity:1;outline:none}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:focus-visible" +
-    " svg path[data-se-sj-outline]{stroke-width:2.5}",
+    " svg path[data-se-sj-outline]{stroke-width:3.5}",
   /* 【收件箱搬进弹出组（§4）】rail foot 里那枚由本插件打标隐藏：display:none
    * 不占 flex 高度（foot 才能从 4 钮降成 3 钮），且不像摘节点那样让 React
    * unmount 抛 NotFoundError。宽屏 foot 无此标记，收件箱留在 .bt-side-top。 */
@@ -4944,7 +6116,8 @@ const BASE_CSS = [
     "box-shadow:0 4px 16px rgba(0,0,0,.25);" +
     "z-index:30;pointer-events:auto;white-space:nowrap}",
   ".sidebar-func-float .bt-round{flex:none;width:36px;height:36px;min-height:36px;" +
-    "padding:0;margin:0;cursor:pointer;color:var(--bt-ink)}",
+    "padding:0;margin:0;cursor:pointer}",
+  ".sidebar-func-float .bt-round{color:var(--bt-ink)}",
   ".sidebar-func-float .bt-round:hover{background:var(--bt-hover,transparent)}",
   /* A box-shadow ring preserves subpixel geometry better than border/outline.
    * Named sections receive rings only from the persisted per-section rules;
@@ -5120,6 +6293,57 @@ const BASE_CSS = [
     "100%{transform:translateX(0) scale(1);opacity:1}}",
   "@media (prefers-reduced-motion: reduce){" +
     ".se-sec-agg{animation:none}}",
+  /* 【宿主 rail 顶部升级钮的吸收（67-update-badge 守恒条件）】
+   * 升级已进 .sidebar-func-float，rail 顶部那枚宿主 .bt-round.bt-update 必须
+   * 让位——否则一式两份，且它挤占的正是 .bt-list 的可视高度。
+   * 这是加在**宿主钮自身**上的类，不能套 body > [data-se-update-badge-layer]
+   * 前缀。display:none!important 稳压宿主可能的 display:inline-flex。
+   * wide 态的 .bt-side-top 钮不吸收（那里没有浮层，是唯一入口），由 JS 保证。 */
+  ".bt-round.bt-update.se-upd-absorbed{display:none!important}",
+  /* 【升级提示 badge（67-update-badge）】锚在**触发钮**右上角外沿的悬浮圆形角标。
+   * 触发钮由 65 段打标（.bt-round.show-sidebar-func / [data-se-func-trigger]），
+   * 用户 2026-11-29 纠正：badge 不是窗口右上角，是触发钮的右上角飞出。
+   * layer 是 body 级 fixed、pointer-events:none；badge 自身 position:fixed、
+   * pointer-events:auto，left/top 由 JS 按触发钮 rect 写入（不再固定 12/12）。
+   * 用主题强调色实心圆 + 白色云图标：rail 底色是深色玻璃，中性描边的 18px 小圆
+   * 在真机上基本看不见（用户原话「badge-pill 在哪了我请问」的根因之一）；
+   * 强调色角标才是「有升级」该有的读法，也与未读点/收件箱徽章同族。
+   * z-index:40 高于触发钮所在的 .sidebar-func-float(z30)、
+   * 低于宿主 .bt-update-pop(z60)，升级弹窗仍压在 badge 之上。 */
+  "body > [" + SE_UPD_LAYER_ATTR + "]{" +
+    "position:fixed;top:0;left:0;z-index:40;pointer-events:none}",
+  /* corner-shape 是继承属性：宿主 DSH CSS 的
+   * @supports (corner-shape:superellipse(1.5)){:root{--dsw-corner-shape:superellipse(1.5)}}
+   * 让全应用继承 squircle(1.5)，border-radius:999px 会被画成圆角方块；
+   * 显式 round 恢复正圆，不支持该属性的浏览器自动忽略此行、不受影响。 */
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge{" +
+    "position:fixed;" +
+    "display:inline-flex;align-items:center;justify-content:center;" +
+    "width:18px;height:18px;padding:0;margin:0;box-sizing:border-box;" +
+    "border:0;border-radius:999px;corner-shape:round;" +
+    "background:var(--ds-accent,var(--bt-accent,#5865f2));" +
+    "color:#fff;" +
+    "cursor:pointer;pointer-events:auto;" +
+    "box-shadow:0 1px 6px rgba(0,0,0,.35)}",
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge svg{width:12px;height:12px;flex:none;display:block;stroke-width:1.8}",
+  /* 视觉 18px（36px 触发钮的一半）；命中区再向外扩 8px（向上/向右），
+   * 向左只扩 2px：badge 有一半压在触发钮上，往按钮方向扩太多会抢走
+   * 触发钮自己的点击。 */
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge::after{" +
+    "content:\"\";position:absolute;top:-8px;right:-8px;bottom:0;left:2px}",
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge:hover{" +
+    "filter:brightness(1.1)}",
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge:focus-visible{" +
+    "outline:2px solid var(--bt-ink,CanvasText);outline-offset:2px}",
+  /* 入场：从触发钮右上角外侧飞入（方向与 sec-agg 的左入相反）。只在 [data-se-upd-enter]
+   * 存在时播一次；JS 通过「移除-强制 reflow-再挂」重播。 */
+  "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge[data-se-upd-enter]{" +
+    "animation:seUpdBandFlyIn .28s cubic-bezier(0.34,1.56,0.64,1) both}",
+  "@keyframes seUpdBandFlyIn{" +
+    "0%{transform:translate(14px,-10px) scale(.6);opacity:0}" +
+    "100%{transform:translate(0,0) scale(1);opacity:1}}",
+  "@media (prefers-reduced-motion: reduce){" +
+    "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge[data-se-upd-enter]{animation:none}}",
   /* Plugin-owned rename controls occupy the same slot as the folded pill. */
   ".bt-rail-sec-div[" + SE_RENAMING_ATTR + "] .bt-rail-sec-pill{display:none}",
   "." + SE_EDIT_CLASS + "{display:flex;align-items:center;justify-content:center;" +
@@ -5127,7 +6351,44 @@ const BASE_CSS = [
   "." + SE_EDIT_CLASS + " input{width:82px;height:24px;padding:0 8px;border:0;" +
     "border-radius:6px;background:var(--bt-card);color:var(--bt-ink);font:inherit;" +
     "font-size:12px;line-height:16px;font-weight:600;outline:none;box-sizing:border-box;" +
-    "text-align:center;box-shadow:inset 0 0 0 1.5px var(--bt-accent)}"
+    "text-align:center;box-shadow:inset 0 0 0 1.5px var(--bt-accent)}",
+  /* Whole-section hiding and collapsed/hidden unread suppression. */
+  "[" + SE_SEC_HIDDEN_ATTR + '="true"]{display:none!important;animation:none!important}',
+  ".bt-leftcol [" + PILL_ATTR + "][" + SE_PILL_QUIET_ATTR + "] .bt-unread-btn{" +
+    "display:none!important;animation:none!important}",
+  ".bt-side[" + SE_FOCUS_QUIET_ATTR + '="1"] .bt-rail-sec .bt-rail-folder .bt-dot:not(.bt-dot-wait):not([style*="bt-green"]){' +
+    "display:none!important;animation:none!important}",
+  ".bt-side[" + SE_FOCUS_QUIET_ATTR + '="1"] .bt-sec[data-collapsed="true"] .bt-sec-status[data-kind="unread"]{' +
+    "display:none!important;animation:none!important}",
+  "[" + SE_HIDDEN_TRAY_ATTR + "]{" +
+    "flex-shrink:0;padding:4px 8px;display:flex;justify-content:center}",
+  ".bt-side.bt-rail [" + SE_HIDDEN_TRAY_ATTR + "]{padding:4px}",
+  ".se-hidden-tray-btn{" +
+    "display:inline-flex;align-items:center;justify-content:center;gap:5px;" +
+    "width:100%;max-width:100%;height:24px;padding:0 8px;border-radius:999px;" +
+    "border:1px solid var(--bt-line-2,rgba(128,128,128,.3));" +
+    "background:var(--bt-card,Canvas);color:var(--bt-ink-2,var(--bt-ink,CanvasText));" +
+    "font:inherit;font-size:11px;line-height:1;cursor:pointer;box-sizing:border-box;" +
+    "white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+  ".se-hidden-tray-btn:hover{color:var(--bt-ink,CanvasText);border-color:var(--bt-accent,#5865f2)}",
+  ".se-hidden-tray-btn svg{width:13px;height:13px;flex-shrink:0}",
+  ".bt-side.bt-rail .se-hidden-tray-btn{padding:0 4px;font-size:10px;gap:2px}",
+  "body > [" + SE_HIDDEN_POPOVER_ATTR + "]{" +
+    "position:fixed;z-index:1200;min-width:210px;max-width:260px;" +
+    "padding:8px;border-radius:10px;border:1px solid var(--bt-line-2,rgba(128,128,128,.35));" +
+    "background:var(--bt-card,Canvas);color:var(--bt-ink,CanvasText);" +
+    "box-shadow:0 8px 24px rgba(0,0,0,.22);font:inherit;font-size:12px}",
+  ".se-hidden-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;" +
+    "padding:2px 4px 6px;border-bottom:1px solid var(--bt-line-2,rgba(128,128,128,.2));margin-bottom:4px}",
+  ".se-hidden-pop-title{font-weight:600;font-size:11px;color:var(--bt-ink-2,var(--bt-ink,CanvasText))}",
+  ".se-hidden-pop-all,.se-hidden-pop-restore{" +
+    "border:1px solid var(--bt-line-2,rgba(128,128,128,.35));border-radius:6px;" +
+    "background:transparent;color:var(--bt-accent,#5865f2);font:inherit;font-size:11px;" +
+    "padding:2px 7px;cursor:pointer;flex-shrink:0}",
+  ".se-hidden-pop-all:hover,.se-hidden-pop-restore:hover{background:rgba(128,128,128,.12)}",
+  ".se-hidden-pop-list{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto}",
+  ".se-hidden-pop-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 4px}",
+  ".se-hidden-pop-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}"
 ].join("\n");
 
 /**
@@ -5759,9 +7020,32 @@ function SidebarRankSection(props) {
   const React = require("react");
   const t = props && typeof props.t === "function" ? props.t : rankCopy;
   const c = t() || rankCopy();
+  const zh = (typeof document !== "undefined" && (document.documentElement.lang || "").indexOf("zh") === 0);
   const state = React.useState(rankReadEnabled);
   const enabled = state[0];
   const setEnabled = state[1];
+  const supState = React.useState(seFocusReadSuppressUnread);
+  const suppressUnread = supState[0];
+  const setSuppressUnread = supState[1];
+  const hidState = React.useState(function () { return seFocusReadHiddenIds().length; });
+  const hiddenCount = hidState[0];
+  const setHiddenCount = hidState[1];
+
+  React.useEffect(function () {
+    const syncFocusCard = function () {
+      setSuppressUnread(seFocusReadSuppressUnread());
+      setHiddenCount(seFocusReadHiddenIds().length);
+    };
+    try {
+      window.addEventListener(SE_FOCUS_CHANGE_EVENT, syncFocusCard);
+    } catch (e) {}
+    return function () {
+      try {
+        window.removeEventListener(SE_FOCUS_CHANGE_EVENT, syncFocusCard);
+      } catch (e2) {}
+    };
+  }, []);
+
   const toggle = function () {
     var next = !enabled;
     rankWriteEnabled(next);
@@ -5773,6 +7057,16 @@ function SidebarRankSection(props) {
     }
     rankSchedule();
   };
+  const toggleSuppress = function () {
+    var next = !suppressUnread;
+    seFocusWriteSuppressUnread(next);
+    setSuppressUnread(next);
+  };
+  const restoreHidden = function () {
+    seFocusShowAllSections();
+    setHiddenCount(0);
+  };
+  const supLabel = zh ? "折叠/隐藏组抑制未读角标" : "Suppress unread badges in collapsed/hidden sections";
   return React.createElement(
     "div",
     { style: rankCardStyle },
@@ -5787,7 +7081,40 @@ function SidebarRankSection(props) {
       { style: rankRowStyle },
       React.createElement("span", { style: { fontSize: 13 } }, c.switchLabel),
       RankSwitch(React, enabled, toggle, c.switchLabel)
-    )
+    ),
+    React.createElement(
+      "div",
+      { style: rankRowStyle },
+      React.createElement("span", { style: { fontSize: 13 } }, supLabel),
+      RankSwitch(React, suppressUnread, toggleSuppress, supLabel)
+    ),
+    hiddenCount > 0 ? React.createElement(
+      "div",
+      { style: rankRowStyle },
+      React.createElement(
+        "span",
+        { style: { fontSize: 13 } },
+        zh ? ("已隐藏 " + hiddenCount + " 个侧边栏分组") : (hiddenCount + " hidden sidebar sections")
+      ),
+      React.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: restoreHidden,
+          style: {
+            padding: "4px 10px",
+            borderRadius: 6,
+            border: "1px solid var(--dsw-alias-border-l3, #3a3f46)",
+            background: "transparent",
+            color: "inherit",
+            cursor: "pointer",
+            font: "inherit",
+            fontSize: 12,
+          },
+        },
+        zh ? "全部显示" : "Show all"
+      )
+    ) : null
   );
 }
 
@@ -5912,6 +7239,12 @@ function seNewPassCore() {
     } catch {
       // A card mid-mount must not stop the pill pass.
     }
+    try {
+      // Apply whole-section hiding and focus quiet flags before syncPills/syncSecAgg.
+      seFocusSync();
+    } catch {
+      // A sidebar mid-mount must not break the pass.
+    }
     if (runRail) {
       try {
         syncPills();
@@ -5986,6 +7319,14 @@ function seNewPassCore() {
       syncScrollJump();
     } catch {
       /* A missing rail footer must not affect other layers. */
+    }
+    try {
+      /* 升级提示 badge：有升级（宿主 .bt-round.bt-update 在 DOM）时贴触发钮
+       * 右上角飞出一枚圆形角标，刚变为可用时飞入一次。两形态都要跑（wide 态
+       * 无触发钮，函数内自行不渲染）。 */
+      syncUpdateBadge();
+    } catch {
+      /* A missing host update button must not affect other layers. */
     }
     seUnreadSnapshotEnd();
     seColorSnapshotEnd();
@@ -6089,17 +7430,29 @@ function seSetupMenuHook(ctx, core) {
  * !active transient-dot gate; storage events cover cross-window updates. */
 function seSetupStorage(ctx, core) {
   const onUnreadSignal = (e) => {
-    if (e && e.key && e.key !== UNREAD_STORE_KEY) return;
+    if (e && e.key &&
+        e.key !== UNREAD_STORE_KEY &&
+        e.key !== SE_HIDDEN_SECS_KEY &&
+        e.key !== SE_SUPPRESS_UNREAD_KEY) return;
+    core.runNow();
+  };
+  const onFocusSignal = () => {
     core.runNow();
   };
   try {
-    if (typeof window.addEventListener === "function") window.addEventListener("storage", onUnreadSignal);
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("storage", onUnreadSignal);
+      window.addEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
+    }
   } catch {
     // A frozen window must not break boot; the observer still covers DOM.
   }
   return function disposeStorage() {
     try {
-      if (typeof window.removeEventListener === "function") window.removeEventListener("storage", onUnreadSignal);
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener("storage", onUnreadSignal);
+        window.removeEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
+      }
     } catch (e) {
       /* Listener cleanup is best-effort during host teardown. */
     }
@@ -6362,6 +7715,8 @@ function seTeardownDom(core) {
   try { seRenameHookRestore(); } catch (e) {}
   /* r49-d: 快捷滚动钮完整清理（监听器/观察器/本世代节点/模块态）。 */
   try { seScrollJumpDispose(); } catch (eSj) {}
+  /* 升级提示 pill 清理（layer/pill/模块态）。 */
+  try { seUpdDispose(); } catch (eUpd) {}
   if (window.__SE_SPRING_ACTIVE__) delete window.__SE_SPRING_ACTIVE__;
   if (window.__SE_SPRING_PENDING__) delete window.__SE_SPRING_PENDING__;
   /* Cancel optimistic animations; their map entries do not cross generations. */
@@ -6434,6 +7789,8 @@ function seTeardownDom(core) {
         if (ung.style) ung.style.order = "";
         ung.removeAttribute(SE_WIDE_UNG_ATTR);
       }
+      // Remove focus-mode section hiding, tray, and quiet flags.
+      try { seFocusTeardown(); } catch (eFocus) {}
     }
     if (core.styleTag && core.styleTag.parentNode) core.styleTag.remove();
     // Only the last fibre out clears the accessor; a newer fibre may have
@@ -6484,6 +7841,304 @@ function apply(ctx) {
     }
   };
 }
+/* One-shot sidebar section layout apply (rename / create / colour / order /
+ * collapse / delete) driven by a plan document, executed inside the browser
+ * session so it can use the cookie-authenticated /api/bot channel.
+ *
+ * The four operations the Bot tools cannot reach live here: saveSection
+ * (rename, colour, collapsed), reorderSections, deleteSection. Moving groups
+ * between sections is NOT done here (Bot tools own it).
+ *
+ * Entry points, in the order of least surprise:
+ *   ?se-apply=1     run on load
+ *   ?se-apply=dry   print the planned steps and write nothing
+ *   window.__seSectionApply({dry:true})  run on demand from the console
+ *
+ * Idempotent by construction: a step whose target state already holds becomes
+ * `skipped` and writes nothing, so a second run is inert. A step that cannot
+ * be performed safely (both names present, deleting a section that still holds
+ * entries) is recorded as `blocked` and never guessed at. One failing step does
+ * not abort the batch: every step records its own outcome, and the final state
+ * is re-read so the report shows what the host actually holds. */
+
+var SE_APPLY_PLAN = {
+  schema: "dsb-sidebar-apply/v1",
+  renames: [
+    { from: "DSH 框架与团队", to: "DSH 框架与插件", sectionId: "sec-d326802d" },
+    { from: "Mac 基建与值守", to: "Mac 本机与网络", sectionId: "sec-9609e20c" },
+    { from: "Plane", to: "Plane 与落板留痕", sectionId: "sec-db4d456c" },
+    { from: "产品交付与对外", to: "产品与仓库交付", sectionId: "sec-591a03f3" },
+  ],
+  order: [
+    "DSH 框架与插件", "中转站与模型", "端侧设备与账号风控", "产品与仓库交付",
+    "知识与规范", "Mac 本机与网络", "Plane 与落板留痕", "归档·已收口",
+  ],
+  collapse: ["Mac 本机与网络", "Plane 与落板留痕", "归档·已收口"],
+  createIfMissing: ["端侧设备与账号风控", "归档·已收口"],
+  colors: { 端侧设备与账号风控: "green" },
+  delete: [{ name: "self-repo", onlyIfEmpty: true }],
+};
+
+var SE_APPLY_KEY = "dsb-sidebar-enhance:apply-result";
+
+/* One /api/bot call. The host answers 200 with {ok:true,value} or
+ * {ok:false,code,error}; an HTTP-level 401 means the cookie is gone and the
+ * caller must reload the page rather than retry in a loop. */
+function seApplyCall(endpoint, payload) {
+  return fetch("/api/bot", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ endpoint: endpoint, payload: payload || {} }),
+  }).then(function (res) {
+    return res.text().then(function (text) {
+      var data = null;
+      try { data = JSON.parse(text); } catch (e) {}
+      if (data === null) {
+        throw new Error(endpoint + ": HTTP " + res.status + " " + String(text).slice(0, 160));
+      }
+      if (data.ok !== true) {
+        var detail = data.error || data.code || "not-ok";
+        throw new Error(endpoint + ": " + String(detail));
+      }
+      return data.value;
+    });
+  });
+}
+
+function seApplyFind(sections, name) {
+  var want = String(name || "").trim();
+  for (var i = 0; i < sections.length; i++) {
+    if (String(sections[i].name || "").trim() === want) return sections[i];
+  }
+  return null;
+}
+
+function seApplySectionId(sections, name) {
+  var hit = seApplyFind(sections, name);
+  return hit ? hit.id : null;
+}
+
+/* Count the entries a section still holds, so delete never silently orphans
+ * groups or Bots. */
+function seApplyInUse(state, sectionId) {
+  var total = 0;
+  var names = [];
+  var maps = [state.rooms, state.bots, state.agents];
+  for (var m = 0; m < maps.length; m++) {
+    var map = maps[m] || {};
+    for (var key in map) {
+      if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
+      var entry = map[key];
+      if (entry && entry.sectionId === sectionId) {
+        total += 1;
+        if (entry.name) names.push(entry.name);
+      }
+    }
+  }
+  return { total: total, names: names };
+}
+
+/* Turn the plan into a step list against the current state. Pure: no writes,
+ * so `dry` and the real run plan identically. `kinds` limits the batch to one
+ * phase, because the host assigns ids to new sections: order and delete are
+ * planned from a state read AFTER the creates have landed. */
+function seApplyPlanSteps(state, plan, kinds) {
+  var sections = (state.sections || []).slice();
+  var steps = [];
+
+  var want = kinds ? function (k) { return kinds.indexOf(k) >= 0; } : function () { return true; };
+
+  if (want("rename")) for (var i = 0; i < plan.renames.length; i++) {
+    var ren = plan.renames[i];
+    var from = seApplyFind(sections, ren.from);
+    var to = seApplyFind(sections, ren.to);
+    if (to && !from) {
+      steps.push({ kind: "rename", label: ren.to, outcome: "skip", why: "already named " + ren.to });
+    } else if (from && to && from.id !== to.id) {
+      steps.push({ kind: "rename", label: ren.from, outcome: "blocked", why: "both " + ren.from + " and " + ren.to + " exist" });
+    } else if (!from) {
+      steps.push({ kind: "rename", label: ren.from, outcome: "skip", why: "no section named " + ren.from });
+    } else {
+      steps.push({ kind: "rename", label: ren.from + " -> " + ren.to, id: from.id, name: ren.to });
+    }
+  }
+
+  if (want("create")) for (var c = 0; c < plan.createIfMissing.length; c++) {
+    var cn = plan.createIfMissing[c];
+    var found = seApplyFind(sections, cn);
+    if (found) steps.push({ kind: "create", label: cn, outcome: "skip", why: "exists" });
+    else steps.push({ kind: "create", label: cn, name: cn });
+  }
+
+  var colorNames = want("color") ? Object.keys(plan.colors || {}) : [];
+  for (var k = 0; k < colorNames.length; k++) {
+    var colorName = colorNames[k];
+    var wantColor = plan.colors[colorName];
+    var sec = seApplyFind(sections, colorName);
+    if (!sec) steps.push({ kind: "color", label: colorName, outcome: "skip", why: "section not present yet" });
+    else if (sec.color === wantColor) steps.push({ kind: "color", label: colorName, outcome: "skip", why: "already " + wantColor });
+    else steps.push({ kind: "color", label: colorName, id: sec.id, color: wantColor });
+  }
+
+  /* Order only when every planned name resolves: a partial order would leave
+   * the unnamed sections in an arbitrary place. */
+  if (want("order")) {
+  var orderIds = [];
+  var missingOrder = [];
+  for (var o = 0; o < plan.order.length; o++) {
+    var oid = seApplySectionId(sections, plan.order[o]);
+    if (oid === null) missingOrder.push(plan.order[o]);
+    else orderIds.push(oid);
+  }
+  if (missingOrder.length) {
+    steps.push({ kind: "order", label: "section order", outcome: "blocked", why: "unknown section(s): " + missingOrder.join(", ") });
+  } else {
+    var already = sections.length === orderIds.length && sections.every(function (sec, idx) { return sec.id === orderIds[idx]; });
+    if (already) steps.push({ kind: "order", label: "section order", outcome: "skip", why: "already in planned order" });
+    else steps.push({ kind: "order", label: "section order", ids: orderIds, expected: plan.order.slice() });
+  }
+  }
+
+  if (want("collapse")) for (var f = 0; f < plan.collapse.length; f++) {
+    var foldName = plan.collapse[f];
+    var fold = seApplyFind(sections, foldName);
+    if (!fold) steps.push({ kind: "collapse", label: foldName, outcome: "skip", why: "section not present yet" });
+    else if (fold.collapsed === true) steps.push({ kind: "collapse", label: foldName, outcome: "skip", why: "already collapsed" });
+    else steps.push({ kind: "collapse", label: foldName, id: fold.id });
+  }
+
+  if (want("delete")) for (var d = 0; d < plan.delete.length; d++) {
+    var del = plan.delete[d];
+    var delSec = seApplyFind(sections, del.name);
+    if (!delSec) {
+      steps.push({ kind: "delete", label: del.name, outcome: "skip", why: "not present" });
+      continue;
+    }
+    if (del.onlyIfEmpty !== false) {
+      var use = seApplyInUse(state, delSec.id);
+      if (use.total > 0) {
+        steps.push({ kind: "delete", label: del.name, outcome: "blocked", why: "still holds " + use.total + " entr(ies): " + use.names.slice(0, 4).join(", ") });
+        continue;
+      }
+    }
+    steps.push({ kind: "delete", label: del.name, id: delSec.id });
+  }
+
+  return steps;
+}
+
+function seApplyRunStep(step) {
+  if (step.kind === "rename") return seApplyCall("section-save", { id: step.id, name: step.name });
+  if (step.kind === "create") return seApplyCall("section-save", { name: step.name });
+  if (step.kind === "color") return seApplyCall("section-save", { id: step.id, color: step.color });
+  if (step.kind === "collapse") return seApplyCall("section-save", { id: step.id, collapsed: true });
+  if (step.kind === "order") return seApplyCall("section-order", { ids: step.ids });
+  if (step.kind === "delete") return seApplyCall("section-delete", { id: step.id });
+  return Promise.reject(new Error("unknown step kind " + step.kind));
+}
+
+function seApplySummarise(run, finalState) {
+  var out = { done: [], skipped: [], blocked: [], failed: [] };
+  for (var i = 0; i < run.length; i++) {
+    var r = run[i];
+    if (r.outcome === "done") out.done.push(r);
+    else if (r.outcome === "skip") out.skipped.push(r);
+    else if (r.outcome === "blocked") out.blocked.push(r);
+    else out.failed.push(r);
+  }
+  var sections = (finalState && finalState.sections) || [];
+  return {
+    ok: out.failed.length === 0 && out.blocked.length === 0,
+    done: out.done.length,
+    skipped: out.skipped.length,
+    blocked: out.blocked.length,
+    failed: out.failed.length,
+    steps: run,
+    final: sections.map(function (sec) {
+      return { id: sec.id, name: sec.name, color: sec.color || null, collapsed: sec.collapsed === true };
+    }),
+  };
+}
+
+/* Run the plan. Resolves with the report; never throws for a step failure, so
+ * the caller always gets the whole picture. */
+function seApplyExecute(options) {
+  var opts = options || {};
+  var plan = opts.plan || SE_APPLY_PLAN;
+  var dry = opts.dry === true || (opts.dry === undefined && /[?&]se-apply=dry\b/.test(location.search));
+  var run = [];
+
+  /* Phase A: rename and create — sections the plan already knows by name. */
+  var PHASE_A = ["rename", "create"];
+  /* Phase B: colour, collapse, order and delete — all of these must see the
+   * names (and the ids the host assigned) as Phase A left them. */
+  var PHASE_B = ["color", "collapse", "order", "delete"];
+
+  function runPhase(state, kinds) {
+    var steps = seApplyPlanSteps(state, plan, kinds);
+    var chain = Promise.resolve();
+    steps.forEach(function (step) {
+      chain = chain.then(function () {
+        if (step.outcome === "skip" || step.outcome === "blocked") {
+          run.push(step);
+          return null;
+        }
+        return seApplyRunStep(step).then(function () {
+          step.outcome = "done";
+        }, function (err) {
+          step.outcome = "failed";
+          step.error = String((err && err.message) || err);
+        }).then(function () {
+          run.push(step);
+        });
+      });
+    });
+    return chain;
+  }
+
+  return seApplyCall("state", {}).then(function (state) {
+    var previewA = seApplyPlanSteps(state, plan, PHASE_A);
+    var previewB = seApplyPlanSteps(state, plan, PHASE_B);
+    if (dry) {
+      var preview = seApplySummarise(previewA.concat(previewB), state);
+      preview.dry = true;
+      preview.note = "dry run: order/delete are planned against the current state, so they may read blocked until creates land";
+      return preview;
+    }
+    return runPhase(state, PHASE_A)
+      .then(function () { return seApplyCall("state", {}); })
+      .then(function (state2) { return runPhase(state2, PHASE_B); })
+      .then(function () { return seApplyCall("state", {}).then(function (fresh) { return seApplySummarise(run, fresh); },
+                                                         function () { return seApplySummarise(run, state); }); });
+  }).then(function (report) {
+    try { window.__SE_APPLY__ = report; } catch (e) {}
+    try { localStorage.setItem(SE_APPLY_KEY, JSON.stringify(report)); } catch (e) {}
+    try {
+      if (typeof console !== "undefined" && console.table) {
+        console.table(report.steps.map(function (s) {
+          return { kind: s.kind, label: s.label, outcome: s.outcome, why: s.why || "", error: s.error || "" };
+        }));
+      }
+      console.log("[sidebar-enhance] section apply:", report.ok ? "OK" : "NOT OK", report);
+    } catch (e) {}
+    return report;
+  });
+}
+
+try { window.__seSectionApply = seApplyExecute; } catch (e) {}
+
+/* Load-time trigger, opt-in only: never touch layout behind the user's back. */
+try {
+  if (/[?&]se-apply(=|&|$)/.test(location.search)) {
+    var seApplyDelay = /[?&]se-apply=dry\b/.test(location.search) ? 400 : 1200;
+    setTimeout(function () {
+      seApplyExecute().catch(function (err) {
+        try { console.error("[sidebar-enhance] section apply failed:", err); } catch (e) {}
+      });
+    }, seApplyDelay);
+  }
+} catch (e) {}
 module.exports = {
   apply,
   readState,
@@ -6502,6 +8157,16 @@ module.exports = {
   writeEnabled: rankWriteEnabled,
   ENABLED_KEY: RANK_ENABLED_KEY,
   CHANGE_EVENT: RANK_CHANGE_EVENT,
+  seFocusCompute,
+  seFocusReadHiddenIds,
+  seFocusWriteHiddenIds,
+  seFocusHideSection,
+  seFocusShowSection,
+  seFocusShowAllSections,
+  seFocusReadSuppressUnread,
+  seFocusWriteSuppressUnread,
+  SE_HIDDEN_SECS_KEY,
+  SE_SUPPRESS_UNREAD_KEY,
 };
 
 		return module.exports;

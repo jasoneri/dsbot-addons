@@ -82,6 +82,12 @@ function seNewPassCore() {
     } catch {
       // A card mid-mount must not stop the pill pass.
     }
+    try {
+      // Apply whole-section hiding and focus quiet flags before syncPills/syncSecAgg.
+      seFocusSync();
+    } catch {
+      // A sidebar mid-mount must not break the pass.
+    }
     if (runRail) {
       try {
         syncPills();
@@ -156,6 +162,14 @@ function seNewPassCore() {
       syncScrollJump();
     } catch {
       /* A missing rail footer must not affect other layers. */
+    }
+    try {
+      /* 升级提示 badge：有升级（宿主 .bt-round.bt-update 在 DOM）时贴触发钮
+       * 右上角飞出一枚圆形角标，刚变为可用时飞入一次。两形态都要跑（wide 态
+       * 无触发钮，函数内自行不渲染）。 */
+      syncUpdateBadge();
+    } catch {
+      /* A missing host update button must not affect other layers. */
     }
     seUnreadSnapshotEnd();
     seColorSnapshotEnd();
@@ -259,17 +273,29 @@ function seSetupMenuHook(ctx, core) {
  * !active transient-dot gate; storage events cover cross-window updates. */
 function seSetupStorage(ctx, core) {
   const onUnreadSignal = (e) => {
-    if (e && e.key && e.key !== UNREAD_STORE_KEY) return;
+    if (e && e.key &&
+        e.key !== UNREAD_STORE_KEY &&
+        e.key !== SE_HIDDEN_SECS_KEY &&
+        e.key !== SE_SUPPRESS_UNREAD_KEY) return;
+    core.runNow();
+  };
+  const onFocusSignal = () => {
     core.runNow();
   };
   try {
-    if (typeof window.addEventListener === "function") window.addEventListener("storage", onUnreadSignal);
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("storage", onUnreadSignal);
+      window.addEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
+    }
   } catch {
     // A frozen window must not break boot; the observer still covers DOM.
   }
   return function disposeStorage() {
     try {
-      if (typeof window.removeEventListener === "function") window.removeEventListener("storage", onUnreadSignal);
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener("storage", onUnreadSignal);
+        window.removeEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
+      }
     } catch (e) {
       /* Listener cleanup is best-effort during host teardown. */
     }
@@ -532,6 +558,8 @@ function seTeardownDom(core) {
   try { seRenameHookRestore(); } catch (e) {}
   /* r49-d: 快捷滚动钮完整清理（监听器/观察器/本世代节点/模块态）。 */
   try { seScrollJumpDispose(); } catch (eSj) {}
+  /* 升级提示 pill 清理（layer/pill/模块态）。 */
+  try { seUpdDispose(); } catch (eUpd) {}
   if (window.__SE_SPRING_ACTIVE__) delete window.__SE_SPRING_ACTIVE__;
   if (window.__SE_SPRING_PENDING__) delete window.__SE_SPRING_PENDING__;
   /* Cancel optimistic animations; their map entries do not cross generations. */
@@ -604,6 +632,8 @@ function seTeardownDom(core) {
         if (ung.style) ung.style.order = "";
         ung.removeAttribute(SE_WIDE_UNG_ATTR);
       }
+      // Remove focus-mode section hiding, tray, and quiet flags.
+      try { seFocusTeardown(); } catch (eFocus) {}
     }
     if (core.styleTag && core.styleTag.parentNode) core.styleTag.remove();
     // Only the last fibre out clears the accessor; a newer fibre may have

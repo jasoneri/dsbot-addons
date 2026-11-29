@@ -597,9 +597,32 @@ function SidebarRankSection(props) {
   const React = require("react");
   const t = props && typeof props.t === "function" ? props.t : rankCopy;
   const c = t() || rankCopy();
+  const zh = (typeof document !== "undefined" && (document.documentElement.lang || "").indexOf("zh") === 0);
   const state = React.useState(rankReadEnabled);
   const enabled = state[0];
   const setEnabled = state[1];
+  const supState = React.useState(seFocusReadSuppressUnread);
+  const suppressUnread = supState[0];
+  const setSuppressUnread = supState[1];
+  const hidState = React.useState(function () { return seFocusReadHiddenIds().length; });
+  const hiddenCount = hidState[0];
+  const setHiddenCount = hidState[1];
+
+  React.useEffect(function () {
+    const syncFocusCard = function () {
+      setSuppressUnread(seFocusReadSuppressUnread());
+      setHiddenCount(seFocusReadHiddenIds().length);
+    };
+    try {
+      window.addEventListener(SE_FOCUS_CHANGE_EVENT, syncFocusCard);
+    } catch (e) {}
+    return function () {
+      try {
+        window.removeEventListener(SE_FOCUS_CHANGE_EVENT, syncFocusCard);
+      } catch (e2) {}
+    };
+  }, []);
+
   const toggle = function () {
     var next = !enabled;
     rankWriteEnabled(next);
@@ -611,6 +634,16 @@ function SidebarRankSection(props) {
     }
     rankSchedule();
   };
+  const toggleSuppress = function () {
+    var next = !suppressUnread;
+    seFocusWriteSuppressUnread(next);
+    setSuppressUnread(next);
+  };
+  const restoreHidden = function () {
+    seFocusShowAllSections();
+    setHiddenCount(0);
+  };
+  const supLabel = zh ? "折叠/隐藏组抑制未读角标" : "Suppress unread badges in collapsed/hidden sections";
   return React.createElement(
     "div",
     { style: rankCardStyle },
@@ -625,7 +658,40 @@ function SidebarRankSection(props) {
       { style: rankRowStyle },
       React.createElement("span", { style: { fontSize: 13 } }, c.switchLabel),
       RankSwitch(React, enabled, toggle, c.switchLabel)
-    )
+    ),
+    React.createElement(
+      "div",
+      { style: rankRowStyle },
+      React.createElement("span", { style: { fontSize: 13 } }, supLabel),
+      RankSwitch(React, suppressUnread, toggleSuppress, supLabel)
+    ),
+    hiddenCount > 0 ? React.createElement(
+      "div",
+      { style: rankRowStyle },
+      React.createElement(
+        "span",
+        { style: { fontSize: 13 } },
+        zh ? ("已隐藏 " + hiddenCount + " 个侧边栏分组") : (hiddenCount + " hidden sidebar sections")
+      ),
+      React.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: restoreHidden,
+          style: {
+            padding: "4px 10px",
+            borderRadius: 6,
+            border: "1px solid var(--dsw-alias-border-l3, #3a3f46)",
+            background: "transparent",
+            color: "inherit",
+            cursor: "pointer",
+            font: "inherit",
+            fontSize: 12,
+          },
+        },
+        zh ? "全部显示" : "Show all"
+      )
+    ) : null
   );
 }
 

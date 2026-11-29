@@ -17,6 +17,16 @@ module.exports = {
   writeEnabled: rankWriteEnabled,
   ENABLED_KEY: RANK_ENABLED_KEY,
   CHANGE_EVENT: RANK_CHANGE_EVENT,
+  seFocusCompute,
+  seFocusReadHiddenIds,
+  seFocusWriteHiddenIds,
+  seFocusHideSection,
+  seFocusShowSection,
+  seFocusShowAllSections,
+  seFocusReadSuppressUnread,
+  seFocusWriteSuppressUnread,
+  SE_HIDDEN_SECS_KEY,
+  SE_SUPPRESS_UNREAD_KEY,
 };
 
 		return module.exports;

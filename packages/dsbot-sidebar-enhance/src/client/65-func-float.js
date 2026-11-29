@@ -16,6 +16,34 @@ var seFuncFloatEl = null;
 var seFuncLastTrig = null;
 var seFuncWarned = false;
 
+/* 宿主升级钮定位：优先 rail 顶部区，其次展开态顶部区，最后任意。
+ * 宿主 UpdateButton 无升级时整钮 return null，所以「查到节点」＝「有升级」。 */
+function seHostUpdateBtn() {
+  try {
+    var sels = [
+      ".bt-rail-top .bt-round.bt-update",
+      ".bt-side-top .bt-round.bt-update",
+      ".bt-round.bt-update"
+    ];
+    for (var i = 0; i < sels.length; i++) {
+      var n = document.querySelector(sels[i]);
+      if (n) return n;
+    }
+  } catch (e) {}
+  return null;
+}
+
+/* 宿主升级 phase（idle/installing/installed/updated/failed/available）；
+ * 无钮时返回 ""。 */
+function seFuncUpdatePhase() {
+  try {
+    var n = seHostUpdateBtn();
+    if (!n) return "";
+    return n.getAttribute("data-phase") || "available";
+  } catch (e) {}
+  return "";
+}
+
 /* Resolve the host's action object from a bounded React fiber walk. */
 function seHostActions() {
   try {
@@ -85,6 +113,25 @@ function seFuncIconSvg(kind) {
       d: "M3 11h4l1 2h4l1-2h4",
       stroke: "currentColor", "stroke-width": "1.5", fill: "none", "stroke-linejoin": "round"
     }));
+  } else if (kind === "update") {
+    /* 升级：复刻宿主 CloudDownloadIcon（client.js:30941）。三态：
+   * available/installing/failed → 云+向下箭头（箭头组带 bt-cloud-arrow）；
+   * installed/updated → 云+勾。fill none、stroke currentColor、stroke-width 1.5。 */
+    svg = el("svg", { width: "16", height: "16", viewBox: "0 0 20 20", fill: "none",
+      stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round",
+      "stroke-linejoin": "round", "aria-hidden": "true" });
+    svg.appendChild(el("path", {
+      d: "M6.5 15.25H5.75a3.25 3.25 0 0 1-.55-6.45 4.75 4.75 0 0 1 9.2-1.1 3.75 3.75 0 0 1 .1 7.55H13.5"
+    }));
+    var phase = seFuncUpdatePhase();
+    if (phase === "installed" || phase === "updated") {
+      svg.appendChild(el("path", { d: "M7.75 13.25l1.75 1.75 3-3.25" }));
+    } else {
+      var arrow = el("g", { "class": "bt-cloud-arrow" });
+      arrow.appendChild(el("path", { d: "M10 9.75v7" }));
+      arrow.appendChild(el("path", { d: "M7.75 14.5L10 16.75l2.25-2.25" }));
+      svg.appendChild(arrow);
+    }
   } else {
     svg = el("svg", { width: "18", height: "18", viewBox: "0 0 20 20", "aria-hidden": "true" });
     svg.appendChild(el("path", { d: "M10 3.5v13M3.5 10h13", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", fill: "none" }));
@@ -137,6 +184,13 @@ function seFuncRunAction(kind, label, trigger) {
       var ib = document.querySelector(".bt-leftcol-foot .bt-ib-trigger");
       if (ib && typeof ib.click === "function") { ib.click(); return; }
     }
+    if (kind === "update") {
+      /* 升级：不复制宿主更新弹窗，收起浮层后直接点宿主那枚 .bt-round.bt-update
+       * （宿主自管 .bt-update-pop，z-index 60）。宿主钮不在则什么都不做。 */
+      var up = seHostUpdateBtn();
+      if (up && typeof up.click === "function") { up.click(); return; }
+      return;
+    }
     if (kind === "search" || kind === "new-group") {
       if (!seFuncWarned) {
         seFuncWarned = true;
@@ -177,20 +231,46 @@ var SE_FUNC_ITEMS = [
   { kind: "new-group", label: "新建分组" },
   { kind: "search", label: "搜索" },
   { kind: "new-chat", label: "新建" },
-  /* v3 §4：收件箱从 rail foot 搬进本弹出组（第 4 枚，固定在末尾）。
+  /* 用户 2026-11-29 二改：升级入口收敛为 se-update-badge（可点角标），浮层
+   * 不再放第 5 枚升级钮——「badge 本身就是入口，浮层里再来一枚是一式两份」。
+   * badge 的图标/点击/弹窗重锚全在 67-update-badge.js。 */
+  /* v3 §4：收件箱从 rail foot 搬进本弹出组（固定在末尾）。
    * 宽屏无本弹出组，宽屏的收件箱留在 .bt-side-top，不受影响。 */
   { kind: "inbox", label: "收件箱" }
 ];
+
+/* 当前应渲染的条目：update 项已移除（badge 是唯一入口），此处仅保留结构。 */
+function seFuncActiveItems() {
+  var out = [];
+  for (var i = 0; i < SE_FUNC_ITEMS.length; i++) {
+    out.push(SE_FUNC_ITEMS[i]);
+  }
+  return out;
+}
+
+/* 条目存在性签名：phase 变化时重建 wrap（badge 图标三态依赖它）。 */
+function seFuncItemSignature() {
+  var phase = seFuncUpdatePhase();
+  return (phase ? "u:" + phase : "u:-");
+}
 function seFuncEnsureFloat(trigger) {
   try {
-    if (seFuncFloatEl && seFuncFloatEl.isConnected) return seFuncFloatEl;
+    var sig = seFuncItemSignature();
+    if (seFuncFloatEl && seFuncFloatEl.isConnected) {
+      /* 条目签名不变 → 复用；变了 → 拆了重建（宿主升级钮中途出现/消失，
+       * 或 phase 切换要换图标）。 */
+      if (seFuncFloatEl.__seFuncSig === sig) return seFuncFloatEl;
+      seFuncHide();
+    }
     var wrap = document.createElement("div");
     wrap.className = "sidebar-func-float";
     wrap.setAttribute(SE_FUNC_FLOAT_ATTR, "");
     wrap.setAttribute("role", "menu");
     wrap.setAttribute("aria-label", "侧边栏功能");
-    for (var k = 0; k < SE_FUNC_ITEMS.length; k++) {
-      var item = SE_FUNC_ITEMS[k];
+    wrap.__seFuncSig = sig;
+    var items = seFuncActiveItems();
+    for (var k = 0; k < items.length; k++) {
+      var item = items[k];
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "bt-round";
@@ -423,6 +503,13 @@ function syncFuncFloat() {
       seFuncHide();
     }
     seFuncSyncInbox(foot, seFuncFloatEl);
+    /* 浮层开着时宿主升级钮中途出现/消失（或 phase 变化换图标）→ 重建条目。
+     * 只重建条目，位置由 seFuncShow 的定位算法重算（它依赖首钮，首钮不变）。 */
+    if (seFuncFloatEl && seFuncFloatEl.isConnected &&
+        seFuncFloatEl.__seFuncSig !== seFuncItemSignature()) {
+      var liveTrig = seFuncFloatEl.__seFuncTrigger || trig;
+      try { seFuncShow(liveTrig); } catch (eRe) {}
+    }
     trig.classList.add(SE_FUNC_TRIGGER_CLASS);
     trig.setAttribute(SE_FUNC_TRIG_ATTR, "");
     seFuncLastTrig = trig;

@@ -49,6 +49,7 @@ function seMenuHookStop() {
     if (seMenuHookBound && typeof document.removeEventListener === "function") {
       document.removeEventListener("pointerdown", seMenuHookMark, true);
       document.removeEventListener("click", seMenuHookMark, true);
+      document.removeEventListener("contextmenu", seMenuHookMark, true);
       document.removeEventListener("keydown", seMenuHookMark, true);
     }
   } catch (e3) {}
@@ -108,6 +109,7 @@ function seMenuHookInstall() {
       if (!seMenuHookBound && typeof document.addEventListener === "function") {
         document.addEventListener("pointerdown", seMenuHookMark, { capture: true, passive: true });
         document.addEventListener("click", seMenuHookMark, { capture: true, passive: true });
+        document.addEventListener("contextmenu", seMenuHookMark, { capture: true, passive: true });
         document.addEventListener("keydown", seMenuHookMark, true);
         seMenuHookBound = true;
       }

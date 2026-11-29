@@ -55,11 +55,14 @@ var SE_SJ_FOOT_PAD = 24;
 /* rail foot 钮间距：回滚为宿主原值 8（11-28 曾收 0 换 16px，越权，已回滚）。
  * 保留常量只为让 85-css 显式写回宿主值，避免继承漂移。 */
 var SE_SJ_FOOT_GAP = 8;
-/* rail list 底部让位（唯一在册的 y 杠杆）。11-28 定 1：
- * 每减 1px → list 高 +1、条顶与三角同步下移 1px；命中盒高由
+/* rail list 底部让位（唯一在册的 y 杠杆）。
+ * 11-28 定 1：每减 1px → list 高 +1、条顶与三角同步下移 1px；命中盒高由
  * SE_SJ_RAIL_HIT_HEIGHT 派生（三角 28 + 让位），顶边贴 layer 顶。
- * 1 = 用户指定的 top:15px（44 − (28 + 1) = 15）。 */
-var SE_SJ_LIST_RESERVE = 1;
+ * 1 = 用户指定的 top:15px（44 − (28 + 1) = 15）。
+ * 11-29 用户令：layer top 再下移 10px、bt-list 再高 10px → 让位 1−10=−9
+ * （584 实测 layer.top 721→731）。不变量仍闭合：foot.top = list.bottom +
+ * 让位 + side.gap 6 保持不动、btnTop 不动、盒底 = btnTop − 2 成立。 */
+var SE_SJ_LIST_RESERVE = -9;
 /* rail 顶部按钮组（宿主 .bt-rail-top）：11-28 曾收 gap 8→4 / padding 8→0 换 20px，
  * 越权，已整条回滚并删除对应 CSS 规则；此处不留常量。 */
 /* 形态标记属性（挂在 .bt-side 上，供 85-css 分形态写规则）。 */
@@ -101,13 +104,15 @@ var SE_SJ_EDGE_EPS = 1;
 function seScrollJumpIcon(which) {
   /* v2.1 修复：三角轮廓从「CSS border + clip-path」改为 SVG stroke path。
    * 根因：clip-path 只裁已有 border 像素，不会沿斜边生成新描边，导致 ⌐/¬
-   * 形态（顶边+竖边，斜边零像素）。改用一条带 stroke 的 path 画三角轮廓，
-   * stroke 沿路径几何（含斜边）均匀分布像素，DPR 下斜边由抗锯齿补全。
+   * 形态（顶边+竖边，斜边零像素）。改用一条带 stroke 的 path 画三角轮廓。
    *
-   * viewBox 0 0 28 28、svg 28×28；path 0.75 内缩让 1.5 stroke 不被盒边界裁半。
-   * 选「内缩 0.75」而非「overflow:visible」：内缩让 svg 盒尺寸 = 视觉尺寸 28，
-   * N6 的「三角 bbox 28×28 ±1」直接对得上 svg 盒；overflow:visible 会把 stroke
-   * 溢出 0.75px 到盒外，bbox 会变成 29.5，让量测复杂化。
+   * 2026-11-29 用户令：斜边不渲染，只留两条直角边（顶边 + 竖边），
+   * 线宽 1.5 → 2.5、颜色 currentColor → var(--bt-accent, currentColor)。
+   * 因此 path 不再闭合（去掉 Z），斜边像素归零；两条边仍是同一 stroke。
+   *
+   * viewBox 0 0 28 28、svg 28×28；2.5 stroke 半宽 1.25，path 内缩 1.25
+   * 让描边正好贴住盒边界、不被裁半。内缩而非 overflow:visible，是为了让
+   * svg 盒尺寸 = 视觉尺寸 28，N6 的「三角 bbox 28×28 ±1」直接对得上 svg 盒。
    */
   var SVG = "http://www.w3.org/2000/svg";
   var svg = document.createElementNS(SVG, "svg");
@@ -116,18 +121,19 @@ function seScrollJumpIcon(which) {
   svg.setAttribute("viewBox", "0 0 28 28");
   svg.setAttribute("fill", "none");
   svg.setAttribute("aria-hidden", "true");
-  /* 外层轮廓 path：三角描边。
-   * bottom（左钮，直角左上）：M0.75 0.75 H27.25 L0.75 27.25 Z
-   *   顶点 (0.75,0.75)、(27.25,0.75)、(0.75,27.25)，斜边从右上到左下。
-   * top（右钮，直角右上）：M0.75 0.75 H27.25 V27.25 Z
-   *   顶点 (0.75,0.75)、(27.25,0.75)、(27.25,27.25)，斜边从左上到右下。 */
+  /* 外层轮廓 path：两条直角边，不画斜边（2026-11-29 用户令）。
+   * bottom（左钮，直角左上）：M26.75 1.25 H1.25 V26.75
+   *   顶边从右到左，再沿左边向下；斜边不画（无 Z、无第三段）。
+   * top（右钮，直角右上）：M1.25 1.25 H26.75 V26.75
+   *   顶边从左到右，再沿右边向下；斜边不画（无 Z、无第三段）。
+   * 内缩 1.25 = 2.5 stroke 半宽，描边不越出 28 盒。 */
   var outline = document.createElementNS(SVG, "path");
   outline.setAttribute("d", which === "top"
-    ? "M0.75 0.75 H27.25 V27.25 Z"
-    : "M0.75 0.75 H27.25 L0.75 27.25 Z");
+    ? "M1.25 1.25 H26.75 V26.75"
+    : "M26.75 1.25 H1.25 V26.75");
   outline.setAttribute("fill", "none");
-  outline.setAttribute("stroke", "currentColor");
-  outline.setAttribute("stroke-width", "1.5");
+  outline.setAttribute("stroke", "var(--bt-accent, currentColor)");
+  outline.setAttribute("stroke-width", "2.5");
   outline.setAttribute("stroke-linejoin", "miter");
   outline.setAttribute("data-se-sj-outline", "");
   svg.appendChild(outline);
