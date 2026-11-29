@@ -14,7 +14,14 @@
   },
   "files": [
     "lib/index.js",
+    "lib/limits.js",
+    "lib/db.js",
     "lib/store.js",
+    "lib/capture.js",
+    "lib/summary-context.js",
+    "lib/summary-prompt.js",
+    "lib/summary-validator.js",
+    "lib/summary-llm.js",
     "lib/client.js",
     "lib/client.js.map",
     "cordis.patch.yml"

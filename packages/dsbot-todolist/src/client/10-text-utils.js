@@ -40,7 +40,8 @@
     // Search only the sidebar: message bubbles also carry conversation data attributes.
     function readSelectedScope() {
       const root = sidebarRoot();
-      if (!root) return null;      try {
+      if (!root) return null;
+      try {
         const hits = root.querySelectorAll('[aria-current="page"]');
         for (const sel of hits) {
           const nameEl = sel.querySelector(".bt-row-title, .bt-tile-name");
@@ -65,7 +66,8 @@
           }
         }
       } catch (_) {}
-      return null;    }
+      return null;
+    }
     function hasPendingSessionRow() {
       const root = sidebarRoot();
       if (!root) return false;
@@ -88,13 +90,16 @@
         );
       } catch (_) { return false; }
     }
-    function scopeUrlFor(scopeKey) {
-      return API + "?scope=" + encodeURIComponent(scopeKey);
+    function scopeUrlFor(scopeKey, withContext) {
+      return API + "?scope=" + encodeURIComponent(scopeKey) + (withContext ? "&withContext=1" : "");
     }
     function captureCtx() {
       return { scope: store.scope, epoch, requestId: ++scopeGen };
     }
     function ctxLive(ctx) {
       return !stopped && ctx.epoch === epoch && ctx.scope === store.scope && store.scopeState === "ready";
+    }
+    function scopeIsRoom() {
+      return store.scopeState === "ready" && store.scopeKind === "room" && !!store.scope;
     }
 

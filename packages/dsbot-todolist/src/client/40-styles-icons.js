@@ -22,6 +22,10 @@
 [${BTN_ATTR}]:active{transform:scale(.94)}
 [${BTN_ATTR}]:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
 [${BTN_ATTR}] svg{width:15px;height:15px;display:block;animation:tdl-fly-svg .22s cubic-bezier(.2,.8,.2,1) both}
+[${BTN_ATTR}] .tdl-entry-spin{display:none;width:13px;height:13px;color:var(--bt-accent)}
+[${BTN_ATTR}][data-capturing]{border-color:color-mix(in srgb,var(--bt-accent) 55%,var(--bt-glass-rim));cursor:progress}
+[${BTN_ATTR}][data-capturing] svg,[${BTN_ATTR}][data-capturing] .tdl-count{display:none}
+[${BTN_ATTR}][data-capturing] .tdl-entry-spin{display:block}
 @keyframes tdl-fly{from{opacity:0}to{opacity:1}}
 @keyframes tdl-fly-svg{from{opacity:0;transform:translate(-8px,-4px) scale(.85)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){[${BTN_ATTR}]{animation:none;transition:none}[${BTN_ATTR}] svg{animation:none}}
@@ -29,6 +33,26 @@
 [${BTN_ATTR}][data-panel-open]{display:none;visibility:hidden;pointer-events:none}
 
 [${BTN_ATTR}]::after{content:"";position:absolute;inset:-5px}
+
+/* Self-contained spinner ring paired with ds-bot's bt-*-spin class whitelist so
+   it always renders circular even before lazy host menus mount, while still
+   respecting body[data-bt-effects=off] and prefers-reduced-motion. */
+.tdl-spin{
+  flex:none;display:inline-block;width:14px;height:14px;border-radius:50%;
+  border:1.8px solid color-mix(in srgb,var(--bt-ink) 18%,transparent);
+  border-top-color:var(--bt-accent);box-sizing:border-box;
+  animation:tdl-spin .7s linear infinite;
+}
+.tdl-spin.bt-loading-spin{width:11px;height:11px;border-width:1.6px}
+.tdl-spin.bt-mem-spin{width:13px;height:13px;border-width:1.8px;border-color:color-mix(in srgb,currentColor 26%,transparent);border-top-color:currentColor}
+@keyframes tdl-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.tdl-spin{animation-duration:1.8s}}
+
+/* + menu capture item loader alignment and active busy state */
+[${MENU_ITEM_ATTR}] .tdl-menu-ico{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;margin:0 1px}
+[${MENU_ITEM_ATTR}] .tdl-spin-ico{width:14px;height:14px}
+[${MENU_ITEM_ATTR}][data-capturing]{opacity:1!important;color:var(--bt-ink)!important;cursor:progress!important}
+[${MENU_ITEM_ATTR}][data-capturing] .bt-menu-label{font-variant-numeric:tabular-nums}
 
 
 [${PANEL_ATTR}]{
@@ -38,8 +62,55 @@
 @media (prefers-reduced-motion:reduce){[${PANEL_ATTR}]{animation:none}}
 
 
-.tdl-scope{margin-left:6px;color:var(--bt-ink-3);font-size:11px}
+.tdl-head{display:flex;align-items:center;gap:6px}
+.tdl-scope{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--bt-ink-3);font-size:11px}
 .tdl-scope:empty{display:none}
+.bt-menu .tdl-head-capture{
+  flex:none;width:auto;min-width:0;height:24px;min-height:0;margin:0 0 0 auto;padding:0 8px;
+  display:inline-flex;align-items:center;gap:5px;border:1px solid var(--bt-line);border-radius:6px;
+  background:var(--bt-card);color:var(--bt-ink-2);font:inherit;font-size:11.5px;line-height:16px;
+  font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;
+}
+.bt-menu .tdl-head-capture[hidden]{display:none}
+.bt-menu .tdl-head-capture:hover:not(:disabled){background:var(--bt-hover);color:var(--bt-ink);border-color:var(--bt-line-2)}
+.bt-menu .tdl-head-capture:disabled{opacity:.45;cursor:default}
+.bt-menu .tdl-head-capture[data-capturing]{
+  opacity:1;cursor:progress;color:var(--bt-accent);
+  border-color:color-mix(in srgb,var(--bt-accent) 45%,var(--bt-line));
+}
+.tdl-head-capture-ico{flex:none;width:13px;height:13px;display:inline-flex;align-items:center;justify-content:center}
+.tdl-head-capture-ico svg{width:13px;height:13px;margin:0}
+.tdl-head-capture-ico .bt-loading-spin{border-top-color:var(--bt-accent)}
+
+/* Unified status banner inside the panel: busy / ok / info / error. */
+.tdl-banner{
+  display:flex;align-items:center;gap:7px;margin:2px 2px 4px;padding:6px 8px;
+  border:1px solid var(--bt-line);border-radius:7px;background:var(--bt-card);
+  font-size:12px;line-height:16px;color:var(--bt-ink-2);box-sizing:border-box;
+}
+.tdl-banner[hidden]{display:none}
+.tdl-banner[data-tone="busy"]{border-color:color-mix(in srgb,var(--bt-accent) 36%,var(--bt-line));color:var(--bt-ink)}
+.tdl-banner[data-tone="ok"]{border-color:color-mix(in srgb,var(--bt-green,var(--bt-accent)) 38%,var(--bt-line));color:var(--bt-ink)}
+.tdl-banner[data-tone="error"]{
+  border-color:color-mix(in srgb,var(--bt-danger) 40%,transparent);
+  background:color-mix(in srgb,var(--bt-danger) 7%,var(--bt-card));
+  color:var(--bt-danger);
+}
+.tdl-banner-ico{flex:none;width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:12px}
+.tdl-banner[data-tone="busy"] .bt-model-spin{border-top-color:var(--bt-accent)}
+.tdl-banner-text{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.bt-menu .tdl-banner-btn{
+  flex:none;width:auto;min-width:0;height:22px;min-height:0;margin:0;padding:0 6px;
+  border:1px solid currentColor;border-radius:4px;background:none;color:inherit;
+  font:inherit;font-size:11px;line-height:16px;cursor:pointer;white-space:nowrap;
+}
+.bt-menu .tdl-banner-btn:hover{background:var(--bt-hover)}
+.bt-menu .tdl-banner-x{
+  flex:none;width:20px;min-width:20px;height:20px;min-height:0;margin:0;padding:0;
+  justify-content:center;border:0;border-radius:4px;background:none;color:inherit;opacity:.7;
+  font:inherit;font-size:13px;line-height:1;cursor:pointer;
+}
+.bt-menu .tdl-banner-x:hover{opacity:1;background:var(--bt-hover)}
 
 [${BTN_ATTR}] .tdl-count{
   position:absolute;right:1px;bottom:0;pointer-events:none;
@@ -55,7 +126,6 @@
 .bt-sec.tdl-done-group[data-collapsed=false] .bt-sec-chev{transform:rotate(-90deg)}
 
 
-.tdl-summary-mark{flex:none;font-size:11px;line-height:1;color:var(--bt-ink-2);border:1px solid var(--bt-line);border-radius:4px;padding:2px 4px;white-space:nowrap;cursor:help}
 .tdl-del,.tdl-plus{color:var(--bt-ink-2)}
 .tdl-del:hover{color:var(--bt-ink)}
 
@@ -68,6 +138,36 @@
 .bt-menu .tdl-plus::after,.bt-menu .tdl-del::after{
   content:"";position:absolute;inset:-3px
 }
+
+/* The host's touch media query forces min-height:44px on .bt-menu button;
+   every rule below restates min-height:0 so the 24px control stays 24px. */
+.bt-menu .tdl-resume{
+  position:relative;display:inline-flex;align-items:center;justify-content:center;
+  width:24px;min-width:24px;height:24px;min-height:0;flex:0 0 24px;margin:0;padding:0;
+  box-sizing:border-box;border:0;border-radius:4px;background:none;
+  color:var(--bt-accent);cursor:pointer;
+}
+.bt-menu .tdl-resume::after{content:"";position:absolute;inset:-4px}
+.bt-menu .tdl-resume svg{width:14px;height:14px;display:block;margin:0}
+.bt-menu .tdl-resume:hover:not(:disabled){background:var(--bt-hover)}
+.bt-menu .tdl-resume:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
+.bt-menu .tdl-resume[data-tdl-ctx="plain"]{color:var(--bt-ink-2)}
+.bt-menu .tdl-resume:disabled{color:var(--bt-ink-3);opacity:.5;cursor:default}
+.bt-menu .tdl-resume[data-resuming]{color:var(--bt-accent);opacity:1;cursor:progress}
+.tdl-resume-ico{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px}
+.tdl-resume-ico .bt-mem-spin{width:12px;height:12px;border-width:1.8px}
+
+.tdl-badge{flex:none;font-size:10px;line-height:1;padding:2px 5px;border-radius:4px;
+  border:1px solid var(--bt-line);color:var(--bt-ink-2);white-space:nowrap;cursor:default}
+.tdl-badge[data-kind="pending_decision"]{border-color:var(--bt-accent);color:var(--bt-accent)}
+.tdl-badge[data-kind="completed"]{color:var(--bt-ink-3)}
+.tdl-badge:empty{display:none}
+
+.tdl-loading{display:flex;align-items:center;gap:8px;padding:14px 8px;color:var(--bt-ink-2);font-size:12.5px}
+.tdl-loading .bt-model-spin{width:13px;height:13px}
+.tdl-row-wrap[data-just-added] .tdl-row{border-radius:6px;animation:tdl-row-flash 2.2s ease-out both}
+@keyframes tdl-row-flash{0%{background:color-mix(in srgb,var(--bt-accent) 18%,transparent)}100%{background:transparent}}
+@media (prefers-reduced-motion:reduce){.tdl-row-wrap[data-just-added] .tdl-row{animation:none;background:color-mix(in srgb,var(--bt-accent) 10%,transparent)}}
 
 .tdl-error{display:flex;align-items:flex-start;gap:6px;margin:0;padding:6px 8px;font-size:12px}
 .tdl-error[hidden]{display:none}
@@ -83,7 +183,7 @@
 .tdl-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:2px 0}
 .tdl-empty{padding:14px 6px;color:var(--bt-ink-2);font-size:13px}
 
-.tdl-row{min-height:24px;box-sizing:border-box}
+.tdl-row{min-height:24px;box-sizing:border-box;gap:6px}
 
 .tdl-check{flex:none;width:18px;height:18px;margin:0;padding:0;cursor:pointer;accent-color:var(--bt-accent)}
 .tdl-check:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
@@ -116,20 +216,17 @@
 
 .tdl-expand-row{display:flex;align-items:flex-start;gap:6px;box-sizing:border-box;
   margin:2px 8px 0 0;overflow:hidden;
-   max-height:calc(min(60vh,480px) + 68px);
+   max-height:calc(min(60vh,480px) + 300px);
   transition:max-height .18s ease,margin-top .18s ease,opacity .18s ease}
 
 .tdl-expand-body{flex:1 1 auto;min-width:0;margin:0;padding:6px 8px;border:1px solid var(--bt-line);
   border-radius:8px;background:var(--bt-card);box-sizing:border-box;overflow:hidden;
-  max-height:calc(min(60vh,480px) + 64px);
+  max-height:calc(min(60vh,480px) + 296px);
   transition:max-height .18s ease,opacity .18s ease,padding-top .18s ease,padding-bottom .18s ease,border-width .18s ease}
 
 .tdl-expand-meta{margin:4px 0 0;font-size:11px;line-height:16px;color:var(--bt-ink-3);
   font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tdl-expand-meta[hidden]{display:none}
-
-.tdl-expand-source{margin:4px 0 0;font-size:11px;line-height:16px;color:var(--bt-ink-2);
-  font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 
 .tdl-expand-row[data-closed=true]{max-height:0;margin-top:0;opacity:0;pointer-events:none}
 .tdl-expand-body[data-closed=true]{max-height:0;margin-top:0;margin-bottom:0;
@@ -144,6 +241,45 @@
 .bt-menu .tdl-expand-jump:hover{background:var(--bt-hover);color:var(--bt-ink)}
 /* Use an inset focus ring because the expanded row clips overflow. */
 .bt-menu .tdl-expand-jump:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
+
+/* One-row light confirmation: who it goes to, an optional note, and send. */
+.tdl-resume-bar{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;margin:0 0 6px;
+  padding:4px 6px;border:1px solid var(--bt-line-2);border-radius:6px;background:var(--bt-card);
+  font-size:12px;line-height:18px;color:var(--bt-ink-2);box-sizing:border-box}
+.tdl-resume-bar[hidden]{display:none}
+.tdl-resume-bar .tdl-resume-target{flex:none;display:inline-flex;align-items:center;gap:5px;max-width:44%;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;color:var(--bt-ink);font-weight:600}
+.tdl-resume-bar .tdl-resume-target[data-state="loading"]{color:var(--bt-ink-2);font-weight:400}
+.tdl-resume-bar .tdl-resume-target[data-state="error"]{color:var(--bt-danger);font-weight:500}
+.bt-menu .tdl-resume-note{flex:1 1 auto;min-width:0;width:auto;min-height:0;height:24px;margin:0;
+  padding:2px 6px;border:1px solid var(--bt-line);border-radius:4px;background:var(--bt-card);
+  color:var(--bt-ink);font:inherit;font-size:12px;line-height:18px;box-shadow:none}
+.bt-menu .tdl-resume-note:focus,.bt-menu .tdl-resume-note:focus-visible{outline:none;border-color:var(--bt-accent);box-shadow:none}
+.bt-menu .tdl-resume-send{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;width:auto;min-width:0;min-height:0;height:24px;margin:0;
+  padding:0 8px;border:1px solid var(--bt-accent);border-radius:4px;background:var(--bt-accent);
+  color:var(--bt-accent-ink,#fff);font:inherit;font-size:12px;line-height:18px;cursor:pointer;white-space:nowrap}
+.bt-menu .tdl-resume-send:disabled{opacity:.55;cursor:default}
+.bt-menu .tdl-resume-send .bt-loading-spin{border-color:color-mix(in srgb,currentColor 32%,transparent);border-top-color:currentColor}
+.bt-menu .tdl-resume-copy{flex:none;width:auto;min-width:0;min-height:0;height:24px;margin:0;
+  padding:0 6px;border:1px solid var(--bt-line);border-radius:4px;background:none;
+  color:var(--bt-ink-2);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+.bt-menu .tdl-resume-copy:hover{background:var(--bt-hover);color:var(--bt-ink)}
+
+/* Read-only snapshot card: four compact lines plus provenance. */
+.tdl-ctx-card{margin:0 0 6px;padding:6px 8px;border:1px solid var(--bt-line);border-radius:6px;
+  background:var(--bt-card);font-size:11px;line-height:16px;color:var(--bt-ink-2);
+  box-sizing:border-box;overflow-wrap:anywhere}
+.tdl-ctx-card[hidden]{display:none}
+.tdl-ctx-line{display:flex;gap:4px;margin:0;padding:0}
+.tdl-ctx-key{flex:none;color:var(--bt-ink-3);white-space:nowrap}
+.tdl-ctx-val{flex:1 1 auto;min-width:0;color:var(--bt-ink-2);display:-webkit-box;
+  -webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.tdl-ctx-chips{display:flex;flex-wrap:wrap;gap:3px;margin:2px 0 0}
+.tdl-ctx-chip{max-width:100%;padding:1px 4px;border:1px solid var(--bt-line);border-radius:4px;
+  color:var(--bt-ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tdl-ctx-foot{margin:4px 0 0;color:var(--bt-ink-3);font-variant-numeric:tabular-nums;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 /* One live region avoids competing announcements; keep it in the accessibility tree. */
 .tdl-status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
   clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
@@ -215,19 +351,43 @@
     const CHEVRON_PATHS = ["M7.5 4.5L13 10l-5.5 5.5"];
     const PLUS_PATHS = ["M10 4v12", "M4 10h12"];
     const TRASH_PATHS = ["M4.5 6h11", "M8 6V4.2h4V6", "M6.5 6l.8 10h5.4l.8-10"];
-    const SUMMARY_ICON_PATHS = ["M4 5h12", "M4 10h12", "M4 15h8"];
+    const CAPTURE_ICON_PATHS = ["M4 5h12", "M4 10h12", "M4 15h8"];
+    const PLAY_PATHS = ["M7 4.5l8 5.5-8 5.5z"];
     const JUMP_ROUTE_PATHS = [
       "M6 14V8a3 3 0 1 1 6 0v8a3 3 0 0 0 6 0v-6",
       "M16 5a2 2 0 0 1 2-2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2a2 2 0 0 1-2-2zM4 16a2 2 0 0 1 2-2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2a2 2 0 0 1-2-2z",
     ];
 
-    function markSummarizeError(msg) {
+    function markActionError(msg) {
       const seat = document.querySelector('[data-composer-seat]');
       if (!seat) return;
+      for (const old of seat.querySelectorAll(".tdl-action-err,.tdl-action-note")) {
+        try { old.remove(); } catch (_) {}
+      }
       const note = document.createElement("div");
-      note.className = "bt-note bt-danger tdl-sum-err";
+      note.className = "bt-note bt-danger tdl-action-err";
+      note.setAttribute("role", "alert");
+      const mark = document.createElement("span");
+      mark.textContent = "!";
+      mark.style.fontWeight = "700";
+      mark.style.marginRight = "6px";
+      note.append(mark, document.createTextNode(msg));
+      seat.insertBefore(note, seat.firstChild);
+      setTimeout(() => { try { note.remove(); } catch (_) {} }, 5000);
+    }
+    function showNotice(msg, markText) {
+      const seat = document.querySelector('[data-composer-seat]');
+      if (!seat) return;
+      for (const old of seat.querySelectorAll(".tdl-action-err,.tdl-action-note")) {
+        try { old.remove(); } catch (_) {}
+      }
+      const note = document.createElement("div");
+      note.className = "bt-note tdl-action-note";
       note.setAttribute("role", "status");
-      note.textContent = msg;
+      const mark = document.createElement("span");
+      mark.textContent = markText || "✓";
+      mark.style.marginRight = "6px";
+      note.append(mark, document.createTextNode(msg));
       seat.insertBefore(note, seat.firstChild);
       setTimeout(() => { try { note.remove(); } catch (_) {} }, 4000);
     }
@@ -240,16 +400,4 @@
       if (row) {
         try { row.scrollIntoView({ block: "nearest" }); } catch (_) {}
       }
-    }
-    function showSummaryNotice(msg, markText) {
-      const seat = document.querySelector('[data-composer-seat]');
-      if (!seat) return;
-      const note = document.createElement("div");
-      note.className = "bt-note tdl-sum-note";
-      note.setAttribute("role", "status");
-      const mark = document.createElement("span");
-      mark.textContent = markText || "✓";      mark.style.marginRight = "6px";
-      note.append(mark, document.createTextNode(msg));
-      seat.insertBefore(note, seat.firstChild);
-      setTimeout(() => { try { note.remove(); } catch (_) {} }, 4000);
     }

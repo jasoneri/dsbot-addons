@@ -1,6 +1,6 @@
 // @segment: 90-apply
 
-    function setExpanded(on) {
+    function setBtnExpanded(on) {
       if (btn) btn.setAttribute("aria-expanded", on ? "true" : "false");
     }
     function togglePanel() {
@@ -8,14 +8,16 @@
     }
     function openPanel() {
       open = true;
-      doneExpanded = false;      ensurePanel();
+      doneExpanded = false;
+      ensurePanel();
       panel.hidden = false;
       if (panelStatus) {
         panelStatus.setAttribute("data-visible", "false");
         panelStatus.textContent = "";
-        panelStatusSeq++;      }
+        panelStatusSeq++;
+      }
       if (btn) btn.setAttribute("data-panel-open", "");
-      setExpanded(true);
+      setBtnExpanded(true);
       placePanel();
       render();
       const input = panel.querySelector(".tdl-new-input");
@@ -28,12 +30,14 @@
       if (panelStatus) {
         panelStatus.setAttribute("data-visible", "false");
         panelStatus.textContent = "";
-        panelStatusSeq++;      }
+        panelStatusSeq++;
+      }
       closeVisiblePanels();
       if (btn) btn.removeAttribute("data-panel-open");
-      setExpanded(false);
+      setBtnExpanded(false);
       if (btn && restoreFocus === true) {
-        btn.focus();      } else if (btn && restoreFocus === "defer") {
+        btn.focus();
+      } else if (btn && restoreFocus === "defer") {
         setTimeout(() => { if (!open && btn.isConnected) btn.focus(); }, 0);
       }
       place();
@@ -42,7 +46,8 @@
     function onKey(e) {
       if (e.key === "Escape" && open) {
         e.preventDefault();
-        closePanel(true);      }
+        closePanel(true);
+      }
     }
 
     function onPointerDown(e) {
@@ -53,7 +58,8 @@
       if (!open) return;
       const t = e.target;
       if (panel && panel.contains(t)) return;
-      if (btn && btn.contains(t)) return;      const focusWasInPanel = !!(panel && panel.contains(document.activeElement));
+      if (btn && btn.contains(t)) return;
+      const focusWasInPanel = !!(panel && panel.contains(document.activeElement));
       const targetFocusable = !!(t && t.closest && t.closest('button,a[href],input,textarea,select,[tabindex]:not([tabindex="-1"])'));
       closePanel(focusWasInPanel && !targetFocusable ? "defer" : false);
     }
@@ -70,7 +76,8 @@
         lastRunAt = now();
         if (stopped) return;
         try {
-          switchScopeIfNeeded();          place();
+          switchScopeIfNeeded();
+          place();
         } catch {}
       }, wait);
     }
@@ -117,7 +124,8 @@
       try {
         menuObserver = new MutationObserver(() => injectAnchorMenuItems());
         if (document.body) menuObserver.observe(document.body, { childList: true, subtree: true });
-        injectAnchorMenuItems();      } catch {}
+        injectAnchorMenuItems();
+      } catch {}
 
       ensureRelock();
 
@@ -130,7 +138,8 @@
           const i = reg2.indexOf(disposeSelf);
           if (i >= 0) reg2.splice(i, 1);
         }
-        stopRelock();        if (observer) observer.disconnect();
+        stopRelock();
+        if (observer) observer.disconnect();
         observer = null;
         if (menuObserver) menuObserver.disconnect();
         menuObserver = null;
@@ -146,16 +155,31 @@
         if (btn && btn.__dtFibre === FIBRE) btn.remove();
         if (panel && panel.__dtFibre === FIBRE) panel.remove();
         if (styleTag && styleTag.parentNode) styleTag.remove();
-        if (undoTimer !== null) clearTimeout(undoTimer);        undoTimer = null; undoCtx = null; undoItem = null;
+        if (undoTimer !== null) clearTimeout(undoTimer);
+        undoTimer = null; undoCtx = null; undoItem = null; undoContext = null;
+        if (typeof stopCaptureTimer === "function") stopCaptureTimer();
+        captureJob.scope = ""; captureJob.startedAt = 0;
+        if (typeof clearPanelFeedback === "function") clearPanelFeedback();
+        if (justAddedTimer !== null) clearTimeout(justAddedTimer);
+        justAddedTimer = null; justAddedId = "";
+        if (typeof resumeOpenIds !== "undefined") resumeOpenIds.clear();
+        resumingIds.clear();
+        roomAdminCache.clear();
+        resumeTargetCache.clear();
+        roomStateCache = null;
+        roomStateAt = 0;
         if (liveFibres === 0 && window.__DSH_TODOLIST_STATE__ === snapshot) {
           delete window.__DSH_TODOLIST_STATE__;
         }
         btn = null;
         panel = null;
-        panelStatus = null;        panelStatusSeq = 0;
-        resetRowCache();      };
+        panelStatus = null;
+        panelStatusSeq = 0;
+        resetRowCache();
+      };
       const regSelf = genRegistry();
-      selfDispose = disposeSelf;      if (regSelf) regSelf.push(disposeSelf);
+      selfDispose = disposeSelf;
+      if (regSelf) regSelf.push(disposeSelf);
       return (disposeSelf);
     }
 

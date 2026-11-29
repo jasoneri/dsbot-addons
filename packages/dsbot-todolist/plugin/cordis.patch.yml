@@ -1,14 +1,20 @@
-# dsbot-todolist: sidebar todolist with plugin-owned JSON storage.
+# dsbot-todolist: sidebar todolist with plugin-owned SQLite storage.
 #
-# One roster row. The Host half registers the exact Fetch route
-# /api/dsbot-todolist/todos (GET|PUT) through
+# One roster row. The Host half registers three Fetch routes through
 # ctx.connection.fetch.register (never a bare webServer.register: those have
-# no admit() cookie gate). The browser half ships via exports["./client"]
-# and is discovered through package.json's dsh.client declaration.
+# no admit() cookie gate):
+#
+#   GET|PUT /api/dsbot-todolist/todos        revision CAS, eight-field items
+#   POST    /api/dsbot-todolist/capture      one click, at most one todo
+#   POST    /api/dsbot-todolist/resume-mark  record a resume hand-off
+#
+# The browser half ships via exports["./client"] and is discovered through
+# package.json's dsh.client declaration.
 #
 # dataPath must be derived from the active profile home. The plugin owns only
-# data/dsbot-todolist/todos.json and its scoped files; host state and shared
-# memory files are never used as fallbacks.
+# data/dsbot-todolist/todos.json (the legacy path, read once for migration) and
+# the todos.sqlite file beside it. Host state and shared memory files are never
+# used as fallbacks.
 - insert:
     - id: dsbot-todolist
       name: dsbot-todolist

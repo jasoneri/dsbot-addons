@@ -11,6 +11,8 @@
       btn.setAttribute("aria-expanded", "false");
       btn.__dtFibre = FIBRE;
       btn.appendChild(checklistSvg());
+      const entrySpin = makeSpinner("bt-mem-spin tdl-entry-spin");
+      btn.appendChild(entrySpin);
       const btnCount = document.createElement("span");
       btnCount.className = "tdl-count";
       btn.appendChild(btnCount);
@@ -27,19 +29,44 @@
       resetRowCache();
       panel = document.createElement("div");
       panel.setAttribute(PANEL_ATTR, "");
-      panel.id = PANEL_ID;      panel.classList.add("bt-menu");
+      panel.id = PANEL_ID;
+      panel.classList.add("bt-menu");
       panel.setAttribute("role", "dialog");
       panel.setAttribute("aria-label", "待办清单");
       panel.__dtFibre = FIBRE;
       panel.hidden = true;
 
       const head = document.createElement("div");
-      head.className = "bt-menu-sub-head";
+      head.className = "bt-menu-sub-head tdl-head";
       const title = document.createElement("span");
       title.textContent = "待办";
       const scopeLabel = document.createElement("span");
       scopeLabel.className = "tdl-scope";
-      head.append(title, scopeLabel);
+      const headCapture = document.createElement("button");
+      headCapture.type = "button";
+      headCapture.className = "tdl-head-capture";
+      headCapture.setAttribute("title", CAPTURE_TOOLTIP);
+      headCapture.hidden = true;
+      const headCapIco = document.createElement("span");
+      headCapIco.className = "tdl-head-capture-ico";
+      headCapIco.appendChild(lineIcon(CAPTURE_ICON_PATHS, 13));
+      const headCapLbl = document.createElement("span");
+      headCapLbl.className = "tdl-head-capture-label";
+      headCapLbl.textContent = CAPTURE_IDLE_LABEL;
+      headCapture.append(headCapIco, headCapLbl);
+      headCapture.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (captureJob.scope) return;
+        onCapture(null);
+      });
+      head.append(title, scopeLabel, headCapture);
+
+      const banner = document.createElement("div");
+      banner.className = "tdl-banner";
+      banner.setAttribute("role", "status");
+      banner.setAttribute("aria-live", "polite");
+      banner.hidden = true;
 
       const err = document.createElement("div");
       err.className = "bt-note bt-danger tdl-error";
@@ -81,7 +108,8 @@
         resetInput();
         mutateAndSave(mut).then((ok) => {
           if (!ok) {
-            store.draft = backup;            if (!open) return;
+            store.draft = backup;
+            if (!open) return;
             input.value = backup;
             autoGrow(input);
             hint.textContent = [...backup].length + "/" + MAX_TEXT;
@@ -113,8 +141,16 @@
       undoBtn.addEventListener("click", () => {
         if (!undoItem || !undoCtx || !ctxLive(undoCtx)) { clearUndo(); return; }
         const target = undoItem;
+        const savedContext = undoContext;
         clearUndo();
-        mutateAndSave(restoreItem(target));
+        mutateAndSave(restoreItem(target)).then((ok) => {
+          // The server cascades snapshots away with the row; keep the copy for
+          // this session so the row still shows its state until the next load.
+          if (ok && savedContext) {
+            store.contexts[String(target.id)] = savedContext;
+            render();
+          }
+        });
       });
       undo.append(undoMsg, undoBtn);
 
@@ -125,9 +161,82 @@
       status.setAttribute("data-visible", "false");
       panelStatus = status;
 
-      panel.append(head, err, undo, composer, status, list);
+      panel.append(head, banner, err, undo, composer, status, list);
       (document.body || document.documentElement).appendChild(panel);
+      applyCaptureVisualState();
       return panel;
+    }
+
+    function renderBanner() {
+      if (!panel) return;
+      const banner = panel.querySelector(".tdl-banner");
+      if (!banner) return;
+      const busyHere = isCapturingScope(store.scope);
+      if (busyHere) {
+        banner.hidden = false;
+        banner.setAttribute("data-tone", "busy");
+        banner.setAttribute("role", "status");
+        const text = captureBannerText();
+        const existingText = banner.querySelector(".tdl-banner-text");
+        if (banner.dataset.mode === "busy" && existingText) {
+          if (existingText.textContent !== text) existingText.textContent = text;
+          return;
+        }
+        banner.dataset.mode = "busy";
+        banner.textContent = "";
+        const ico = document.createElement("span");
+        ico.className = "tdl-banner-ico";
+        ico.appendChild(makeSpinner("bt-model-spin"));
+        const msg = document.createElement("span");
+        msg.className = "tdl-banner-text bt-shimmer";
+        msg.textContent = text;
+        banner.append(ico, msg);
+        return;
+      }
+      if (panelFeedback && panelFeedback.text) {
+        const fb = panelFeedback;
+        const sig = fb.tone + "|" + fb.text + "|" + (fb.retry ? "1" : "0");
+        banner.hidden = false;
+        banner.setAttribute("data-tone", fb.tone);
+        banner.setAttribute("role", fb.tone === "error" ? "alert" : "status");
+        if (banner.dataset.mode === sig) return;
+        banner.dataset.mode = sig;
+        banner.textContent = "";
+        const ico = document.createElement("span");
+        ico.className = "tdl-banner-ico";
+        ico.setAttribute("aria-hidden", "true");
+        ico.textContent = fb.tone === "ok" ? "✓" : (fb.tone === "error" ? "!" : "○");
+        const msg = document.createElement("span");
+        msg.className = "tdl-banner-text";
+        msg.textContent = fb.text;
+        banner.append(ico, msg);
+        if (fb.retry && store.scopeKind === "room") {
+          const retryBtn = document.createElement("button");
+          retryBtn.type = "button";
+          retryBtn.className = "tdl-banner-btn";
+          retryBtn.textContent = "重试";
+          retryBtn.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onCapture(null);
+          });
+          banner.appendChild(retryBtn);
+        }
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "tdl-banner-x";
+        closeBtn.setAttribute("aria-label", "关闭提示");
+        closeBtn.textContent = "×";
+        closeBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          clearPanelFeedback();
+        });
+        banner.appendChild(closeBtn);
+        return;
+      }
+      banner.dataset.mode = "";
+      banner.hidden = true;
     }
 
     function headEl() {
@@ -144,7 +253,8 @@
       const head = headEl();
       if (!head) return;
       if (getComputedStyle(head).position === "static") head.style.position = "relative";
-      head.appendChild(btn);      btn.style.removeProperty("left");
+      head.appendChild(btn);
+      btn.style.removeProperty("left");
       btn.style.removeProperty("top");
     }
 
@@ -220,6 +330,15 @@
       return built.wrap;
     }
 
+    function shortStamp(iso) {
+      try {
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return "";
+        const pad = (n) => String(n).padStart(2, "0");
+        return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+      } catch (_) { return ""; }
+    }
+
     function buildRow(item) {
       const wrap = document.createElement("div");
       wrap.className = "tdl-row-wrap";
@@ -241,24 +360,15 @@
       });
       checkWrap.appendChild(check);
 
-      const srcStr = String(item.source || "");
-      const isSummary = /^summary:/.test(srcStr);
-      let summaryBotName = "";
-      let summaryWhen = "";
-      let summaryMark = null;
-      if (isSummary) {
-        const hash = srcStr.indexOf("#");
-        summaryBotName = srcStr.slice("summary:".length, hash === -1 ? undefined : hash) || "管理员";
-        try {
-          const when = new Date(item.createdAt);
-          if (!isNaN(when.getTime())) summaryWhen = when.toLocaleString("zh-CN", { hour12: false });
-        } catch (_) {}
-        summaryMark = document.createElement("span");
-        summaryMark.className = "tdl-summary-mark";
-        summaryMark.setAttribute("data-dt-summary-mark", "");
-        summaryMark.setAttribute("title", "由 " + summaryBotName + " 总结生成 · 来源：" + summaryWhen);
-        summaryMark.textContent = "总结";
-      }
+      // Left of the title, right of the checkbox: a stable spot that cannot be
+      // hit while ticking the checkbox.
+      const resumeBtn = document.createElement("button");
+      resumeBtn.className = "bt-icon-btn tdl-resume";
+      resumeBtn.setAttribute("type", "button");
+      const resumeIco = document.createElement("span");
+      resumeIco.className = "tdl-resume-ico";
+      resumeIco.appendChild(lineIcon(PLAY_PATHS, 14, "0 0 24 24", "2"));
+      resumeBtn.appendChild(resumeIco);
 
       const label = document.createElement("div");
       label.className = "tdl-row-label" + (item.done ? " tdl-done" : "");
@@ -288,6 +398,9 @@
         });
       };
 
+      const badge = document.createElement("span");
+      badge.className = "tdl-badge";
+
       const del = document.createElement("button");
       del.className = "bt-icon-btn tdl-del";
       del.setAttribute("type", "button");
@@ -298,13 +411,16 @@
         editing.delete(item.id);
         const ctx = captureCtx();
         const deleted = { ...cur };
+        const savedContext = store.contexts[String(item.id)] || null;
         mutateAndSave(delItem(item.id)).then((ok) => {
-          if (ok && ctxLive(ctx)) showUndo(ctx, deleted);
+          if (!ok) return;
+          delete store.contexts[String(item.id)];
+          if (ctxLive(ctx)) showUndo(ctx, deleted, savedContext);
+          render();
         });
       });
 
-      row.append(checkWrap, label, del);
-      if (summaryMark) row.insertBefore(summaryMark, del);
+      row.append(checkWrap, resumeBtn, label, badge, del);
 
       const rowId = "tdl-exp-row-" + String(item.id);
       const bodyId = "tdl-exp-body-" + String(item.id);
@@ -312,7 +428,7 @@
       expandRow.className = "tdl-expand-row";
       expandRow.id = rowId;
       expandRow.dataset.closed = "true";
-      expandRow.setAttribute(ANCHOR_ENTRY_ATTR, "");      if (isSummary) expandRow.setAttribute("data-dt-summary-anchor", "");
+      expandRow.setAttribute(ANCHOR_ENTRY_ATTR, "");
 
       const expandBody = document.createElement("div");
       expandBody.className = "tdl-expand-body";
@@ -323,7 +439,14 @@
       let bodyBuilt = false;
       let jumpBtn = null;
       let expandText = null;
+      let resumeBar = null;
+      let resumeTargetEl = null;
+      let resumeNote = null;
+      let resumeSend = null;
+      let resumeCopy = null;
+      let ctxCard = null;
       let renderMeta = () => {};
+      let renderCtx = () => {};
 
       let createdText = "";
       try {
@@ -344,6 +467,60 @@
         };
         try { requestAnimationFrame(write); } catch (_) { write(); }
       };
+
+      const ctxLine = (key, value) => {
+        if (!value) return null;
+        const p = document.createElement("p");
+        p.className = "tdl-ctx-line";
+        const k = document.createElement("span");
+        k.className = "tdl-ctx-key";
+        k.textContent = key;
+        const v = document.createElement("span");
+        v.className = "tdl-ctx-val";
+        v.textContent = String(value);
+        p.append(k, v);
+        return p;
+      };
+
+      // Snapshot card: progress, blocker, next step, artifacts, provenance.
+      const buildCtxCard = () => {
+        const context = store.contexts[String(item.id)];
+        if (!context) { ctxCard.hidden = true; return; }
+        ctxCard.hidden = false;
+        ctxCard.textContent = "";
+        const rows = [
+          ctxLine("进度 ", context.currentState),
+          ctxLine("卡点 ", context.blocker),
+          ctxLine("下一步 ", context.nextAction),
+        ];
+        for (const node of rows) if (node) ctxCard.appendChild(node);
+        const artifacts = Array.isArray(context.artifacts) ? context.artifacts.slice(0, 4) : [];
+        if (artifacts.length) {
+          const chips = document.createElement("div");
+          chips.className = "tdl-ctx-chips";
+          for (const artifact of artifacts) {
+            const chip = document.createElement("span");
+            chip.className = "tdl-ctx-chip";
+            chip.textContent = String(artifact);
+            chip.setAttribute("title", String(artifact));
+            chips.appendChild(chip);
+          }
+          ctxCard.appendChild(chips);
+        }
+        const meta = context.meta || {};
+        const parts = [];
+        const savedAt = shortStamp(context.capturedAt || item.createdAt);
+        if (savedAt) parts.push("存自 " + savedAt);
+        if (Number.isFinite(meta.sourceTurn) && meta.sourceTurn > 0) parts.push("第 " + meta.sourceTurn + " 轮");
+        if (Number(meta.resumeCount) > 0) parts.push("已推进 " + meta.resumeCount + " 次");
+        if (parts.length) {
+          const foot = document.createElement("p");
+          foot.className = "tdl-ctx-foot";
+          foot.textContent = parts.join(" · ");
+          ctxCard.appendChild(foot);
+        }
+      };
+
       const ensureBody = () => {
         if (bodyBuilt) return;
         bodyBuilt = true;
@@ -351,8 +528,34 @@
         jumpBtn = document.createElement("button");
         jumpBtn.className = "bt-icon-btn tdl-expand-jump";
         jumpBtn.setAttribute("type", "button");
-        jumpBtn.setAttribute("aria-label", isSummary ? "跳到总结原文" : "跳到来源轮次");
+        jumpBtn.setAttribute("aria-label", "跳到来源轮次");
         jumpBtn.appendChild(lineIcon(JUMP_ROUTE_PATHS, 16, "0 0 24 24", "2"));
+
+        resumeBar = document.createElement("div");
+        resumeBar.className = "tdl-resume-bar";
+        resumeTargetEl = document.createElement("span");
+        resumeTargetEl.className = "tdl-resume-target";
+        resumeTargetEl.textContent = RESUME_TARGET_HINT;
+        resumeNote = document.createElement("input");
+        resumeNote.type = "text";
+        resumeNote.className = "bt-input tdl-resume-note";
+        resumeNote.setAttribute("placeholder", "补充一句…");
+        resumeNote.setAttribute("aria-label", "恢复推进补充说明");
+        resumeCopy = document.createElement("button");
+        resumeCopy.type = "button";
+        resumeCopy.className = "tdl-resume-copy";
+        resumeCopy.textContent = "复制包";
+        resumeCopy.setAttribute("aria-label", "复制恢复推进包");
+        resumeSend = document.createElement("button");
+        resumeSend.type = "button";
+        resumeSend.className = "tdl-resume-send";
+        resumeSend.textContent = "发送";
+        resumeSend.setAttribute("aria-label", "发送恢复推进");
+        resumeBar.append(resumeTargetEl, resumeNote, resumeCopy, resumeSend);
+
+        ctxCard = document.createElement("div");
+        ctxCard.className = "tdl-ctx-card";
+        ctxCard.hidden = true;
 
         expandText = document.createElement("textarea");
         expandText.className = "tdl-expand-text";
@@ -368,39 +571,90 @@
         renderMeta = () => {
           const turn = expandRow.getAttribute(ANCHOR_TURN_ATTR);
           const parts = [];
-          if (createdText && !isSummary) parts.push("创建于 " + createdText);
-          if (turn) parts.push((isSummary ? "总结原文：第 " : "来源：第 ") + turn + " 轮");
+          if (createdText) parts.push("创建于 " + createdText);
+          if (turn) parts.push("来源：第 " + turn + " 轮");
           expandMeta.textContent = parts.join(" · ");
           expandMeta.hidden = parts.length === 0;
         };
         renderMeta();
 
-        let summarySource = null;
-        if (isSummary) {
-          summarySource = document.createElement("p");
-          summarySource.className = "tdl-expand-source";
-          summarySource.setAttribute("data-dt-summary-source", "");
-          summarySource.textContent =
-            "由 " + summaryBotName + " 总结生成" + (summaryWhen ? " · " + summaryWhen : "");
-        }
+        renderCtx = () => { buildCtxCard(); };
+
+        let targetState = "idle";
+        const setTargetDisplay = (state, text) => {
+          if (!resumeTargetEl) return;
+          targetState = state;
+          resumeTargetEl.dataset.state = state;
+          resumeTargetEl.textContent = "";
+          if (state === "loading") {
+            resumeTargetEl.append(makeSpinner("bt-loading-spin"), document.createTextNode(text));
+          } else {
+            resumeTargetEl.textContent = text;
+          }
+          resumeTargetEl.setAttribute("title", text);
+          if (resumeSend) {
+            const busy = resumingIds.has(String(cur.id));
+            resumeSend.disabled = busy || state === "error";
+          }
+        };
+        const refreshTarget = () => {
+          if (!resumeTargetEl) return;
+          const cached = resumeTargetCache.get(String(item.id));
+          if (cached) {
+            setTargetDisplay("ready", "发给 @" + cached.name);
+            return;
+          }
+          setTargetDisplay("loading", RESUME_TARGET_HINT);
+          ensureResumeTarget(cur).then((target) => {
+            if (!resumeTargetEl) return;
+            if (target) setTargetDisplay("ready", "发给 @" + target.name);
+            else setTargetDisplay("error", "! 未识别到发送对象");
+          }).catch(() => {
+            if (resumeTargetEl) setTargetDisplay("error", "! 读取发送对象失败");
+          });
+        };
+
+        const doSend = (extra) => {
+          if (!resumeSend || targetState === "error") return;
+          resumeSend.disabled = true;
+          sendResume(cur, extra, null).finally(() => {
+            if (resumeSend) resumeSend.disabled = targetState === "error";
+          });
+        };
+
+        resumeSend.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          doSend(resumeNote ? resumeNote.value : "");
+        });
+        resumeNote.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            doSend(resumeNote.value);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setExpanded(false);
+          }
+        });
+        resumeCopy.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const text = resumePackageFor(cur, resumeNote ? resumeNote.value : "");
+          copyText(text).then((ok) => {
+            announce(ok ? "恢复推进包已复制" : "复制失败，请手动选择", true);
+          });
+        });
 
         jumpBtn.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
-          const needles = SUMMARY_ANCHOR_NEEDLES.get(item.id) || readSummaryNeedle(item.id, store.scope) || null;
-          let hit = null;
-          if (isSummary && needles && needles.length) {
-            for (const needle of needles) {
-              hit = scrollToAnchor(needle);
-              if (hit && hit.turn != null) break;
-            }
-          } else {
-            hit = scrollToAnchor(cur.text);
-          }
+          const hit = jumpToItemSource(cur);
           if (hit && hit.turn != null) {
             expandRow.setAttribute(ANCHOR_TURN_ATTR, String(hit.turn));
             expandRow.removeAttribute(ANCHOR_MISS_ATTR);
-            showSummaryNotice(isSummary ? "已跳到总结原文" : "已跳到第 " + hit.turn + " 轮");
+            showNotice("已跳到第 " + hit.turn + " 轮");
             closePanel(false);
             const landed = hit.node && typeof hit.node.focus === "function" ? hit.node : null;
             if (landed) {
@@ -409,17 +663,20 @@
                 landed.focus({ preventScroll: true });
               } catch (_) {}
             }
-            renderMeta();          } else {
+            renderMeta();
+          } else {
             expandRow.setAttribute(ANCHOR_MISS_ATTR, "");
             expandRow.removeAttribute(ANCHOR_TURN_ATTR);
-            announce("未找到来源轮次，可稍后重试", true);            renderMeta();
+            announce("未找到来源轮次，可稍后重试", true);
+            renderMeta();
           }
         });
 
         expandText.addEventListener("input", () => {
           editing.set(item.id, expandText.value);
           setLabelText(expandText.value);
-          fitExpandText(expandText);        });
+          fitExpandText(expandText);
+        });
         expandText.addEventListener("change", commit);
         expandText.addEventListener("keydown", (e) => {
           if (e.key === "Enter" && !e.shiftKey) {
@@ -429,11 +686,12 @@
           }
         });
 
-        if (summarySource) expandBody.append(expandText, summarySource, expandMeta);
-        else expandBody.append(expandText, expandMeta);
+        expandBody.append(resumeBar, ctxCard, expandText, expandMeta);
         expandRow.insertBefore(jumpBtn, expandBody);
         jumpBtn.setAttribute("inert", "");
         expandBody.setAttribute("inert", "");
+        refreshTarget();
+        renderCtx();
       };
 
       let expanded = expandedRows.has(item.id);
@@ -475,11 +733,96 @@
         setExpanded(!expanded);
       });
 
+      // Click opens the one-row confirmation and focuses its note input; Shift+Click sends right away.
+      resumeBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (cur.done || !canResume(cur)) return;
+        const key = String(cur.id);
+        if (e.shiftKey) {
+          resumeOpenIds.add(key);
+          if (!expanded) setExpanded(true);
+          syncResume();
+          sendResume(cur, resumeNote ? resumeNote.value : "", null);
+          return;
+        }
+        if (expanded && resumeOpenIds.has(key)) {
+          resumeOpenIds.delete(key);
+          setExpanded(false);
+          return;
+        }
+        resumeOpenIds.add(key);
+        if (!expanded) setExpanded(true);
+        syncResume();
+        if (resumeNote) { try { resumeNote.focus(); } catch (_) {} }
+      });
+
       if (store.scopeState !== "ready") {
         check.disabled = true;
         del.disabled = true;
       }
       wrap.append(row, expandRow);
+
+      const syncResume = () => {
+        const badgeInfo = badgeFor(cur);
+        if (badge.textContent !== badgeInfo.text) badge.textContent = badgeInfo.text;
+        if (badge.getAttribute("aria-label") !== (badgeInfo.aria || "")) {
+          if (badgeInfo.aria) badge.setAttribute("aria-label", badgeInfo.aria);
+          else badge.removeAttribute("aria-label");
+        }
+        if (badge.getAttribute("data-kind") !== badgeInfo.kind) {
+          if (badgeInfo.kind) badge.setAttribute("data-kind", badgeInfo.kind);
+          else badge.removeAttribute("data-kind");
+        }
+        badge.hidden = !badgeInfo.text;
+        const isJustAdded = justAddedId && String(cur.id) === justAddedId;
+        if (isJustAdded && !wrap.hasAttribute("data-just-added")) wrap.setAttribute("data-just-added", "");
+        else if (!isJustAdded && wrap.hasAttribute("data-just-added")) wrap.removeAttribute("data-just-added");
+        // Completed rows hide [▶] entirely; unchecking brings it back.
+        const showResume = !cur.done;
+        resumeBtn.hidden = !showResume;
+        const plain = !hasSnapshot(cur);
+        if (plain) resumeBtn.setAttribute("data-tdl-ctx", "plain");
+        else resumeBtn.removeAttribute("data-tdl-ctx");
+        const resuming = resumingIds.has(String(cur.id));
+        if (resuming) {
+          resumeBtn.setAttribute("data-resuming", "");
+          resumeBtn.setAttribute("aria-busy", "true");
+          if (!resumeIco.querySelector(".bt-mem-spin")) {
+            resumeIco.textContent = "";
+            resumeIco.appendChild(makeSpinner("bt-mem-spin"));
+          }
+        } else {
+          resumeBtn.removeAttribute("data-resuming");
+          resumeBtn.removeAttribute("aria-busy");
+          if (resumeIco.querySelector(".bt-mem-spin")) {
+            resumeIco.textContent = "";
+            resumeIco.appendChild(lineIcon(PLAY_PATHS, 14, "0 0 24 24", "2"));
+          }
+        }
+        const disabled = !canResume(cur) || resuming;
+        if (resumeBtn.disabled !== disabled) resumeBtn.disabled = disabled;
+        const tip = resuming ? "正在发送恢复推进…" : resumeTooltip(cur);
+        if (resumeBtn.getAttribute("title") !== tip) resumeBtn.setAttribute("title", tip);
+        const aria = (cur.done ? "已完成：" : (resuming ? "正在发送恢复推进：" : "恢复推进：")) + cur.text;
+        if (resumeBtn.getAttribute("aria-label") !== aria) resumeBtn.setAttribute("aria-label", aria);
+        if (bodyBuilt) {
+          const wantResumeBar = showResume && (!plain || resumeOpenIds.has(String(cur.id)));
+          if (resumeBar) resumeBar.hidden = !wantResumeBar;
+          if (resumeSend) {
+            const targetFailed = resumeTargetEl && resumeTargetEl.dataset.state === "error";
+            resumeSend.disabled = resuming || !!targetFailed;
+            const hasSpin = !!resumeSend.querySelector(".bt-loading-spin");
+            if (resuming && !hasSpin) {
+              resumeSend.textContent = "";
+              resumeSend.append(makeSpinner("bt-loading-spin"), document.createTextNode("发送中…"));
+            } else if (!resuming && (hasSpin || resumeSend.textContent !== "发送")) {
+              resumeSend.textContent = "发送";
+            }
+          }
+          renderCtx();
+        }
+      };
 
       const sync = (next) => {
         cur = next;
@@ -506,6 +849,7 @@
         const dis = store.scopeState !== "ready";
         if (check.disabled !== dis) check.disabled = dis;
         if (del.disabled !== dis) del.disabled = dis;
+        syncResume();
         const shouldExpand = expandedRows.has(item.id);
         if (shouldExpand !== expanded) {
           expanded = shouldExpand;
@@ -516,6 +860,7 @@
           }
         }
       };
+      syncResume();
       return { wrap, sync };
     }
 
@@ -530,17 +875,20 @@
       if (undoTimer !== null) { clearTimeout(undoTimer); undoTimer = null; }
       undoCtx = null;
       undoItem = null;
+      undoContext = null;
       renderUndo();
     }
-    function showUndo(ctx, item) {
+    function showUndo(ctx, item, context) {
       if (undoTimer !== null) clearTimeout(undoTimer);
       undoCtx = ctx;
       undoItem = { ...item };
+      undoContext = context ? { ...context } : null;
       renderUndo();
       undoTimer = setTimeout(() => {
         undoTimer = null;
         undoCtx = null;
         undoItem = null;
+        undoContext = null;
         renderUndo();
       }, 4000);
     }
@@ -553,7 +901,8 @@
     }
 
     function positionRows(container, rows) {
-      let anchor = null;      for (let i = rows.length - 1; i >= 0; i--) {
+      let anchor = null;
+      for (let i = rows.length - 1; i >= 0; i--) {
         const node = rows[i];
         if (node.parentNode !== container || node.nextSibling !== anchor) {
           container.insertBefore(node, anchor);
@@ -660,16 +1009,20 @@
 
     function render() {
       if (stopped || !panel) return;
-      pruneSummaryNeedleKeys(store.scope);      pruneExpandedRows();      const err = panel.querySelector(".tdl-error");
+      pruneExpandedRows();
+      const err = panel.querySelector(".tdl-error");
       const list = panel.querySelector(".tdl-list");
       const footInput = panel.querySelector(".tdl-new-input");
       const scopeEl = panel.querySelector(".tdl-scope");
       const resolving = store.scopeState === "resolving";
       const suspended = store.scopeState === "suspended";
       const writable = store.scopeState === "ready";
+      const listLoading = resolving || (writable && !store.ready && !store.error);
       const scopeTextNow = resolving ? "" : scopeText(store.scopeKind, store.scopeLabel);
       if (scopeEl && scopeEl.textContent !== scopeTextNow) scopeEl.textContent = scopeTextNow;
-      renderUndo();      const composer = panel.querySelector(".tdl-new");
+      applyCaptureVisualState();
+      renderUndo();
+      const composer = panel.querySelector(".tdl-new");
       if (composer) composer.toggleAttribute("inert", !writable);
 
       const pending = pendingCount();
@@ -687,7 +1040,8 @@
           err.textContent = "";
           const mark = document.createElement("span");
           mark.className = "tdl-mark";
-          mark.textContent = "!";          const msg = document.createElement("span");
+          mark.textContent = "!";
+          const msg = document.createElement("span");
           msg.textContent = store.error.msg;
           err.append(mark, msg);
         }
@@ -719,13 +1073,29 @@
       if (!sorted.length) {
         if (!emptyNode) {
           emptyNode = document.createElement("div");
-          emptyNode.className = "tdl-empty";
         }
-        const emptyText = resolving
-          ? "正在定位当前会话…"
-          : (suspended ? "侧栏已收起，展开侧栏后显示该会话的待办。"
-            : (store.lastOutcome === "no-progress" ? "本群最近没有可记录的进展。" : "还没有待办，在输入框回车添加。"));
-        if (emptyNode.textContent !== emptyText) emptyNode.textContent = emptyText;
+        if (listLoading) {
+          const loadText = resolving ? "正在定位当前会话…" : "正在读取待办…";
+          if (emptyNode.className !== "tdl-loading" || emptyNode.dataset.loadText !== loadText) {
+            emptyNode.className = "tdl-loading";
+            emptyNode.dataset.loadText = loadText;
+            emptyNode.textContent = "";
+            emptyNode.append(makeSpinner("bt-model-spin"), document.createTextNode(loadText));
+          }
+        } else {
+          const emptyText = suspended
+            ? "侧栏已收起，展开侧栏后显示该会话的待办。"
+            : (store.lastOutcome === "no-progress"
+              ? "本群最近没有可记录的进展。"
+              : (store.scopeKind === "room"
+                ? "还没有待办。回车新建，或点右上角「记入待办」提炼本群进展。"
+                : "还没有待办，在输入框回车添加。"));
+          if (emptyNode.className !== "tdl-empty" || emptyNode.textContent !== emptyText) {
+            emptyNode.className = "tdl-empty";
+            emptyNode.dataset.loadText = "";
+            emptyNode.textContent = emptyText;
+          }
+        }
         keep.add(emptyNode);
         if (list.firstChild !== emptyNode) list.insertBefore(emptyNode, list.firstChild);
       }
@@ -769,5 +1139,6 @@
 
       if (footInput && document.activeElement !== footInput) {
         footInput.value = store.draft;
-        autoGrow(footInput);      }
+        autoGrow(footInput);
+      }
     }

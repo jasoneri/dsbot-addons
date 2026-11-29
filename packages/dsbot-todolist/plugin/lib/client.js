@@ -7,45 +7,146 @@ window.__ModuleLoader__.load({
     Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 
     const API = "/api/dsbot-todolist/todos";
-    const ACTOR = "user";    const GLOBAL_SCOPE = "global";    const MAX_TEXT = 50;
+    const CAPTURE_API = "/api/dsbot-todolist/capture";
+    const RESUME_MARK_API = "/api/dsbot-todolist/resume-mark";
+    const BOT_API = "/api/bot";
+    const ACTOR = "user";
+    const ACTOR_HEADER = "X-Dsbot-Todolist-Actor";
+    const GLOBAL_SCOPE = "global";
+    const MAX_TEXT = 50;
     const ROW_LABEL_MAX_LINES = 2;
-    const MIN_KEEP = 30;    const STYLE_MARK = "dsbot-todolist/base";
+    const STYLE_MARK = "dsbot-todolist/base";
     const BTN_ATTR = "data-tdl-entry-btn";
     const PANEL_ATTR = "data-tdl-panel";
-    const PANEL_ID = "dsbot-todolist-panel";    const NARROW = 720;
+    const PANEL_ID = "dsbot-todolist-panel";
+    const NARROW = 720;
     const FIBRE = {};
     let liveFibres = 0;
 
     const GEN_KEY = "__DSH_TODOLIST_GENERATIONS__";
     let selfDispose = null;
-    const MENU_ITEM_ATTR = "data-dt-anchor-menu";
+    const MENU_ITEM_ATTR = "data-tdl-capture-item";
     const ANCHOR_ENTRY_ATTR = "data-dt-anchor-entry";
     const ANCHOR_MISS_ATTR = "data-dt-anchor-miss";
     const ANCHOR_TURN_ATTR = "data-dt-anchor-turn";
-    let summarizeInFlight = false;
-    const SUM_TAG = "【本群进展总结】";
-    // One click sends exactly once; the deadline bounds polling, never resends.
-    const SUM_REPLY_DEADLINE_MS = 180000;
-    const SUM_IDLE_LABEL = "总结本群进展";
-    const SUM_BUSY_LABEL = "总结中…";
-    function applySummarizeVisualState() {
+
+    // One click asks the host to distill at most one todo. The host never sends
+    // anything into the room, so the group keeps working while we read.
+    const captureJob = { scope: "", startedAt: 0, timer: null };
+    let panelFeedback = null;
+    let justAddedId = "";
+    let justAddedTimer = null;
+    const CAPTURE_IDLE_LABEL = "记入待办";
+    const CAPTURE_BUSY_LABEL = "提炼中";
+    const CAPTURE_TOOLTIP = "将当前进展或待拍板断点提炼为 1 条待办（不暂停群内工作）";
+    const CAPTURE_NON_ROOM_TOOLTIP = "仅在群聊房可用";
+
+    function isCapturingScope(scope) {
+      return !!captureJob.scope && (!scope || captureJob.scope === scope);
+    }
+    function captureElapsedSec() {
+      if (!captureJob.startedAt) return 0;
+      return Math.max(0, Math.floor((Date.now() - captureJob.startedAt) / 1000));
+    }
+    function captureBusyText() {
+      const sec = captureElapsedSec();
+      return sec >= 1 ? (CAPTURE_BUSY_LABEL + " " + sec + "s") : (CAPTURE_BUSY_LABEL + "…");
+    }
+    function captureBannerText() {
+      const sec = captureElapsedSec();
+      return sec >= 1 ? ("正在读取本群消息并提炼待办… " + sec + "s") : "正在读取本群消息并提炼待办…";
+    }
+    function captureMenuUsable() {
+      return !captureJob.scope && store.scopeState === "ready" && store.scopeKind === "room";
+    }
+    function makeSpinner(cls) {
+      const sp = document.createElement("span");
+      sp.className = "tdl-spin " + (cls || "bt-model-spin");
+      sp.setAttribute("aria-hidden", "true");
+      return sp;
+    }
+    function applyCaptureVisualState() {
       if (typeof document === "undefined") return;
-      const items = document.querySelectorAll("[" + MENU_ITEM_ATTR + "]");
-      for (const item of items) {
+      const busyHere = isCapturingScope(store.scope);
+      const busyAny = !!captureJob.scope;
+      const usable = captureMenuUsable();
+      const tip = store.scopeKind === "room" ? CAPTURE_TOOLTIP : CAPTURE_NON_ROOM_TOOLTIP;
+      for (const item of document.querySelectorAll("[" + MENU_ITEM_ATTR + "]")) {
+        const iconSlot = item.querySelector(".tdl-menu-ico");
         const label = item.querySelector(".bt-menu-label");
-        if (summarizeInFlight) {
-          if (!item.hasAttribute("data-summarizing")) item.setAttribute("data-summarizing", "");
+        if (busyHere) {
+          if (!item.hasAttribute("data-capturing")) item.setAttribute("data-capturing", "");
           if (item.getAttribute("aria-busy") !== "true") item.setAttribute("aria-busy", "true");
-          if (!item.disabled) item.disabled = true;
-          if (label && label.textContent !== SUM_BUSY_LABEL) label.textContent = SUM_BUSY_LABEL;
+          if (iconSlot && !iconSlot.querySelector(".bt-model-spin")) {
+            iconSlot.textContent = "";
+            iconSlot.appendChild(makeSpinner("bt-model-spin tdl-spin-ico"));
+          }
+          if (label) {
+            label.classList.add("bt-shimmer");
+            const txt = captureBusyText();
+            if (label.textContent !== txt) label.textContent = txt;
+          }
         } else {
-          if (item.hasAttribute("data-summarizing")) item.removeAttribute("data-summarizing");
+          if (item.hasAttribute("data-capturing")) item.removeAttribute("data-capturing");
           if (item.hasAttribute("aria-busy")) item.removeAttribute("aria-busy");
-          if (item.disabled) item.disabled = false;
-          if (label && label.textContent !== SUM_IDLE_LABEL) label.textContent = SUM_IDLE_LABEL;
+          if (iconSlot && iconSlot.querySelector(".bt-model-spin")) {
+            iconSlot.textContent = "";
+            iconSlot.appendChild(lineIcon(CAPTURE_ICON_PATHS, 15));
+          }
+          if (label) {
+            label.classList.remove("bt-shimmer");
+            if (label.textContent !== CAPTURE_IDLE_LABEL) label.textContent = CAPTURE_IDLE_LABEL;
+          }
+        }
+        if (item.disabled === usable) item.disabled = !usable;
+        item.setAttribute("title", busyHere ? "正在读取本群消息并提炼待办…" : tip);
+      }
+      if (btn) {
+        if (busyHere) {
+          if (!btn.hasAttribute("data-capturing")) btn.setAttribute("data-capturing", "");
+          if (btn.getAttribute("aria-busy") !== "true") btn.setAttribute("aria-busy", "true");
+          btn.setAttribute("title", "正在提炼当前群进展…");
+        } else {
+          if (btn.hasAttribute("data-capturing")) btn.removeAttribute("data-capturing");
+          if (btn.hasAttribute("aria-busy")) btn.removeAttribute("aria-busy");
+          btn.setAttribute("title", "待办清单");
         }
       }
+      if (panel) {
+        const headBtn = panel.querySelector(".tdl-head-capture");
+        if (headBtn) {
+          const isRoom = store.scopeState === "ready" && store.scopeKind === "room";
+          headBtn.hidden = !isRoom;
+          headBtn.disabled = !usable;
+          if (busyHere) {
+            headBtn.setAttribute("data-capturing", "");
+            headBtn.setAttribute("aria-busy", "true");
+          } else {
+            headBtn.removeAttribute("data-capturing");
+            headBtn.removeAttribute("aria-busy");
+          }
+          const ico = headBtn.querySelector(".tdl-head-capture-ico");
+          const txtEl = headBtn.querySelector(".tdl-head-capture-label");
+          if (ico) {
+            const hasSpin = !!ico.querySelector(".bt-loading-spin");
+            if (busyHere && !hasSpin) {
+              ico.textContent = "";
+              ico.appendChild(makeSpinner("bt-loading-spin"));
+            } else if (!busyHere && hasSpin) {
+              ico.textContent = "";
+              ico.appendChild(lineIcon(CAPTURE_ICON_PATHS, 13));
+            }
+          }
+          if (txtEl) {
+            txtEl.classList.toggle("bt-shimmer", busyHere);
+            const nextTxt = busyHere ? captureBusyText() : (busyAny ? "提炼中…" : CAPTURE_IDLE_LABEL);
+            if (txtEl.textContent !== nextTxt) txtEl.textContent = nextTxt;
+          }
+        }
+        if (typeof renderBanner === "function") renderBanner();
+      }
     }
+
     function genRegistry() {
       if (typeof window === "undefined") return null;
       const w = window;
@@ -55,7 +156,8 @@ window.__ModuleLoader__.load({
     function sweepForeignNodes() {
       if (typeof document === "undefined") return;
       for (const el of document.querySelectorAll("[" + BTN_ATTR + "],[" + PANEL_ATTR + "]")) {
-        if (el.__dtFibre === FIBRE) continue;        el.setAttribute("data-tdl-stale", "");
+        if (el.__dtFibre === FIBRE) continue;
+        el.setAttribute("data-tdl-stale", "");
         el.style.setProperty("display", "none", "important");
         el.style.setProperty("pointer-events", "none", "important");
         if (el.hasAttribute(PANEL_ATTR)) el.hidden = true;
@@ -87,13 +189,30 @@ window.__ModuleLoader__.load({
       for (const el of document.querySelectorAll("[" + PANEL_ATTR + "]")) {
         if (el === panel) continue;
         el.hidden = true;
-        el.remove();      }
+        el.remove();
+      }
     }
+
     let epoch = 0;
     let scopeGen = 0;
     const inflight = new Map();
-    const store = { scopeState: "resolving", scope: "", scopeLabel: "", scopeKind: "", rev: 0, items: [], ready: false, error: null, draft: "", lastOutcome: "" };
-    const editing = new Map();    const expandedRows = new Set();    const rowCache = new Map();    let doneSecNode = null;    let doneBodyNode = null;    let doneToggleNode = null;    let doneCountNode = null;    let emptyNode = null;    let lastErrMsg = "";    let open = false;
+    const store = {
+      scopeState: "resolving", scope: "", scopeLabel: "", scopeKind: "",
+      rev: 0, items: [], contexts: {}, ready: false, error: null, draft: "", lastOutcome: "",
+    };
+    const editing = new Map();
+    const expandedRows = new Set();
+    const rowCache = new Map();
+    // One hand-off per todo at a time; a second click is ignored, not queued.
+    const resumingIds = new Set();
+    const roomAdminCache = new Map();
+    let doneSecNode = null;
+    let doneBodyNode = null;
+    let doneToggleNode = null;
+    let doneCountNode = null;
+    let emptyNode = null;
+    let lastErrMsg = "";
+    let open = false;
     let panelStatus = null;
     let panelStatusSeq = 0;
 
@@ -107,11 +226,13 @@ window.__ModuleLoader__.load({
         scopeKind: store.scopeKind,
         rev: store.rev,
         items: store.items.map((x) => ({ ...x })),
+        contexts: Object.keys(store.contexts).length,
         ready: store.ready,
         error: store.error ? { ...store.error } : null,
         open,
         pendingDraft: store.draft,
         editing: Object.fromEntries(editing),
+        resuming: Array.from(resumingIds),
       };
     }
     function pendingCount() {
@@ -124,18 +245,11 @@ window.__ModuleLoader__.load({
       } catch {}
       return "i-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 9);
     }
-    function fnv1a32(str) {
-      let h = 0x811c9dc5;
-      const s = String(str);
-      for (let i = 0; i < s.length; i++) {
-        h ^= s.charCodeAt(i);
-        h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
-      }
-      return h >>> 0;
-    }
-    function summaryItemId(runKey, index) {
-      if (!runKey) throw new Error("summaryItemId: runKey 为空，拒绝派生 id");
-      return "sum-" + fnv1a32(String(runKey)).toString(16).padStart(8, "0") + "-" + index;
+    function nonce() {
+      try {
+        if (globalThis.crypto && crypto.randomUUID) return crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+      } catch {}
+      return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     }
     function clipText(s) {
       return [...String(s == null ? "" : s).trim()].slice(0, MAX_TEXT).join("");
@@ -151,24 +265,6 @@ window.__ModuleLoader__.load({
         lines.push(t);
       }
       return { text: lines.length ? lines.join("\n") : text, truncated: more };
-    }
-    function clipSummaryText(s) {
-      const chars = [...String(s == null ? "" : s).trim()];
-      const floor = MIN_KEEP;
-      if (chars.length <= MAX_TEXT) return chars.join("");
-      const head = chars.slice(0, MAX_TEXT);
-      const lastIn = (set, arr) => {
-        for (let i = arr.length - 1; i >= 0; i--) if (set.indexOf(arr[i]) >= 0) return i;
-        return -1;
-      };
-      const strong = lastIn("。；！？\n", head);
-      if (strong >= 0 && strong + 1 >= floor) {
-        if (head[strong] === "\n") return head.slice(0, strong).join("").replace(/\s+$/u, "");
-        return head.slice(0, strong + 1).join("");      }
-      const cut = chars.slice(0, MAX_TEXT - 1);
-      const weak = lastIn("，、", cut);
-      if (weak >= 0 && weak + 1 >= floor) return cut.slice(0, weak + 1).join("") + "…";
-      return cut.join("") + "…";
     }
     function autoGrow(ta) {
       try {
@@ -238,7 +334,8 @@ window.__ModuleLoader__.load({
     // Search only the sidebar: message bubbles also carry conversation data attributes.
     function readSelectedScope() {
       const root = sidebarRoot();
-      if (!root) return null;      try {
+      if (!root) return null;
+      try {
         const hits = root.querySelectorAll('[aria-current="page"]');
         for (const sel of hits) {
           const nameEl = sel.querySelector(".bt-row-title, .bt-tile-name");
@@ -263,7 +360,8 @@ window.__ModuleLoader__.load({
           }
         }
       } catch (_) {}
-      return null;    }
+      return null;
+    }
     function hasPendingSessionRow() {
       const root = sidebarRoot();
       if (!root) return false;
@@ -286,8 +384,8 @@ window.__ModuleLoader__.load({
         );
       } catch (_) { return false; }
     }
-    function scopeUrlFor(scopeKey) {
-      return API + "?scope=" + encodeURIComponent(scopeKey);
+    function scopeUrlFor(scopeKey, withContext) {
+      return API + "?scope=" + encodeURIComponent(scopeKey) + (withContext ? "&withContext=1" : "");
     }
     function captureCtx() {
       return { scope: store.scope, epoch, requestId: ++scopeGen };
@@ -295,18 +393,33 @@ window.__ModuleLoader__.load({
     function ctxLive(ctx) {
       return !stopped && ctx.epoch === epoch && ctx.scope === store.scope && store.scopeState === "ready";
     }
+    function scopeIsRoom() {
+      return store.scopeState === "ready" && store.scopeKind === "room" && !!store.scope;
+    }
 
+    // Snapshots ride along with the list so a row can show its state badge
+    // without a second round trip. Items keep exactly their eight fields.
     async function fetchGet(ctx) {
-      const res = await fetch(scopeUrlFor(ctx.scope), { method: "GET", credentials: "same-origin" });
+      const res = await fetch(scopeUrlFor(ctx.scope, true), { method: "GET", credentials: "same-origin" });
       if (!res.ok) throw new Error("读取失败 HTTP " + res.status);
       const data = await res.json().catch(() => ({}));
       if (data && data.ok === false) {
         throw new Error("读取失败 " + ((data.error && data.error.code) || "ok:false"));
       }
-      if (!ctxLive(ctx)) return false;      store.rev = typeof data.rev === "number" ? data.rev : 0;
+      if (!ctxLive(ctx)) return false;
+      store.rev = typeof data.rev === "number" ? data.rev : 0;
       store.items = Array.isArray(data.items) ? data.items : [];
+      store.contexts = data.contexts && typeof data.contexts === "object" ? data.contexts : {};
       store.ready = true;
       return true;
+    }
+
+    function adoptState(data) {
+      if (!data || typeof data !== "object") return;
+      if (typeof data.rev === "number") store.rev = data.rev;
+      if (Array.isArray(data.items)) store.items = data.items;
+      if (data.contexts && typeof data.contexts === "object") store.contexts = data.contexts;
+      store.ready = true;
     }
 
     async function load() {
@@ -344,18 +457,27 @@ window.__ModuleLoader__.load({
         }
         return false;
       }
-      epoch++;      clearUndo();      store.scopeState = "ready";
+      epoch++;
+      clearUndo();
+      if (typeof clearPanelFeedback === "function") clearPanelFeedback();
+      store.scopeState = "ready";
       store.scope = sc.key;
       store.scopeLabel = sc.label;
       store.scopeKind = sc.kind;
       editing.clear();
       expandedRows.clear();
+      if (typeof resumeOpenIds !== "undefined") resumeOpenIds.clear();
+      resumingIds.clear();
       store.draft = "";
       store.rev = 0;
       store.items = [];
+      store.contexts = {};
       store.ready = false;
       store.error = null;
-      store.lastOutcome = "";      render();      load();
+      store.lastOutcome = "";
+      applyCaptureVisualState();
+      render();
+      load();
       return true;
     }
 
@@ -366,7 +488,9 @@ window.__ModuleLoader__.load({
 
       if (!sidebarShown()) {
         if (store.scopeState !== "suspended") {
-          epoch++;          clearUndo();          store.scopeState = "suspended";
+          epoch++;
+          clearUndo();
+          store.scopeState = "suspended";
           store.error = null;
           render();
           return true;
@@ -376,7 +500,8 @@ window.__ModuleLoader__.load({
       if (isRailSidebar() && store.scope &&
           (store.scopeState === "ready" || store.scopeState === "suspended") &&
           scopePresentInSidebar(store.scope)) {
-        if (store.scopeState === "suspended") {          epoch++;
+        if (store.scopeState === "suspended") {
+          epoch++;
           store.scopeState = "ready";
           render();
           load();
@@ -389,10 +514,11 @@ window.__ModuleLoader__.load({
       }
       if (store.scopeState === "ready" || store.scopeState === "suspended") {
         epoch++;
-        clearUndo();        store.scopeState = "resolving";
+        clearUndo();
+        store.scopeState = "resolving";
         store.scope = ""; store.scopeLabel = ""; store.scopeKind = "";
-        editing.clear(); expandedRows.clear();
-        store.draft = ""; store.rev = 0; store.items = []; store.ready = false; store.error = null; store.lastOutcome = "";
+        editing.clear(); expandedRows.clear(); resumingIds.clear();
+        store.draft = ""; store.rev = 0; store.items = []; store.contexts = {}; store.ready = false; store.error = null; store.lastOutcome = "";
         render();
       }
       return false;
@@ -402,7 +528,7 @@ window.__ModuleLoader__.load({
       return fetch(scopeUrlFor(ctx.scope), {
         method: "PUT",
         credentials: "same-origin",
-        headers: { "content-type": "application/json", "X-Dsbot-Todolist-Actor": ACTOR },
+        headers: { "content-type": "application/json", [ACTOR_HEADER]: ACTOR },
         body: JSON.stringify({ rev, items }),
       });
     }
@@ -412,7 +538,8 @@ window.__ModuleLoader__.load({
       if (store.scopeState !== "ready") return false;
       const ctx = captureCtx();
       const run = async () => {
-        if (!ctxLive(ctx)) return false;        let res;
+        if (!ctxLive(ctx)) return false;
+        let res;
         try {
           res = await put(ctx, store.rev, mutation(store.items));
         } catch (e) {
@@ -423,12 +550,14 @@ window.__ModuleLoader__.load({
         }
         if (res.status === 409 && ctxLive(ctx)) {
           try {
-            const fresh = await fetch(scopeUrlFor(ctx.scope), { method: "GET", credentials: "same-origin" });
+            const fresh = await fetch(scopeUrlFor(ctx.scope, true), { method: "GET", credentials: "same-origin" });
             if (fresh.ok) {
               const d = await fresh.json().catch(() => ({}));
               const base = Array.isArray(d.items) ? d.items : store.items;
               const baseRev = typeof d.rev === "number" ? d.rev : store.rev;
-              res = await put(ctx, baseRev, mutation(base));            }
+              if (d.contexts && typeof d.contexts === "object") store.contexts = d.contexts;
+              res = await put(ctx, baseRev, mutation(base));
+            }
           } catch (e) {
             if (!ctxLive(ctx)) return false;
             store.error = { phase: "save", msg: e && e.message ? e.message : "保存冲突后重取失败" };
@@ -436,7 +565,8 @@ window.__ModuleLoader__.load({
             return false;
           }
         }
-        if (!ctxLive(ctx)) return false;        if (!res.ok) {
+        if (!ctxLive(ctx)) return false;
+        if (!res.ok) {
           let code = "";
           try {
             const d = await res.json();
@@ -447,9 +577,7 @@ window.__ModuleLoader__.load({
           return false;
         }
         const data = await res.json().catch(() => ({}));
-        store.rev = typeof data.rev === "number" ? data.rev : store.rev;
-        store.items = Array.isArray(data.items) ? data.items : mutation(store.items);
-        store.ready = true;
+        adoptState(data);
         render();
         return true;
       };
@@ -509,8 +637,10 @@ window.__ModuleLoader__.load({
     let queued = false;
     let lastRunAt = 0;
     let docListeners = [];
-    let doneExpanded = false;    let undoCtx = null;
+    let doneExpanded = false;
+    let undoCtx = null;
     let undoItem = null;
+    let undoContext = null;
     let undoTimer = null;
 
     const PLUGIN_CSS = `
@@ -535,6 +665,10 @@ window.__ModuleLoader__.load({
 [${BTN_ATTR}]:active{transform:scale(.94)}
 [${BTN_ATTR}]:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
 [${BTN_ATTR}] svg{width:15px;height:15px;display:block;animation:tdl-fly-svg .22s cubic-bezier(.2,.8,.2,1) both}
+[${BTN_ATTR}] .tdl-entry-spin{display:none;width:13px;height:13px;color:var(--bt-accent)}
+[${BTN_ATTR}][data-capturing]{border-color:color-mix(in srgb,var(--bt-accent) 55%,var(--bt-glass-rim));cursor:progress}
+[${BTN_ATTR}][data-capturing] svg,[${BTN_ATTR}][data-capturing] .tdl-count{display:none}
+[${BTN_ATTR}][data-capturing] .tdl-entry-spin{display:block}
 @keyframes tdl-fly{from{opacity:0}to{opacity:1}}
 @keyframes tdl-fly-svg{from{opacity:0;transform:translate(-8px,-4px) scale(.85)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){[${BTN_ATTR}]{animation:none;transition:none}[${BTN_ATTR}] svg{animation:none}}
@@ -542,6 +676,26 @@ window.__ModuleLoader__.load({
 [${BTN_ATTR}][data-panel-open]{display:none;visibility:hidden;pointer-events:none}
 
 [${BTN_ATTR}]::after{content:"";position:absolute;inset:-5px}
+
+/* Self-contained spinner ring paired with ds-bot's bt-*-spin class whitelist so
+   it always renders circular even before lazy host menus mount, while still
+   respecting body[data-bt-effects=off] and prefers-reduced-motion. */
+.tdl-spin{
+  flex:none;display:inline-block;width:14px;height:14px;border-radius:50%;
+  border:1.8px solid color-mix(in srgb,var(--bt-ink) 18%,transparent);
+  border-top-color:var(--bt-accent);box-sizing:border-box;
+  animation:tdl-spin .7s linear infinite;
+}
+.tdl-spin.bt-loading-spin{width:11px;height:11px;border-width:1.6px}
+.tdl-spin.bt-mem-spin{width:13px;height:13px;border-width:1.8px;border-color:color-mix(in srgb,currentColor 26%,transparent);border-top-color:currentColor}
+@keyframes tdl-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.tdl-spin{animation-duration:1.8s}}
+
+/* + menu capture item loader alignment and active busy state */
+[${MENU_ITEM_ATTR}] .tdl-menu-ico{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;margin:0 1px}
+[${MENU_ITEM_ATTR}] .tdl-spin-ico{width:14px;height:14px}
+[${MENU_ITEM_ATTR}][data-capturing]{opacity:1!important;color:var(--bt-ink)!important;cursor:progress!important}
+[${MENU_ITEM_ATTR}][data-capturing] .bt-menu-label{font-variant-numeric:tabular-nums}
 
 
 [${PANEL_ATTR}]{
@@ -551,8 +705,55 @@ window.__ModuleLoader__.load({
 @media (prefers-reduced-motion:reduce){[${PANEL_ATTR}]{animation:none}}
 
 
-.tdl-scope{margin-left:6px;color:var(--bt-ink-3);font-size:11px}
+.tdl-head{display:flex;align-items:center;gap:6px}
+.tdl-scope{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--bt-ink-3);font-size:11px}
 .tdl-scope:empty{display:none}
+.bt-menu .tdl-head-capture{
+  flex:none;width:auto;min-width:0;height:24px;min-height:0;margin:0 0 0 auto;padding:0 8px;
+  display:inline-flex;align-items:center;gap:5px;border:1px solid var(--bt-line);border-radius:6px;
+  background:var(--bt-card);color:var(--bt-ink-2);font:inherit;font-size:11.5px;line-height:16px;
+  font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;
+}
+.bt-menu .tdl-head-capture[hidden]{display:none}
+.bt-menu .tdl-head-capture:hover:not(:disabled){background:var(--bt-hover);color:var(--bt-ink);border-color:var(--bt-line-2)}
+.bt-menu .tdl-head-capture:disabled{opacity:.45;cursor:default}
+.bt-menu .tdl-head-capture[data-capturing]{
+  opacity:1;cursor:progress;color:var(--bt-accent);
+  border-color:color-mix(in srgb,var(--bt-accent) 45%,var(--bt-line));
+}
+.tdl-head-capture-ico{flex:none;width:13px;height:13px;display:inline-flex;align-items:center;justify-content:center}
+.tdl-head-capture-ico svg{width:13px;height:13px;margin:0}
+.tdl-head-capture-ico .bt-loading-spin{border-top-color:var(--bt-accent)}
+
+/* Unified status banner inside the panel: busy / ok / info / error. */
+.tdl-banner{
+  display:flex;align-items:center;gap:7px;margin:2px 2px 4px;padding:6px 8px;
+  border:1px solid var(--bt-line);border-radius:7px;background:var(--bt-card);
+  font-size:12px;line-height:16px;color:var(--bt-ink-2);box-sizing:border-box;
+}
+.tdl-banner[hidden]{display:none}
+.tdl-banner[data-tone="busy"]{border-color:color-mix(in srgb,var(--bt-accent) 36%,var(--bt-line));color:var(--bt-ink)}
+.tdl-banner[data-tone="ok"]{border-color:color-mix(in srgb,var(--bt-green,var(--bt-accent)) 38%,var(--bt-line));color:var(--bt-ink)}
+.tdl-banner[data-tone="error"]{
+  border-color:color-mix(in srgb,var(--bt-danger) 40%,transparent);
+  background:color-mix(in srgb,var(--bt-danger) 7%,var(--bt-card));
+  color:var(--bt-danger);
+}
+.tdl-banner-ico{flex:none;width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:12px}
+.tdl-banner[data-tone="busy"] .bt-model-spin{border-top-color:var(--bt-accent)}
+.tdl-banner-text{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.bt-menu .tdl-banner-btn{
+  flex:none;width:auto;min-width:0;height:22px;min-height:0;margin:0;padding:0 6px;
+  border:1px solid currentColor;border-radius:4px;background:none;color:inherit;
+  font:inherit;font-size:11px;line-height:16px;cursor:pointer;white-space:nowrap;
+}
+.bt-menu .tdl-banner-btn:hover{background:var(--bt-hover)}
+.bt-menu .tdl-banner-x{
+  flex:none;width:20px;min-width:20px;height:20px;min-height:0;margin:0;padding:0;
+  justify-content:center;border:0;border-radius:4px;background:none;color:inherit;opacity:.7;
+  font:inherit;font-size:13px;line-height:1;cursor:pointer;
+}
+.bt-menu .tdl-banner-x:hover{opacity:1;background:var(--bt-hover)}
 
 [${BTN_ATTR}] .tdl-count{
   position:absolute;right:1px;bottom:0;pointer-events:none;
@@ -568,7 +769,6 @@ window.__ModuleLoader__.load({
 .bt-sec.tdl-done-group[data-collapsed=false] .bt-sec-chev{transform:rotate(-90deg)}
 
 
-.tdl-summary-mark{flex:none;font-size:11px;line-height:1;color:var(--bt-ink-2);border:1px solid var(--bt-line);border-radius:4px;padding:2px 4px;white-space:nowrap;cursor:help}
 .tdl-del,.tdl-plus{color:var(--bt-ink-2)}
 .tdl-del:hover{color:var(--bt-ink)}
 
@@ -581,6 +781,36 @@ window.__ModuleLoader__.load({
 .bt-menu .tdl-plus::after,.bt-menu .tdl-del::after{
   content:"";position:absolute;inset:-3px
 }
+
+/* The host's touch media query forces min-height:44px on .bt-menu button;
+   every rule below restates min-height:0 so the 24px control stays 24px. */
+.bt-menu .tdl-resume{
+  position:relative;display:inline-flex;align-items:center;justify-content:center;
+  width:24px;min-width:24px;height:24px;min-height:0;flex:0 0 24px;margin:0;padding:0;
+  box-sizing:border-box;border:0;border-radius:4px;background:none;
+  color:var(--bt-accent);cursor:pointer;
+}
+.bt-menu .tdl-resume::after{content:"";position:absolute;inset:-4px}
+.bt-menu .tdl-resume svg{width:14px;height:14px;display:block;margin:0}
+.bt-menu .tdl-resume:hover:not(:disabled){background:var(--bt-hover)}
+.bt-menu .tdl-resume:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
+.bt-menu .tdl-resume[data-tdl-ctx="plain"]{color:var(--bt-ink-2)}
+.bt-menu .tdl-resume:disabled{color:var(--bt-ink-3);opacity:.5;cursor:default}
+.bt-menu .tdl-resume[data-resuming]{color:var(--bt-accent);opacity:1;cursor:progress}
+.tdl-resume-ico{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px}
+.tdl-resume-ico .bt-mem-spin{width:12px;height:12px;border-width:1.8px}
+
+.tdl-badge{flex:none;font-size:10px;line-height:1;padding:2px 5px;border-radius:4px;
+  border:1px solid var(--bt-line);color:var(--bt-ink-2);white-space:nowrap;cursor:default}
+.tdl-badge[data-kind="pending_decision"]{border-color:var(--bt-accent);color:var(--bt-accent)}
+.tdl-badge[data-kind="completed"]{color:var(--bt-ink-3)}
+.tdl-badge:empty{display:none}
+
+.tdl-loading{display:flex;align-items:center;gap:8px;padding:14px 8px;color:var(--bt-ink-2);font-size:12.5px}
+.tdl-loading .bt-model-spin{width:13px;height:13px}
+.tdl-row-wrap[data-just-added] .tdl-row{border-radius:6px;animation:tdl-row-flash 2.2s ease-out both}
+@keyframes tdl-row-flash{0%{background:color-mix(in srgb,var(--bt-accent) 18%,transparent)}100%{background:transparent}}
+@media (prefers-reduced-motion:reduce){.tdl-row-wrap[data-just-added] .tdl-row{animation:none;background:color-mix(in srgb,var(--bt-accent) 10%,transparent)}}
 
 .tdl-error{display:flex;align-items:flex-start;gap:6px;margin:0;padding:6px 8px;font-size:12px}
 .tdl-error[hidden]{display:none}
@@ -596,7 +826,7 @@ window.__ModuleLoader__.load({
 .tdl-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:2px 0}
 .tdl-empty{padding:14px 6px;color:var(--bt-ink-2);font-size:13px}
 
-.tdl-row{min-height:24px;box-sizing:border-box}
+.tdl-row{min-height:24px;box-sizing:border-box;gap:6px}
 
 .tdl-check{flex:none;width:18px;height:18px;margin:0;padding:0;cursor:pointer;accent-color:var(--bt-accent)}
 .tdl-check:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
@@ -629,20 +859,17 @@ window.__ModuleLoader__.load({
 
 .tdl-expand-row{display:flex;align-items:flex-start;gap:6px;box-sizing:border-box;
   margin:2px 8px 0 0;overflow:hidden;
-   max-height:calc(min(60vh,480px) + 68px);
+   max-height:calc(min(60vh,480px) + 300px);
   transition:max-height .18s ease,margin-top .18s ease,opacity .18s ease}
 
 .tdl-expand-body{flex:1 1 auto;min-width:0;margin:0;padding:6px 8px;border:1px solid var(--bt-line);
   border-radius:8px;background:var(--bt-card);box-sizing:border-box;overflow:hidden;
-  max-height:calc(min(60vh,480px) + 64px);
+  max-height:calc(min(60vh,480px) + 296px);
   transition:max-height .18s ease,opacity .18s ease,padding-top .18s ease,padding-bottom .18s ease,border-width .18s ease}
 
 .tdl-expand-meta{margin:4px 0 0;font-size:11px;line-height:16px;color:var(--bt-ink-3);
   font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tdl-expand-meta[hidden]{display:none}
-
-.tdl-expand-source{margin:4px 0 0;font-size:11px;line-height:16px;color:var(--bt-ink-2);
-  font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 
 .tdl-expand-row[data-closed=true]{max-height:0;margin-top:0;opacity:0;pointer-events:none}
 .tdl-expand-body[data-closed=true]{max-height:0;margin-top:0;margin-bottom:0;
@@ -657,6 +884,45 @@ window.__ModuleLoader__.load({
 .bt-menu .tdl-expand-jump:hover{background:var(--bt-hover);color:var(--bt-ink)}
 /* Use an inset focus ring because the expanded row clips overflow. */
 .bt-menu .tdl-expand-jump:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
+
+/* One-row light confirmation: who it goes to, an optional note, and send. */
+.tdl-resume-bar{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;margin:0 0 6px;
+  padding:4px 6px;border:1px solid var(--bt-line-2);border-radius:6px;background:var(--bt-card);
+  font-size:12px;line-height:18px;color:var(--bt-ink-2);box-sizing:border-box}
+.tdl-resume-bar[hidden]{display:none}
+.tdl-resume-bar .tdl-resume-target{flex:none;display:inline-flex;align-items:center;gap:5px;max-width:44%;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;color:var(--bt-ink);font-weight:600}
+.tdl-resume-bar .tdl-resume-target[data-state="loading"]{color:var(--bt-ink-2);font-weight:400}
+.tdl-resume-bar .tdl-resume-target[data-state="error"]{color:var(--bt-danger);font-weight:500}
+.bt-menu .tdl-resume-note{flex:1 1 auto;min-width:0;width:auto;min-height:0;height:24px;margin:0;
+  padding:2px 6px;border:1px solid var(--bt-line);border-radius:4px;background:var(--bt-card);
+  color:var(--bt-ink);font:inherit;font-size:12px;line-height:18px;box-shadow:none}
+.bt-menu .tdl-resume-note:focus,.bt-menu .tdl-resume-note:focus-visible{outline:none;border-color:var(--bt-accent);box-shadow:none}
+.bt-menu .tdl-resume-send{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;width:auto;min-width:0;min-height:0;height:24px;margin:0;
+  padding:0 8px;border:1px solid var(--bt-accent);border-radius:4px;background:var(--bt-accent);
+  color:var(--bt-accent-ink,#fff);font:inherit;font-size:12px;line-height:18px;cursor:pointer;white-space:nowrap}
+.bt-menu .tdl-resume-send:disabled{opacity:.55;cursor:default}
+.bt-menu .tdl-resume-send .bt-loading-spin{border-color:color-mix(in srgb,currentColor 32%,transparent);border-top-color:currentColor}
+.bt-menu .tdl-resume-copy{flex:none;width:auto;min-width:0;min-height:0;height:24px;margin:0;
+  padding:0 6px;border:1px solid var(--bt-line);border-radius:4px;background:none;
+  color:var(--bt-ink-2);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+.bt-menu .tdl-resume-copy:hover{background:var(--bt-hover);color:var(--bt-ink)}
+
+/* Read-only snapshot card: four compact lines plus provenance. */
+.tdl-ctx-card{margin:0 0 6px;padding:6px 8px;border:1px solid var(--bt-line);border-radius:6px;
+  background:var(--bt-card);font-size:11px;line-height:16px;color:var(--bt-ink-2);
+  box-sizing:border-box;overflow-wrap:anywhere}
+.tdl-ctx-card[hidden]{display:none}
+.tdl-ctx-line{display:flex;gap:4px;margin:0;padding:0}
+.tdl-ctx-key{flex:none;color:var(--bt-ink-3);white-space:nowrap}
+.tdl-ctx-val{flex:1 1 auto;min-width:0;color:var(--bt-ink-2);display:-webkit-box;
+  -webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.tdl-ctx-chips{display:flex;flex-wrap:wrap;gap:3px;margin:2px 0 0}
+.tdl-ctx-chip{max-width:100%;padding:1px 4px;border:1px solid var(--bt-line);border-radius:4px;
+  color:var(--bt-ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tdl-ctx-foot{margin:4px 0 0;color:var(--bt-ink-3);font-variant-numeric:tabular-nums;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 /* One live region avoids competing announcements; keep it in the accessibility tree. */
 .tdl-status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
   clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
@@ -728,19 +994,43 @@ window.__ModuleLoader__.load({
     const CHEVRON_PATHS = ["M7.5 4.5L13 10l-5.5 5.5"];
     const PLUS_PATHS = ["M10 4v12", "M4 10h12"];
     const TRASH_PATHS = ["M4.5 6h11", "M8 6V4.2h4V6", "M6.5 6l.8 10h5.4l.8-10"];
-    const SUMMARY_ICON_PATHS = ["M4 5h12", "M4 10h12", "M4 15h8"];
+    const CAPTURE_ICON_PATHS = ["M4 5h12", "M4 10h12", "M4 15h8"];
+    const PLAY_PATHS = ["M7 4.5l8 5.5-8 5.5z"];
     const JUMP_ROUTE_PATHS = [
       "M6 14V8a3 3 0 1 1 6 0v8a3 3 0 0 0 6 0v-6",
       "M16 5a2 2 0 0 1 2-2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2a2 2 0 0 1-2-2zM4 16a2 2 0 0 1 2-2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2a2 2 0 0 1-2-2z",
     ];
 
-    function markSummarizeError(msg) {
+    function markActionError(msg) {
       const seat = document.querySelector('[data-composer-seat]');
       if (!seat) return;
+      for (const old of seat.querySelectorAll(".tdl-action-err,.tdl-action-note")) {
+        try { old.remove(); } catch (_) {}
+      }
       const note = document.createElement("div");
-      note.className = "bt-note bt-danger tdl-sum-err";
+      note.className = "bt-note bt-danger tdl-action-err";
+      note.setAttribute("role", "alert");
+      const mark = document.createElement("span");
+      mark.textContent = "!";
+      mark.style.fontWeight = "700";
+      mark.style.marginRight = "6px";
+      note.append(mark, document.createTextNode(msg));
+      seat.insertBefore(note, seat.firstChild);
+      setTimeout(() => { try { note.remove(); } catch (_) {} }, 5000);
+    }
+    function showNotice(msg, markText) {
+      const seat = document.querySelector('[data-composer-seat]');
+      if (!seat) return;
+      for (const old of seat.querySelectorAll(".tdl-action-err,.tdl-action-note")) {
+        try { old.remove(); } catch (_) {}
+      }
+      const note = document.createElement("div");
+      note.className = "bt-note tdl-action-note";
       note.setAttribute("role", "status");
-      note.textContent = msg;
+      const mark = document.createElement("span");
+      mark.textContent = markText || "✓";
+      mark.style.marginRight = "6px";
+      note.append(mark, document.createTextNode(msg));
       seat.insertBefore(note, seat.firstChild);
       setTimeout(() => { try { note.remove(); } catch (_) {} }, 4000);
     }
@@ -754,602 +1044,220 @@ window.__ModuleLoader__.load({
         try { row.scrollIntoView({ block: "nearest" }); } catch (_) {}
       }
     }
-    function showSummaryNotice(msg, markText) {
-      const seat = document.querySelector('[data-composer-seat]');
-      if (!seat) return;
-      const note = document.createElement("div");
-      note.className = "bt-note tdl-sum-note";
-      note.setAttribute("role", "status");
-      const mark = document.createElement("span");
-      mark.textContent = markText || "✓";      mark.style.marginRight = "6px";
-      note.append(mark, document.createTextNode(msg));
-      seat.insertBefore(note, seat.firstChild);
-      setTimeout(() => { try { note.remove(); } catch (_) {} }, 4000);
-    }
-    // Dispatch Escape on the menu itself so other host escape layers remain open.
-    function closePlusMenuNatively(menuNode) {
-      const menu = menuNode && menuNode.isConnected ? menuNode : document.querySelector(".bt-plus-menu:not([data-leaving])");
-      if (!menu) return;
-      try { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); }
-      catch (_) {}
-    }
-    function isAdminBodyItem(it) {
-      if (!it || it.kind === "user") return false;
-      const text = String(it.text || "");
-      if (text.length < 8 && !isNoProgressBody(text)) return false;
-      if (/admin-passed|管理员未回复|\[PASS\]/i.test(text)) return false;
-      return true;
-    }
-    let lastSummaryIgnored = 0;
-    let lastSummaryReject = "";
-    const NO_PROGRESS_SENTINEL = "无进展";
-    function isNoProgressBody(text) {
-      const lines = String(text == null ? "" : text).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      if (lines.length !== 1) return false;
-      const body = lines[0]
-        .replace(/^[\s>]*(?:[-•*+]|\d+[.)、])\s*/, "")
-        .replace(/[。．.！!？?、，,；;：:\s]+$/u, "")
-        .replace(/\s+/g, "");
-      return body === NO_PROGRESS_SENTINEL;
-    }
-    // Chinese summaries are compared to source material using overlapping two-character grams.
-    const SUM_SUPPORT_FULL_KEEP = 0.9;
-    const SUM_SUPPORT_FLOOR = 0.35;
-    const SUM_SUPPORT_TAIL_MAX = 0.25;
-    const SUM_SUPPORT_MIN_LEN = 8;
-    const SUM_SUPPORT_MIN_TAIL = 4;
-    const SUM_SUPPORT_QUOTE_MIN = 0.5;
-    const SUM_SUPPORT_OUTSIDE_MAX = 0.15;
-    const SUM_SUPPORT_SHORT_FLOOR = 0.2;
-    const SUM_SUPPORT_CUT_MIN = 0.2;
-    const SUM_SUPPORT_DRY_RUN = 8;
-    const SUM_SUPPORT_HEAD_GAP_MAX = 3;
-    const SUM_SPEAKER_RE = /^(?:[A-Za-z_][\w .-]{0,30}|用户|助手|群主|管理员)\s*[:：]/;
-    const sumSqueeze = (s) => String(s == null ? "" : s).replace(/\s+/g, "");
-    function summaryGrams(text) {
-      const t = sumSqueeze(text);
-      const out = new Set();
-      for (let i = 0; i + 1 < t.length; i++) out.add(t.slice(i, i + 2));
-      return out;
-    }
-    function summarySupport(text, grams) {
-      const t = sumSqueeze(text);
-      if (t.length < 2 || !grams || !grams.size) return 0;
-      let hit = 0;
-      const total = t.length - 1;
-      for (let i = 0; i < total; i++) if (grams.has(t.slice(i, i + 2))) hit++;
-      return hit / total;
-    }
-    function summaryHeadGapMax(head, grams) {
-      const t = sumSqueeze(head);
-      let run = 0;
-      let max = 0;
-      for (let i = 0; i + 1 < t.length; i++) {
-        if (grams.has(t.slice(i, i + 2))) run = 0;
-        else { run += 1; if (run > max) max = run; }
-      }
-      return max;
-    }
-    // Return null to use the fallback, an empty string to reject, or a supported prefix.
-    function summaryDryCut(text, grams) {
-      const t = sumSqueeze(text);
-      let run = 0;
-      for (let i = 0; i + 1 < t.length; i++) {
-        if (grams.has(t.slice(i, i + 2))) run = 0;
-        else {
-          run += 1;
-          if (run < SUM_SUPPORT_DRY_RUN) continue;
-          const cutAt = i - SUM_SUPPORT_DRY_RUN + 2;
-          let seen = 0;
-          let orig = text.length;
-          for (let k = 0; k < text.length; k++) {
-            if (/\s/.test(text[k])) continue;
-            if (seen === cutAt) { orig = k; break; }
-            seen += 1;
-          }
-          const cut = text.slice(0, orig).trim().replace(/[、，,。；;：:！!？?\s]+$/, "");
-          if ([...cut].length < SUM_SUPPORT_MIN_LEN) return "";
-          if (summarySupport(cut, grams) < SUM_SUPPORT_FLOOR) return null;
-          if (summaryHeadGapMax(cut, grams) > SUM_SUPPORT_HEAD_GAP_MAX) return null;
-          return cut;
-        }
-      }
-      return null;
-    }
-    const SUM_META_PHRASES = [
-      "上一条", "最终交付", "无需再调用工具", "无需再补充", "已完整输出",
-      "未执行的承诺动作", "未执行的承诺", "承诺动作", "那一行", "本条总结", "以上就是",
-    ];
-    const SUM_META_AFTER = ["就是", "那一行", "已经完整", "已完整", "没有", "只有", "说的", "说了", "指的是"];
-    const SUM_META_AFTER_RE = /^(?:已经|已)?(?:说了|说|输出|总结|结束|完毕|到此|所述|全部内容|补充|调用工具|交付|承诺)/;
-    const SUM_META_PUNCT = /^[。．.！!？?、，,；;：:\s"'」』）)…—－]/;
-    function summaryMetaAt(t, at, len) {
-      const rest = t.slice(at + len);
-      if (!rest) return true;
-      if (SUM_META_PUNCT.test(rest)) return true;      if (SUM_META_AFTER_RE.test(rest)) return true;
-      for (const p of SUM_META_AFTER) if (rest.startsWith(p)) return true;
-      return false;
-    }
-    function summaryMetaCut(text) {
-      const t = String(text == null ? "" : text);
-      let at = -1;
-      let atLen = 0;
-      for (const p of SUM_META_PHRASES) {
-        let from = 0;
-        for (;;) {
-          const i = t.indexOf(p, from);
-          if (i < 0) break;
-          if (summaryMetaAt(t, i, p.length)) {
-            if (at < 0 || i < at || (i === at && p.length > atLen)) { at = i; atLen = p.length; }
-            break;
-          }
-          from = i + 1;
-        }
-      }
-      if (at < 0) return t;
-      const cut = t.slice(0, at).replace(/[、，,。；;：:！!？?\s…—－-]+$/, "");
-      if ([...cut].length < SUM_SUPPORT_MIN_LEN) return "";
-      return cut;
-    }
-    function stripSummaryMeta(line, grams) {
-      return summaryMetaCut(stripSummaryMetaBySupport(line, grams));
-    }
-    function stripSummaryMetaBySupport(line, grams) {
-      const text = String(line == null ? "" : line).trim();
-      if (!text) return "";
-      if (SUM_SPEAKER_RE.test(text)) return "";      if (!grams || !grams.size) return text;
-      if (summarySupport(text, grams) >= SUM_SUPPORT_FULL_KEEP) return text;
-      const dry = summaryDryCut(text, grams);
-      if (dry !== null) return dry;      const quoteRe = /[「『“]([^」』”]{8,})[」』”]/g;
-      let qm;
-      let bestQuote = null;
-      let bestQuoteSup = -1;
-      while ((qm = quoteRe.exec(text)) !== null) {
-        const insideSup = summarySupport(qm[1], grams);
-        if (insideSup < SUM_SUPPORT_QUOTE_MIN) continue;
-        const outsideSup = summarySupport(sumSqueeze(text.replace(qm[0], " ")), grams);
-        if (outsideSup > SUM_SUPPORT_OUTSIDE_MAX) continue;
-        if (insideSup > bestQuoteSup || (insideSup === bestQuoteSup && bestQuote && qm[1].trim().length > bestQuote.length)) {
-          bestQuote = qm[1].trim();
-          bestQuoteSup = insideSup;
-        }
-      }
-      if (bestQuote) return bestQuote;
-      if (text.length < SUM_SUPPORT_MIN_LEN) {
-        return summarySupport(text, grams) >= SUM_SUPPORT_SHORT_FLOOR ? text : "";
-      }
-      let best = -1;
-      let bl = 0;
-      for (let L = SUM_SUPPORT_MIN_LEN; L <= text.length; L++) {
-        const v = summarySupport(text.slice(0, L), grams);
-        if (v >= best) { best = v; bl = L; }      }
-      if (best < SUM_SUPPORT_FLOOR) return "";
-      const rest = text.slice(bl);
-      if (rest.length < SUM_SUPPORT_MIN_TAIL) return text;
-      if (summarySupport(rest, grams) > SUM_SUPPORT_TAIL_MAX) return text;
-      const cut = text.slice(0, bl).replace(/[、，,。；;：:！!？?\s]+$/, "");
-      if ([...cut].length < SUM_SUPPORT_MIN_LEN) return "";
-      return summarySupport(cut, grams) >= SUM_SUPPORT_CUT_MIN ? cut : "";
-    }
-    const LIST_LEAD_MARK = String.raw`(?:[-•*]|\d+[.)、])`;
-    const LIST_LEAD_MARK_STRIP = String.raw`(?:[-•*+]|\d+[.)、])`;
-    const LIST_LEAD_GAP = String.raw`(?:\s+|(?=\p{Script=Han}))`;
-    const LIST_LEAD_RE = new RegExp(String.raw`^\s*` + LIST_LEAD_MARK + LIST_LEAD_GAP + String.raw`(\S.*)$`, "u");
-    const LIST_LEAD_ANY_RE = new RegExp(String.raw`(^|\n)\s*` + LIST_LEAD_MARK + LIST_LEAD_GAP + String.raw`\S`, "u");
-    const LIST_LEAD_STRIP_RE = new RegExp(String.raw`^[\s>]*` + LIST_LEAD_MARK_STRIP + String.raw`\s*`);
-    function parseSummaryBody(text, grams) {
-      lastSummaryIgnored = 0;
-      lastSummaryReject = "";
-      const body = String(text == null ? "" : text)
-        .replace(/^(?:[ \t]*\r?\n)+/, "")
-        .replace(/(?:\r?\n[ \t]*)+$/, "");
-      if (!body.trim()) { lastSummaryReject = "no-list-line"; return []; }
-      const out = [];
-      let sawSentinel = false;      let sawListLine = false;
-      let sawTooShort = false;      const lines = body.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        const raw = lines[i];
-        if (!raw.trim()) continue;
-        if (/^\s*```/.test(raw)) continue;        const m = LIST_LEAD_RE.exec(raw);
-        if (!m) continue;        sawListLine = true;
-        const parts = [m[1].trim()];
-        while (grams && i + 1 < lines.length) {
-          const nxt = lines[i + 1];
-          if (!nxt.trim() || /^\s*```/.test(nxt) || LIST_LEAD_RE.test(nxt)) break;
-          if (!stripSummaryMeta(nxt.trim(), grams)) break;
-          i++;
-          parts.push(nxt.trim());
-        }
-        const item = parts.join("\n");
-        if (sumSqueeze(item).replace(/[。．.！!？?、，,；;：:\s]+$/u, "") === NO_PROGRESS_SENTINEL) { sawSentinel = true; continue; }
-        const t = clipSummaryText(stripSummaryMeta(item, grams));        if (!t) {
-          if (!SUM_SPEAKER_RE.test(item) && sumSqueeze(item).length < SUM_SUPPORT_MIN_LEN) sawTooShort = true;
-          continue;
-        }
-        out.push(t);
-      }
-      if (out.length > 1) lastSummaryIgnored = out.length - 1;
-      if (!out.length) {
-        if (sawSentinel) lastSummaryReject = "no-progress-declared";
-        else if (!sawListLine) lastSummaryReject = "no-list-line";
-        else if (sawTooShort) lastSummaryReject = "too-short";
-        else lastSummaryReject = "no-material-support";
-      }
-      return out.slice(0, 1);    }
-    const SUM_ANCHOR_NEEDLE_LEN = 16;
-    const SUMMARY_ANCHOR_NEEDLES = new Map();
-    const SUMMARY_NEEDLE_LS_PREFIX = "dsbot-todolist:summary-needle:";
-    function summaryNeedleLsKey(id, scope) { return SUMMARY_NEEDLE_LS_PREFIX + String(scope) + "|" + String(id); }
-    function persistSummaryNeedle(id, candidates, scope) {
-      try {
-        if (!Array.isArray(candidates) || !candidates.length) return;
-        localStorage.setItem(summaryNeedleLsKey(id, scope), JSON.stringify(candidates));
-      } catch (_) {}
-    }
-    function readSummaryNeedle(id, scope) {
-      try {
-        const raw = localStorage.getItem(summaryNeedleLsKey(id, scope));
-        if (!raw) return null;
-        const arr = JSON.parse(raw);
-        return Array.isArray(arr) && arr.length ? arr.filter((x) => typeof x === "string" && x) : null;
-      } catch (_) { return null; }
-    }
-    // Stored summaries cannot supply their own evidence; remove them from the source window.
-    function summaryMaterialLines(lines, scope) {
-      const src = Array.isArray(lines) ? lines : [];
-      const needles = [];
-      for (const it of store.items) {
-        if (!it || String(it.source || "").indexOf("summary:") !== 0) continue;
-        const arr = SUMMARY_ANCHOR_NEEDLES.get(it.id) || readSummaryNeedle(it.id, scope);
-        if (Array.isArray(arr)) for (const n of arr) if (n) needles.push(sumSqueeze(n));
-      }
-      if (!needles.length) return src.slice();
-      const out = [];
-      for (const line of src) {
-        const sq = sumSqueeze(line);
-        let drop = false;
-        for (const n of needles) if (n && sq.indexOf(n) >= 0) { drop = true; break; }
-        if (!drop) out.push(line);
-      }
-      return out;
-    }
-    function pruneSummaryNeedleKeys(scope) {
-      if (!store.ready) return;      try {
-        const keep = new Set(store.items.map((x) => String(x.id)));
-        for (const id of SUMMARY_ANCHOR_NEEDLES.keys()) keep.add(String(id));
-        const scopedPrefix = SUMMARY_NEEDLE_LS_PREFIX + String(scope) + "|";
-        const doomed = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (!k || k.indexOf(SUMMARY_NEEDLE_LS_PREFIX) !== 0) continue;
-          const suffix = k.slice(SUMMARY_NEEDLE_LS_PREFIX.length);
-          if (suffix.indexOf("|") < 0) { doomed.push(k); continue; }          if (k.indexOf(scopedPrefix) !== 0) continue;          if (!keep.has(k.slice(scopedPrefix.length))) doomed.push(k);
-        }
-        for (const k of doomed) localStorage.removeItem(k);
-      } catch (_) {}
-    }
-    let lastSummarySkipped = 0;
-    function makeSummaryItems(texts, adminName, needles, runKey, scope) {
-      const ts = nowIso();
-      const src = "summary:" + String(adminName || "管理员") + "#" + String(runKey || "");
-      const made = texts.map((text, i) => {
-        const it = {
-          id: summaryItemId(runKey, i), text, done: false, actor: ACTOR,
-          source: src,
-          createdAt: ts, updatedAt: ts,
-        };
-        SUMMARY_ANCHOR_NEEDLES.set(it.id, needles);
-        persistSummaryNeedle(it.id, needles, scope);        return it;
+
+    // ---- host calls -------------------------------------------------------
+
+    function jsonPost(url, body, headers) {
+      return fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", ...(headers || {}) },
+        body: JSON.stringify(body || {}),
       });
-      return (items) => {
-        const base = Array.isArray(items) ? items : [];
-        const prevIds = new Set(base.map((x) => String(x.id)));
-        const updated = made.filter((m) => prevIds.has(String(m.id))).length;
-        const out = mergeSummaryItems(base, made);
-        lastSummarySkipped = updated;
-        if (updated) {
-          try { document.dispatchEvent(new CustomEvent("dsbot-todolist:summary-dedup", { detail: { skipped: updated } })); } catch (_) {}
-        }
-        return out;
-      };
     }
-    function mergeSummaryItems(baseItems, madeItems) {
-      const base = Array.isArray(baseItems) ? baseItems.slice() : [];
-      const made = Array.isArray(madeItems) ? madeItems : [];
-      const idx = new Map();
-      for (let i = 0; i < base.length; i++) idx.set(String(base[i].id), i);
-      let order = base.reduce((m, x) => Math.max(m, Number(x.order) || 0), 0);
-      for (const it of made) {
-        const key = String(it.id);
-        const at = idx.get(key);
-        if (at === undefined) {
-          order += 1;
-          base.push({ ...it, order });
-          idx.set(key, base.length - 1);
-        } else {
-          base[at] = { ...base[at], text: it.text, updatedAt: it.updatedAt };
-        }
-      }
-      return base;
-    }
-    async function postSummary(sessionId, text) {
+
+    async function errorCode(res) {
       try {
-        const res = await fetch("/api/bot", {
-          method: "POST",
-          credentials: "include",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ endpoint: "send", payload: { sessionId, text } }),
-        });
-        const ok = !!res.ok;
-        if (!ok) {
-          let code = "";
-          try { const d = await res.json(); if (d && d.error) code = " " + (d.error.code || d.error); } catch (_) {}
-          markSummarizeError("总结发送失败 HTTP " + res.status + code);
-        }
-        return ok;
-      } catch (e) {
-        markSummarizeError("总结发送失败：" + (e && e.message ? e.message : "网络错误"));
-        return false;
-      }
+        const data = await res.json();
+        if (data && data.error) return " " + (data.error.code || data.error.message || "error");
+      } catch (_) {}
+      return "";
     }
-    async function readRoomChat(roomId) {
+
+    // One click → POST /capture. The host owns reading, model choice, the
+    // bounded repair turn and the atomic write, so the browser stays thin.
+    async function postCapture(scope, rescan) {
+      const res = await jsonPost(
+        CAPTURE_API + "?scope=" + encodeURIComponent(scope),
+        rescan ? { rescan: true } : {},
+        { [ACTOR_HEADER]: ACTOR }
+      );
+      if (!res.ok) throw new Error("记入待办失败 HTTP " + res.status + (await errorCode(res)));
+      const data = await res.json().catch(() => ({}));
+      if (!data || data.ok !== true) {
+        const code = data && data.error ? (data.error.code || data.error.message) : "ok:false";
+        throw new Error("记入待办失败 " + code);
+      }
+      return data;
+    }
+
+    // Record that a resume package was handed off. Failure is not fatal: the
+    // message already left, and the counter is only provenance.
+    async function postResumeMark(scope, id, requestId) {
       try {
-        const res = await fetch("/api/bot", {
-          method: "POST",
-          credentials: "include",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ endpoint: "room-chat", payload: { roomId } }),
-        });
-        const j = await res.json();
-        if (!j || !j.ok) return null;
-        return (j.value && j.value.items) || [];
+        const res = await jsonPost(
+          RESUME_MARK_API + "?scope=" + encodeURIComponent(scope),
+          { id, requestId },
+          { [ACTOR_HEADER]: ACTOR }
+        );
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => ({}));
+        return data && data.ok ? (data.meta || null) : null;
       } catch (_) { return null; }
     }
-    async function readRoomMeta(roomId) {
-      try {
-        const res = await fetch("/api/bot", {
-          method: "POST", credentials: "include",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ endpoint: "state", payload: {} }),
-        });
-        const j = await res.json();
-        if (!j || !j.ok || !j.value) return null;
-        const room = (j.value.rooms || []).find((r) => r && r.id === roomId);
-        if (!room || !room.admin) return null;
-        const bot = (j.value.bots || []).find((b) => b && b.id === room.admin);
-        return bot && bot.name ? { adminId: String(room.admin), adminName: String(bot.name) } : null;
-      } catch (_) { return null; }
-    }
-    const SUMMARY_WINDOW_TURNS = 5;
-    const SUMMARY_MIN_TURNS = 3;
-    const SUMMARY_MIN_MESSAGES = 2;
-    const SUMMARY_MIN_CHARS = 50;
-    function summaryIsOwnRequest(it) {
-      if (!it) return false;
-      const kind = String((it && it.kind) || "");
-      if (kind && kind !== "user") return false;      return String((it && it.text) || "").indexOf(SUM_TAG) >= 0;
-    }
-    function summaryTurnStart(it) {
-      if (!it) return false;
-      if (summaryIsOwnRequest(it)) return false;      const kind = String(it.kind || "");
-      if (kind) return kind === "user";
-      return String(it.who || it.name || "") === "user";    }
-    function summaryLineOf(it) {
-      const text = String((it && it.text) || "").replace(/\s+/g, " ").trim();
-      if (!text) return "";
-      const who = String((it && (it.who || it.name)) || "user");
-      return (who + ": " + text).slice(0, 200);
-    }
-    function pickSummaryWindow(items) {
-      const list = Array.isArray(items) ? items : [];
-      const starts = [];
-      for (let i = 0; i < list.length; i++) if (summaryTurnStart(list[i])) starts.push(i);
-      const userTurns = starts.length;
-      const from = userTurns > SUMMARY_WINDOW_TURNS ? starts[userTurns - SUMMARY_WINDOW_TURNS] : 0;
-      const picked = [];
-      let selfTurn = false;
-      for (let i = from; i < list.length; i++) {
-        const it = list[i];
-        if (summaryIsOwnRequest(it)) { selfTurn = true; continue; }
-        if (summaryTurnStart(it)) selfTurn = false;
-        if (selfTurn) continue;
-        const line = summaryLineOf(it);
-        if (!line) continue;
-        picked.push({ line, chars: String((list[i] && list[i].text) || "").trim().length });
+
+    // The in-process send endpoint. mode:"queue" never interrupts a running
+    // turn; requestId gives the host idempotent de-duplication.
+    async function botSend(sessionId, text, requestId) {
+      const res = await jsonPost(BOT_API, {
+        endpoint: "send",
+        payload: { sessionId, text, mode: "queue", requestId },
+      });
+      if (!res.ok) throw new Error("发送失败 HTTP " + res.status + (await errorCode(res)));
+      const data = await res.json().catch(() => ({}));
+      if (!data || data.ok !== true) {
+        const code = data && data.error ? (data.error.code || data.error.message) : "ok:false";
+        throw new Error("发送失败 " + code);
       }
-      const kept = picked.length > 40 ? picked.slice(picked.length - 40) : picked;
+      return data.value;
+    }
+
+    // ---- room admin resolution -------------------------------------------
+
+    let roomStateCache = null;
+    let roomStateAt = 0;
+    const ROOM_STATE_TTL_MS = 30000;
+
+    async function readBotState(force) {
+      const fresh = roomStateCache && Date.now() - roomStateAt < ROOM_STATE_TTL_MS;
+      if (fresh && !force) return roomStateCache;
+      const res = await jsonPost(BOT_API, { endpoint: "state", payload: {} });
+      if (!res.ok) throw new Error("读取群状态失败 HTTP " + res.status);
+      const data = await res.json().catch(() => ({}));
+      if (!data || data.ok !== true || !data.value) throw new Error("读取群状态失败");
+      roomStateCache = data.value;
+      roomStateAt = Date.now();
+      return roomStateCache;
+    }
+
+    // Name of who a hand-off should address: the room's admin bot in a group,
+    // the bot itself in a 1:1 chat. null when it cannot be resolved.
+    async function resolveHandoffTarget(scope, kind) {
+      const cached = roomAdminCache.get(scope);
+      if (cached) return cached;
+      let state;
+      try { state = await readBotState(false); } catch (_) { return null; }
+      const bots = Array.isArray(state.bots) ? state.bots : [];
+      if (kind === "room") {
+        const rooms = Array.isArray(state.rooms) ? state.rooms : [];
+        const room = rooms.find(
+          (r) => r && (String(r.id) === String(scope) || String(r.sessionId) === String(scope))
+        );
+        if (!room || room.admin == null) return null;
+        const bot = bots.find((b) => b && String(b.id) === String(room.admin));
+        const target = {
+          adminId: String(room.admin),
+          name: bot && bot.name ? String(bot.name) : "管理员",
+          kind: "room",
+          roomId: String(room.id),
+          sessionId: room.sessionId ? String(room.sessionId) : "",
+        };
+        roomAdminCache.set(scope, target);
+        return target;
+      }
+      const bot = bots.find((b) => b && String(b.id) === String(scope));
+      if (!bot || !bot.name) return null;
+      const target = { adminId: String(scope), name: String(bot.name), kind: "bot" };
+      roomAdminCache.set(scope, target);
+      return target;
+    }
+
+    // ---- resume package --------------------------------------------------
+
+    const RESUME_MAX_LINES = 6;
+
+    function ctxList(value, cap) {
+      if (!Array.isArray(value)) return [];
+      return value
+        .map((entry) => String(entry == null ? "" : entry).trim())
+        .filter((entry) => entry)
+        .slice(0, cap);
+    }
+
+    // Typed hand-off: goal, where it stopped, what is already done (so it is
+    // not repeated), the blocker, constraints and artifacts, then the first
+    // step. The instruction to re-check the live room keeps an old snapshot
+    // from being trusted blindly.
+    function buildResumePackage(item, context, target, extra) {
+      const snap = context || {};
+      const meta = snap.meta || {};
       const lines = [];
-      let charCount = 0;
-      for (const it of kept) { lines.push(it.line); charCount += it.chars; }
-      return { lines, userTurns, charCount };    }
-    function shouldSkipSummary(win) {
-      const lines = Array.isArray(win && win.lines) ? win.lines : [];
-      if (lines.length < SUMMARY_MIN_MESSAGES) return true;
-      return Number(win && win.charCount) < SUMMARY_MIN_CHARS;
+      const who = target && target.name ? "@" + target.name + " " : "";
+      lines.push(who + "【恢复推进待办】" + String(item.text || ""));
+      if (snap.goal) lines.push("目标：" + snap.goal);
+      if (snap.currentState) lines.push("挂起时进度：" + snap.currentState);
+      const done = ctxList(snap.completed, 5);
+      if (done.length) lines.push("已完成（勿重复）：" + done.join("；"));
+      if (snap.blocker) lines.push("当时卡点/待决：" + snap.blocker);
+      const constraints = ctxList(snap.constraints, 4);
+      if (constraints.length) lines.push("约束与避坑：" + constraints.join("；"));
+      const artifacts = ctxList(snap.artifacts, 6);
+      if (artifacts.length) lines.push("关联产物：" + artifacts.join("；"));
+      if (snap.nextAction) lines.push("建议第一步：" + snap.nextAction);
+      const note = String(extra == null ? "" : extra).trim();
+      if (note) lines.push("补充：" + note);
+      lines.push("先核对群内最新现场，勿盲信旧快照；卡点需拍板就直接列选项，否则从建议第一步开始推进。");
+      return lines.slice(0, RESUME_MAX_LINES + 8).join("\n");
     }
-    function summaryGateMessage(win) {
-      const turns = Number(win && win.userTurns) || 0;
-      const reason = turns < SUMMARY_MIN_TURNS ? "不足 " + SUMMARY_MIN_TURNS + " 轮对话" : "正文过短";
-      return "当前窗口内没有可总结的新进展（" + reason + "），本次不发送";
-    }
-    function buildSummaryRequest(adminName, materialLines) {
-      const name = String(adminName == null ? "" : adminName).trim();
-      if (!name) throw new Error("buildSummaryRequest: 管理员名缺失，拒绝发出无点名请求");
-      const lines = (Array.isArray(materialLines) ? materialLines : [])
-        .map((l) => String(l == null ? "" : l).replace(/\s+/g, " ").trim().slice(0, 200))
-        .filter((l) => l)
-        .slice(0, 40);
-      if (!lines.length) throw new Error("buildSummaryRequest: 素材为空，拒绝构造无素材请求");
-    // Prompt wording is a behavioral contract; the fixture is generated without editing these strings.
-    const SUM_PROMPT_HEAD =
-      "【本群进展总结】你是本群的进展记录员。任务不是概括大家在聊什么，而是从附件素材里挑出**已经做完**的那一件可交付的事，写成一条待办条目。\n" +
-      "\n" +
-      "按这个顺序判断，不要跳步：\n" +
-      "1. 先只认「已经做完」的事：修好了、补上了、上线了、跑过一轮没问题、重建完成、补进索引、通过回归测试——这些是已发生的结果。素材里后面的话纠正前面的话时，以后面那句为准：前面说过「效果过关」「改成某某样子」，后面又说「那东西其实没动、变的是别的东西」，就当那东西没做过，改去写后面那件真做完的。\n" +
-      "2. 排除不算进展的：打算做、明天再看、延到之后、待验证、请假、值班、开会安排、报修杂务、闲聊、寒暄。它们在附件里出现过，也不进条目。\n" +
-      "3. 先按「能不能交给人看」筛一遍，留下产出物：会务、行政、生活类的一律不取（会议纪要、值班、请假、报修这类都不算产出物），无论它们是打算做还是已经做完。剩下的产出物有多件时，再判断它们是不是同一件事：同一件事的完成链可以合写成一条（比如修好之后上线，顺带把文档同步更新了）；同一件事里的支线小改动不写（比如顺手把某个超时告警调短）；互不相干的多件事不许合写，只取素材里最先出现的那一件，其余不写。\n" +
-      "4. 落笔时只写已经做完的动作：同一件事里做完的动作照写，还没做的下一步一律不写（明天再看、以后再说、待验证、明日验证这类都不写）。只有这件事除了「已经发版、验证还没做」之外没有任何完成证据时，才整件不写。\n" +
-      "5. 一件做完的事都没有，就只回一行：- 无进展；素材里只有过程证据、没有对同一件事的白话叫法，也算没有可写的事，同样只回这一行。\n" +
-      "\n" +
-      "输出是一条最多两行的待办：第一行以 - 开头（连字符后面跟一个空格），写清这是哪件事、哪个东西（场景或对象）——要让没参与这段对话的人也读得出在说哪个东西；第二行另起一行，写这件事做成了什么、对谁有用（结果或影响）。最多两行，不要三行；一行能说清就只写一行，不要为了凑两行把一句话拆开。整条连 - 和换行一起不超过 50 字（换行算 1 个字）。用完整词收尾，不要半句。不要把一件拆成多条。措辞用附件里的说法，不加附件里没有的细节。写清楚做的是哪个东西：即使素材里那一轮用的是笼统的说法，只要它对这件东西有更具体的叫法（比如「配置面板」），就照那个具体叫法写，别换成更笼统的词（比如只写「面板」）。但代码目录名、文件名、类名（ask-replace、client.js、.bt-xxx 这类）不算「说法」，别拿它顶替做了什么：这件事是替换，就写清换掉了什么、换成了什么；是清理，就写清删了什么，有东西原样保留也写出来。任务编号、版本代号、线路名（patrol-0946、v7、dialogs 线、11 号稿、stage3 这类）也一样不算「说法」：它们最多当附带标注，不能当这条待办的主语或唯一指认。这一条按形态判、不按清单判，别只盯着下面这几个例子：主语段里出现以「壳」「稿」「线」结尾的短内部称呼（字母或数字打头、指某个界面壳/某号稿/某条线的那种叫法），或主语本身就是版本、编号（v 加数字、单词加连字符加数字、stage 加数字），都算内部称呼，不能拿来指认这件东西。主语要写成「这东西是干什么的」：让人读得出它是界面、脚本、面板、名单、报表、侧边栏还是导出功能，而不是只读得出它在团队里的代号。素材里对同一件东西另有白话叫法（按它是哪一类东西、干什么用来叫），就用白话叫法，编号能省就省；素材里只有代号、看不出它是干什么的，就按它做的事写，别把代号当名字。过程证据（签字、验收、通过评审、效果图、截图、哈希、回归、收口、留证这类）同样不算「说法」：最多当附带标注，不能当这条待办的主语或唯一指认——要写的是被改的东西和它可见的变化（哪个东西、变成什么样）；把这些过程词剥掉后读不出「改了什么」的，这一条就不写。\n" +
-      "例子（错的不要学）：`- 验收通过，签字件已归档：相关改动已完成`——这条第一行以「验收」起头、写的是过程，读的人看不出改的是哪个东西。同一件事该写成：`- 搜索框提示改成随输入即时过滤，中文输入法不再丢字`。\n" +
-      "硬约束：第一行不许以验收、签字、通过、效果图、回归、收口这类词起头。50 字装不下时，先保「哪件事、做成了什么」，长名字能省就省。不要写「上一条」「本条」「最终交付」「无需再调用工具」这类在说自己的话。除这一条待办外不要输出别的内容。\n" +
-      "\n" +
-      "附件（仅这些素材，禁止追忆附件之外的更早内容）：\n" +
-      "```\n";
-      return "@" + name + " " + SUM_PROMPT_HEAD + lines.join("\n") + "\n```\n";
-    }
-    function sumSleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
-    async function onSummarize(menuNode) {
-      if (summarizeInFlight) return;
-      const isRoom = store.scopeKind === "room" && !!store.scope;
-      if (!isRoom) {
-        markSummarizeError("当前不是群聊房，无法总结本群进展");
-        return;
+    // A hand-written 50-character todo has no snapshot; keep the package light.
+    function buildPlainResumePackage(item, target, extra) {
+      const who = target && target.name ? "@" + target.name + " " : "";
+      const lines = [who + "【推进待办】" + String(item.text || "")];
+      const note = String(extra == null ? "" : extra).trim();
+      if (note) lines.push("补充：" + note);
+      lines.push("先核对群内最新上下文，然后接着推进这一条。");
+      return lines.join("\n");
+    }
+
+    const resumeTargetCache = new Map();
+
+    function resumePackageFor(item, extra) {
+      const context = store.contexts[String(item.id)] || null;
+      const target = resumeTargetCache.get(String(item.id)) || null;
+      return context
+        ? buildResumePackage(item, context, target, extra)
+        : buildPlainResumePackage(item, target, extra);
+    }
+
+    // Cross-room guard: a snapshot remembers the room it came from. Sending it
+    // into a different room would be a mis-delivery, so it is blocked outright.
+    function resumeRoomMismatch(item) {
+      const context = store.contexts[String(item.id)];
+      if (!context) return null;
+      const evidence = context.evidence || {};
+      const roomId = evidence.roomId || context.roomId || null;
+      if (roomId == null) return null;
+      if (String(roomId) === String(store.scope)) return null;
+      const cached = roomAdminCache.get(store.scope);
+      if (cached && (String(roomId) === String(cached.roomId) || String(roomId) === String(cached.sessionId))) {
+        return null;
       }
-      const sessionId = isRoom ? store.scope : (store.scope || "");
-      if (!sessionId) { markSummarizeError("总结失败：未定位到当前群会话"); return; }
-      const clickScope = store.scope;
-      const clickScopeKind = store.scopeKind;
-      summarizeInFlight = true;
-      applySummarizeVisualState();      const detail = { request: null, scope: store.scope, scopeKind: store.scopeKind, sessionId, at: Date.now() };
+      return String(roomId);
+    }
 
+    async function copyText(text) {
       try {
-        let baseIds = new Set();
-        let baseItems = null;
-        if (isRoom) {
-          baseItems = await readRoomChat(sessionId);
-          if (baseItems) baseIds = new Set(baseItems.map((it) => String(it.id)));
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
         }
-        const win = pickSummaryWindow(baseItems);
-        if (win.userTurns < SUMMARY_MIN_TURNS || shouldSkipSummary(win)) {
-          markSummarizeError(summaryGateMessage(win));
-          return;
-        }
-        const material = summaryMaterialLines(win.lines, clickScope);
-        const materialGrams = summaryGrams(material.join("\n"));
-        const meta = await readRoomMeta(sessionId);
-        if (!meta) { markSummarizeError("总结失败：取不到本群管理员（state 无 admin），未发送"); return; }
-        const request = buildSummaryRequest(meta.adminName, win.lines);
-        try { document.dispatchEvent(new CustomEvent("dsbot-todolist:summarize", { detail: { ...detail, request } })); } catch (_) {}
-        const ok = await postSummary(sessionId, request);
-        if (ok) closePlusMenuNatively(menuNode);
-        try { document.dispatchEvent(new CustomEvent("dsbot-todolist:summarize-sent", { detail: { ok, sessionId, at: Date.now() } })); } catch (_) {}
-        if (!ok) return;
-        const POLL_MS = 1000;
-        const STABLE_MS = 1200;
-        const DEADLINE_MS = SUM_REPLY_DEADLINE_MS;
-        const started = Date.now();
-        let body = null;
-        let runKey = "";
-        let candKey = "";
-        let candSince = 0;
-        let candText = "";
-        let candName = "";
-        while (Date.now() - started < DEADLINE_MS) {
-          await sumSleep(POLL_MS);
-          const items = await readRoomChat(sessionId);
-          if (!items) continue;          const fresh = items.filter((it) =>
-            !baseIds.has(String(it.id)) && isAdminBodyItem(it) &&
-            (!meta.adminId || it.botId === meta.adminId) &&
-            !/admin-passed|管理员未回复|\[PASS\]/i.test(String(it.text || "")));
-          if (fresh.length) {
-            const firstFresh = fresh[0];
-            const joined = String(firstFresh.text || "");
-            const key = joined.replace(/\s+/g, "");
-            const now = Date.now();
-            if (key !== candKey) { candKey = key; candSince = now; candText = joined; candName = firstFresh.name; }
-            else if (now - candSince >= STABLE_MS) {
-              body = { text: candText, name: candName };
-              runKey = String(firstFresh.id);              break;
-            }
-          } else {
-            candKey = ""; candSince = 0; candText = ""; candName = "";
-          }
-        }
-        if (!body) { markSummarizeError("总结失败：管理员在 180 秒内未回复"); return; }
+      } catch (_) {}
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        ta.remove();
+        return ok;
+      } catch (_) { return false; }
+    }
 
-        const texts = parseSummaryBody(body.text, materialGrams);
-        if (!texts.length) {
-          const reason = lastSummaryReject || "no-material-support";
-          if (reason === "no-progress-declared") {
-            showSummaryNotice("本群窗口内没有已完成的事项，本次不写入", "·");
-            store.lastOutcome = "no-progress";
-            try {
-              document.dispatchEvent(new CustomEvent("dsbot-todolist:summary-rejected", {
-                detail: { reason, sessionId, at: Date.now() },
-              }));
-            } catch (_) {}
-            return;
-          }
-          const msg = reason === "no-list-line"
-            ? "总结未写入：管理员回复里没有可解析的列表条目"
-            : reason === "too-short"
-              ? "总结未写入：管理员回复太短，没有可落库的完整事项"
-              : "总结未写入：管理员回复里的内容与本群窗口素材零重合，已被判据拦下";
-          markSummarizeError(msg);
-          store.lastOutcome = reason;
-          try {
-            document.dispatchEvent(new CustomEvent("dsbot-todolist:summary-rejected", {
-              detail: { reason, sessionId, at: Date.now() },
-            }));
-          } catch (_) {}
-          return;
-        }
-        store.lastOutcome = "added";
-        if (store.scope !== clickScope || store.scopeKind !== clickScopeKind) {
-          markSummarizeError("已切换到别的房，本条总结未写入");
-          return;
-        }
-        const rawBody = String(body.text || "");
-        const squeezed = rawBody.replace(/\s+/g, "");
-        const mdStripped = rawBody.replace(LIST_LEAD_STRIP_RE, "").replace(/\s+/g, "");
-        const needles = [];
-        const c1 = squeezed.slice(0, SUM_ANCHOR_NEEDLE_LEN);
-        if (c1) needles.push(c1);
-        const c2 = mdStripped.slice(0, SUM_ANCHOR_NEEDLE_LEN);
-        if (c2 && c2 !== c1) needles.push(c2);
-        const beforeIds = new Set(store.items.map((x) => String(x.id)));
-        const saved = await mutateAndSave(makeSummaryItems(texts, body.name, needles, runKey, clickScope));
-        if (saved) {
-          const addedIds = store.items.filter((x) => !beforeIds.has(String(x.id))).map((x) => x.id);
-          const addedSkipped = texts.length - addedIds.length;
-          expandPanelToFirstAdded(addedIds);
-          if (addedSkipped > 0) {
-            showSummaryNotice("条目已存在，跳过 " + addedSkipped + " 条重复项", "·");
-            try { document.dispatchEvent(new CustomEvent("dsbot-todolist:summary-dedup-notice", { detail: { skipped: addedSkipped } })); } catch (_) {}
-          }
-        }
-      } finally {
-        summarizeInFlight = false;
-        applySummarizeVisualState();      }
-    }
-    const SUMMARIZE_DISABLED = false;
-    function injectAnchorMenuItems() {
-      if (stopped || typeof document === "undefined") return;
-      if (SUMMARIZE_DISABLED) return;      const menus = document.querySelectorAll(".bt-plus-menu");
-      for (const menu of menus) {
-        if (menu.hasAttribute("data-leaving")) continue;
-        const existed = menu.querySelector("[" + MENU_ITEM_ATTR + "]");
-        if (existed) { applySummarizeVisualState(); continue; }        const item = document.createElement("button");
-        item.setAttribute("type", "button");
-        item.setAttribute("role", "menuitem");
-        item.setAttribute(MENU_ITEM_ATTR, "");
-        item.__dtFibre = FIBRE;
-        item.appendChild(lineIcon(SUMMARY_ICON_PATHS, 15));
-        const label = document.createElement("span");
-        label.className = "bt-menu-label";
-        label.textContent = SUM_IDLE_LABEL;
-        item.appendChild(label);
-        item.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (summarizeInFlight) return;          onSummarize(menu);
-        });
-        menu.appendChild(item);
-        applySummarizeVisualState();      }
-    }
+    // ---- jump to source --------------------------------------------------
+
     function findTurnNodeByText(text) {
       const needle = String(text || "").replace(/\s+/g, "").trim();
       if (!needle) return null;
@@ -1371,6 +1279,274 @@ window.__ModuleLoader__.load({
       }
       return { node: null, turn: null };
     }
+    // Server-persisted anchors are tried first, then the todo text itself.
+    function jumpToItemSource(item) {
+      const context = store.contexts[String(item.id)] || null;
+      const needles = context && context.meta && Array.isArray(context.meta.anchorNeedles)
+        ? context.meta.anchorNeedles
+        : [];
+      for (const needle of needles) {
+        const hit = scrollToAnchor(needle);
+        if (hit.turn != null) return hit;
+      }
+      return scrollToAnchor(item.text);
+    }
+
+    // Dispatch Escape on the menu itself so other host escape layers remain open.
+    function closePlusMenuNatively(menuNode) {
+      const menu = menuNode && menuNode.isConnected ? menuNode : document.querySelector(".bt-plus-menu:not([data-leaving])");
+      if (!menu) return;
+      try { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); }
+      catch (_) {}
+    }
+
+    function captureOutcomeMessage(data) {
+      const status = String((data && data.status) || "");
+      if (status === "added") return "已记入 1 条待办";
+      if (status === "skipped") return (data && data.reason) || "这一窗口已经记录过，本次未重复写入";
+      if (status === "no-progress") return (data && data.reason) || "本群窗口内没有可记录的进展";
+      if (status === "rejected") return "未记入：" + ((data && data.reason) || "抽取结果未通过校验");
+      return "本次未写入待办";
+    }
+
+    const resumeOpenIds = new Set();
+
+    function clearPanelFeedback() {
+      if (panelFeedback && panelFeedback.timer) clearTimeout(panelFeedback.timer);
+      panelFeedback = null;
+      if (typeof renderBanner === "function") renderBanner();
+    }
+    function setPanelFeedback(tone, text, opts) {
+      if (panelFeedback && panelFeedback.timer) clearTimeout(panelFeedback.timer);
+      const o = opts || {};
+      panelFeedback = {
+        tone,
+        text: String(text || ""),
+        retry: !!o.retry,
+        timer: null,
+      };
+      if (o.autoHideMs && o.autoHideMs > 0) {
+        panelFeedback.timer = setTimeout(() => {
+          panelFeedback = null;
+          if (!stopped && typeof renderBanner === "function") renderBanner();
+        }, o.autoHideMs);
+      }
+      if (typeof renderBanner === "function") renderBanner();
+    }
+    function markJustAdded(id) {
+      if (justAddedTimer !== null) clearTimeout(justAddedTimer);
+      justAddedId = String(id || "");
+      justAddedTimer = setTimeout(() => {
+        justAddedTimer = null;
+        justAddedId = "";
+        if (panel) {
+          for (const el of panel.querySelectorAll(".tdl-row-wrap[data-just-added]")) {
+            el.removeAttribute("data-just-added");
+          }
+        }
+      }, 2400);
+    }
+
+    function stopCaptureTimer() {
+      if (captureJob.timer !== null) {
+        clearInterval(captureJob.timer);
+        captureJob.timer = null;
+      }
+    }
+
+    // One click, at most one todo, no message sent into the room.
+    async function onCapture(menuNode) {
+      if (captureJob.scope) return;
+      if (!scopeIsRoom()) {
+        if (open) setPanelFeedback("error", "当前不是群聊房，无法记入待办");
+        else markActionError("当前不是群聊房，无法记入待办");
+        applyCaptureVisualState();
+        return;
+      }
+      const clickScope = store.scope;
+      const clickEpoch = epoch;
+      clearPanelFeedback();
+      captureJob.scope = clickScope;
+      captureJob.startedAt = Date.now();
+      stopCaptureTimer();
+      captureJob.timer = setInterval(() => {
+        if (stopped || !captureJob.scope) { stopCaptureTimer(); return; }
+        applyCaptureVisualState();
+      }, 1000);
+      applyCaptureVisualState();
+      const detail = { scope: clickScope, at: captureJob.startedAt };
+      try {
+        document.dispatchEvent(new CustomEvent("dsbot-todolist:capture-start", { detail }));
+      } catch (_) {}
+      try {
+        const data = await postCapture(clickScope, false);
+        if (stopped || clickEpoch !== epoch || store.scope !== clickScope) {
+          // The user switched rooms while the host was reading; the write still
+          // belongs to the room that was clicked, so only the UI is skipped.
+          return;
+        }
+        adoptState(data);
+        store.lastOutcome = String(data.status || "");
+        if (data.status === "added" && data.addedItem) {
+          markJustAdded(data.addedItem.id);
+          render();
+          expandPanelToFirstAdded([data.addedItem.id]);
+          setPanelFeedback("ok", captureOutcomeMessage(data), { autoHideMs: 4000 });
+          if (!open) showNotice(captureOutcomeMessage(data), "✓");
+        } else if (data.status === "no-progress" || data.status === "skipped") {
+          render();
+          const msg = captureOutcomeMessage(data);
+          if (open) setPanelFeedback("info", msg, { autoHideMs: 5000 });
+          else showNotice(msg, "○");
+        } else {
+          render();
+          const msg = captureOutcomeMessage(data);
+          if (open) setPanelFeedback("error", msg, { retry: true });
+          else markActionError(msg);
+        }
+        try {
+          document.dispatchEvent(new CustomEvent("dsbot-todolist:capture-done", {
+            detail: { ...detail, status: data.status, added: data.status === "added" },
+          }));
+        } catch (_) {}
+        if (data.status === "added" || data.status === "skipped" || data.status === "no-progress") {
+          closePlusMenuNatively(menuNode);
+        }
+      } catch (e) {
+        if (!stopped && clickEpoch === epoch && store.scope === clickScope) {
+          const msg = e && e.message ? e.message : "记入待办失败";
+          if (open) setPanelFeedback("error", msg, { retry: true });
+          else markActionError(msg);
+        }
+        try {
+          document.dispatchEvent(new CustomEvent("dsbot-todolist:capture-done", {
+            detail: { ...detail, status: "error", added: false },
+          }));
+        } catch (_) {}
+      } finally {
+        stopCaptureTimer();
+        captureJob.scope = "";
+        captureJob.startedAt = 0;
+        applyCaptureVisualState();
+      }
+    }
+
+    const CAPTURE_DISABLED = false;
+    function injectAnchorMenuItems() {
+      if (stopped || typeof document === "undefined") return;
+      if (CAPTURE_DISABLED) return;
+      const menus = document.querySelectorAll(".bt-plus-menu");
+      for (const menu of menus) {
+        if (menu.hasAttribute("data-leaving")) continue;
+        const existed = menu.querySelector("[" + MENU_ITEM_ATTR + "]");
+        if (existed) { applyCaptureVisualState(); continue; }
+        const item = document.createElement("button");
+        item.setAttribute("type", "button");
+        item.setAttribute("role", "menuitem");
+        item.setAttribute(MENU_ITEM_ATTR, "");
+        item.setAttribute("title", CAPTURE_TOOLTIP);
+        item.__dtFibre = FIBRE;
+        const iconSlot = document.createElement("span");
+        iconSlot.className = "tdl-menu-ico";
+        iconSlot.appendChild(lineIcon(CAPTURE_ICON_PATHS, 15));
+        item.appendChild(iconSlot);
+        const label = document.createElement("span");
+        label.className = "bt-menu-label";
+        label.textContent = CAPTURE_IDLE_LABEL;
+        item.appendChild(label);
+        item.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (captureJob.scope) return;
+          onCapture(menu);
+        });
+        menu.appendChild(item);
+        applyCaptureVisualState();
+      }
+    }
+
+    // ---- resume hand-off -------------------------------------------------
+
+    const RESUME_TARGET_HINT = "正在识别发送对象…";
+
+    async function ensureResumeTarget(item) {
+      const key = String(item.id);
+      const cached = resumeTargetCache.get(key);
+      if (cached) return cached;
+      const target = await resolveHandoffTarget(store.scope, store.scopeKind);
+      if (target) resumeTargetCache.set(key, target);
+      return target;
+    }
+
+    // Send one resume package, then record the hand-off. Never marks the todo
+    // done: only the user knows whether the work actually finished.
+    async function sendResume(item, extra, ui) {
+      const key = String(item.id);
+      if (resumingIds.has(key)) return false;
+      const ctx = captureCtx();
+      const reportErr = (msg) => {
+        if (open) setPanelFeedback("error", msg);
+        else markActionError(msg);
+      };
+      const mismatch = resumeRoomMismatch(item);
+      if (mismatch) {
+        reportErr("这条待办来自另一个会话（" + mismatch + "），为避免错发已阻断");
+        return false;
+      }
+      if (!scopeIsRoom()) {
+        reportErr("请切到具体群聊后再恢复推进");
+        return false;
+      }
+      const target = await ensureResumeTarget(item);
+      if (!target) {
+        reportErr("取不到本群管理员，未发送恢复推进");
+        return false;
+      }
+      if (!ctxLive(ctx)) return false;
+      resumingIds.add(key);
+      render();
+      const requestId = "tdl-resume-" + key + "-" + nonce();
+      try {
+        const text = resumePackageFor(item, extra);
+        await botSend(ctx.scope, text, requestId);
+        if (ctxLive(ctx)) {
+          postResumeMark(ctx.scope, key, requestId);
+          showNotice("已向 @" + target.name + " 发送恢复推进", "✓");
+        }
+        closePanel(false);
+        return true;
+      } catch (e) {
+        if (ctxLive(ctx)) reportErr(e && e.message ? e.message : "恢复推进发送失败");
+        return false;
+      } finally {
+        resumingIds.delete(key);
+        if (!stopped) render();
+      }
+    }
+
+    // A plain todo has no snapshot; the [▶] stays available but weak.
+    function hasSnapshot(item) {
+      return !!store.contexts[String(item.id)];
+    }
+    function canResume(item) {
+      return !item.done && store.scopeState === "ready" && store.scopeKind !== "global" && !!store.scope;
+    }
+    function resumeTooltip(item) {
+      const context = store.contexts[String(item.id)];
+      const next = context && context.nextAction ? String(context.nextAction) : "";
+      if (!canResume(item)) return "请切到具体会话后再恢复推进";
+      if (next) return "恢复推进 · 下一步：" + next;
+      return hasSnapshot(item) ? "恢复推进" : "恢复推进（手写待办，无快照）";
+    }
+    function badgeFor(item) {
+      const context = store.contexts[String(item.id)];
+      if (!context) return { text: "", kind: "", aria: "" };
+      const kind = String((context.meta && context.meta.kind) || "");
+      if (kind === "pending_decision") return { text: "◆ 待拍板", kind, aria: "待拍板" };
+      if (kind === "in_progress") return { text: "▸ 断点", kind, aria: "进行中断点" };
+      if (kind === "completed") return { text: "✓ 已闭环", kind, aria: "已闭环" };
+      return { text: "◇ 快照", kind: kind || "snapshot", aria: "含上下文快照" };
+    }
 
     function ensureBtn() {
       if (btn) return btn;
@@ -1383,6 +1559,8 @@ window.__ModuleLoader__.load({
       btn.setAttribute("aria-expanded", "false");
       btn.__dtFibre = FIBRE;
       btn.appendChild(checklistSvg());
+      const entrySpin = makeSpinner("bt-mem-spin tdl-entry-spin");
+      btn.appendChild(entrySpin);
       const btnCount = document.createElement("span");
       btnCount.className = "tdl-count";
       btn.appendChild(btnCount);
@@ -1399,19 +1577,44 @@ window.__ModuleLoader__.load({
       resetRowCache();
       panel = document.createElement("div");
       panel.setAttribute(PANEL_ATTR, "");
-      panel.id = PANEL_ID;      panel.classList.add("bt-menu");
+      panel.id = PANEL_ID;
+      panel.classList.add("bt-menu");
       panel.setAttribute("role", "dialog");
       panel.setAttribute("aria-label", "待办清单");
       panel.__dtFibre = FIBRE;
       panel.hidden = true;
 
       const head = document.createElement("div");
-      head.className = "bt-menu-sub-head";
+      head.className = "bt-menu-sub-head tdl-head";
       const title = document.createElement("span");
       title.textContent = "待办";
       const scopeLabel = document.createElement("span");
       scopeLabel.className = "tdl-scope";
-      head.append(title, scopeLabel);
+      const headCapture = document.createElement("button");
+      headCapture.type = "button";
+      headCapture.className = "tdl-head-capture";
+      headCapture.setAttribute("title", CAPTURE_TOOLTIP);
+      headCapture.hidden = true;
+      const headCapIco = document.createElement("span");
+      headCapIco.className = "tdl-head-capture-ico";
+      headCapIco.appendChild(lineIcon(CAPTURE_ICON_PATHS, 13));
+      const headCapLbl = document.createElement("span");
+      headCapLbl.className = "tdl-head-capture-label";
+      headCapLbl.textContent = CAPTURE_IDLE_LABEL;
+      headCapture.append(headCapIco, headCapLbl);
+      headCapture.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (captureJob.scope) return;
+        onCapture(null);
+      });
+      head.append(title, scopeLabel, headCapture);
+
+      const banner = document.createElement("div");
+      banner.className = "tdl-banner";
+      banner.setAttribute("role", "status");
+      banner.setAttribute("aria-live", "polite");
+      banner.hidden = true;
 
       const err = document.createElement("div");
       err.className = "bt-note bt-danger tdl-error";
@@ -1453,7 +1656,8 @@ window.__ModuleLoader__.load({
         resetInput();
         mutateAndSave(mut).then((ok) => {
           if (!ok) {
-            store.draft = backup;            if (!open) return;
+            store.draft = backup;
+            if (!open) return;
             input.value = backup;
             autoGrow(input);
             hint.textContent = [...backup].length + "/" + MAX_TEXT;
@@ -1485,8 +1689,16 @@ window.__ModuleLoader__.load({
       undoBtn.addEventListener("click", () => {
         if (!undoItem || !undoCtx || !ctxLive(undoCtx)) { clearUndo(); return; }
         const target = undoItem;
+        const savedContext = undoContext;
         clearUndo();
-        mutateAndSave(restoreItem(target));
+        mutateAndSave(restoreItem(target)).then((ok) => {
+          // The server cascades snapshots away with the row; keep the copy for
+          // this session so the row still shows its state until the next load.
+          if (ok && savedContext) {
+            store.contexts[String(target.id)] = savedContext;
+            render();
+          }
+        });
       });
       undo.append(undoMsg, undoBtn);
 
@@ -1497,9 +1709,82 @@ window.__ModuleLoader__.load({
       status.setAttribute("data-visible", "false");
       panelStatus = status;
 
-      panel.append(head, err, undo, composer, status, list);
+      panel.append(head, banner, err, undo, composer, status, list);
       (document.body || document.documentElement).appendChild(panel);
+      applyCaptureVisualState();
       return panel;
+    }
+
+    function renderBanner() {
+      if (!panel) return;
+      const banner = panel.querySelector(".tdl-banner");
+      if (!banner) return;
+      const busyHere = isCapturingScope(store.scope);
+      if (busyHere) {
+        banner.hidden = false;
+        banner.setAttribute("data-tone", "busy");
+        banner.setAttribute("role", "status");
+        const text = captureBannerText();
+        const existingText = banner.querySelector(".tdl-banner-text");
+        if (banner.dataset.mode === "busy" && existingText) {
+          if (existingText.textContent !== text) existingText.textContent = text;
+          return;
+        }
+        banner.dataset.mode = "busy";
+        banner.textContent = "";
+        const ico = document.createElement("span");
+        ico.className = "tdl-banner-ico";
+        ico.appendChild(makeSpinner("bt-model-spin"));
+        const msg = document.createElement("span");
+        msg.className = "tdl-banner-text bt-shimmer";
+        msg.textContent = text;
+        banner.append(ico, msg);
+        return;
+      }
+      if (panelFeedback && panelFeedback.text) {
+        const fb = panelFeedback;
+        const sig = fb.tone + "|" + fb.text + "|" + (fb.retry ? "1" : "0");
+        banner.hidden = false;
+        banner.setAttribute("data-tone", fb.tone);
+        banner.setAttribute("role", fb.tone === "error" ? "alert" : "status");
+        if (banner.dataset.mode === sig) return;
+        banner.dataset.mode = sig;
+        banner.textContent = "";
+        const ico = document.createElement("span");
+        ico.className = "tdl-banner-ico";
+        ico.setAttribute("aria-hidden", "true");
+        ico.textContent = fb.tone === "ok" ? "✓" : (fb.tone === "error" ? "!" : "○");
+        const msg = document.createElement("span");
+        msg.className = "tdl-banner-text";
+        msg.textContent = fb.text;
+        banner.append(ico, msg);
+        if (fb.retry && store.scopeKind === "room") {
+          const retryBtn = document.createElement("button");
+          retryBtn.type = "button";
+          retryBtn.className = "tdl-banner-btn";
+          retryBtn.textContent = "重试";
+          retryBtn.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onCapture(null);
+          });
+          banner.appendChild(retryBtn);
+        }
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "tdl-banner-x";
+        closeBtn.setAttribute("aria-label", "关闭提示");
+        closeBtn.textContent = "×";
+        closeBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          clearPanelFeedback();
+        });
+        banner.appendChild(closeBtn);
+        return;
+      }
+      banner.dataset.mode = "";
+      banner.hidden = true;
     }
 
     function headEl() {
@@ -1516,7 +1801,8 @@ window.__ModuleLoader__.load({
       const head = headEl();
       if (!head) return;
       if (getComputedStyle(head).position === "static") head.style.position = "relative";
-      head.appendChild(btn);      btn.style.removeProperty("left");
+      head.appendChild(btn);
+      btn.style.removeProperty("left");
       btn.style.removeProperty("top");
     }
 
@@ -1592,6 +1878,15 @@ window.__ModuleLoader__.load({
       return built.wrap;
     }
 
+    function shortStamp(iso) {
+      try {
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return "";
+        const pad = (n) => String(n).padStart(2, "0");
+        return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+      } catch (_) { return ""; }
+    }
+
     function buildRow(item) {
       const wrap = document.createElement("div");
       wrap.className = "tdl-row-wrap";
@@ -1613,24 +1908,15 @@ window.__ModuleLoader__.load({
       });
       checkWrap.appendChild(check);
 
-      const srcStr = String(item.source || "");
-      const isSummary = /^summary:/.test(srcStr);
-      let summaryBotName = "";
-      let summaryWhen = "";
-      let summaryMark = null;
-      if (isSummary) {
-        const hash = srcStr.indexOf("#");
-        summaryBotName = srcStr.slice("summary:".length, hash === -1 ? undefined : hash) || "管理员";
-        try {
-          const when = new Date(item.createdAt);
-          if (!isNaN(when.getTime())) summaryWhen = when.toLocaleString("zh-CN", { hour12: false });
-        } catch (_) {}
-        summaryMark = document.createElement("span");
-        summaryMark.className = "tdl-summary-mark";
-        summaryMark.setAttribute("data-dt-summary-mark", "");
-        summaryMark.setAttribute("title", "由 " + summaryBotName + " 总结生成 · 来源：" + summaryWhen);
-        summaryMark.textContent = "总结";
-      }
+      // Left of the title, right of the checkbox: a stable spot that cannot be
+      // hit while ticking the checkbox.
+      const resumeBtn = document.createElement("button");
+      resumeBtn.className = "bt-icon-btn tdl-resume";
+      resumeBtn.setAttribute("type", "button");
+      const resumeIco = document.createElement("span");
+      resumeIco.className = "tdl-resume-ico";
+      resumeIco.appendChild(lineIcon(PLAY_PATHS, 14, "0 0 24 24", "2"));
+      resumeBtn.appendChild(resumeIco);
 
       const label = document.createElement("div");
       label.className = "tdl-row-label" + (item.done ? " tdl-done" : "");
@@ -1660,6 +1946,9 @@ window.__ModuleLoader__.load({
         });
       };
 
+      const badge = document.createElement("span");
+      badge.className = "tdl-badge";
+
       const del = document.createElement("button");
       del.className = "bt-icon-btn tdl-del";
       del.setAttribute("type", "button");
@@ -1670,13 +1959,16 @@ window.__ModuleLoader__.load({
         editing.delete(item.id);
         const ctx = captureCtx();
         const deleted = { ...cur };
+        const savedContext = store.contexts[String(item.id)] || null;
         mutateAndSave(delItem(item.id)).then((ok) => {
-          if (ok && ctxLive(ctx)) showUndo(ctx, deleted);
+          if (!ok) return;
+          delete store.contexts[String(item.id)];
+          if (ctxLive(ctx)) showUndo(ctx, deleted, savedContext);
+          render();
         });
       });
 
-      row.append(checkWrap, label, del);
-      if (summaryMark) row.insertBefore(summaryMark, del);
+      row.append(checkWrap, resumeBtn, label, badge, del);
 
       const rowId = "tdl-exp-row-" + String(item.id);
       const bodyId = "tdl-exp-body-" + String(item.id);
@@ -1684,7 +1976,7 @@ window.__ModuleLoader__.load({
       expandRow.className = "tdl-expand-row";
       expandRow.id = rowId;
       expandRow.dataset.closed = "true";
-      expandRow.setAttribute(ANCHOR_ENTRY_ATTR, "");      if (isSummary) expandRow.setAttribute("data-dt-summary-anchor", "");
+      expandRow.setAttribute(ANCHOR_ENTRY_ATTR, "");
 
       const expandBody = document.createElement("div");
       expandBody.className = "tdl-expand-body";
@@ -1695,7 +1987,14 @@ window.__ModuleLoader__.load({
       let bodyBuilt = false;
       let jumpBtn = null;
       let expandText = null;
+      let resumeBar = null;
+      let resumeTargetEl = null;
+      let resumeNote = null;
+      let resumeSend = null;
+      let resumeCopy = null;
+      let ctxCard = null;
       let renderMeta = () => {};
+      let renderCtx = () => {};
 
       let createdText = "";
       try {
@@ -1716,6 +2015,60 @@ window.__ModuleLoader__.load({
         };
         try { requestAnimationFrame(write); } catch (_) { write(); }
       };
+
+      const ctxLine = (key, value) => {
+        if (!value) return null;
+        const p = document.createElement("p");
+        p.className = "tdl-ctx-line";
+        const k = document.createElement("span");
+        k.className = "tdl-ctx-key";
+        k.textContent = key;
+        const v = document.createElement("span");
+        v.className = "tdl-ctx-val";
+        v.textContent = String(value);
+        p.append(k, v);
+        return p;
+      };
+
+      // Snapshot card: progress, blocker, next step, artifacts, provenance.
+      const buildCtxCard = () => {
+        const context = store.contexts[String(item.id)];
+        if (!context) { ctxCard.hidden = true; return; }
+        ctxCard.hidden = false;
+        ctxCard.textContent = "";
+        const rows = [
+          ctxLine("进度 ", context.currentState),
+          ctxLine("卡点 ", context.blocker),
+          ctxLine("下一步 ", context.nextAction),
+        ];
+        for (const node of rows) if (node) ctxCard.appendChild(node);
+        const artifacts = Array.isArray(context.artifacts) ? context.artifacts.slice(0, 4) : [];
+        if (artifacts.length) {
+          const chips = document.createElement("div");
+          chips.className = "tdl-ctx-chips";
+          for (const artifact of artifacts) {
+            const chip = document.createElement("span");
+            chip.className = "tdl-ctx-chip";
+            chip.textContent = String(artifact);
+            chip.setAttribute("title", String(artifact));
+            chips.appendChild(chip);
+          }
+          ctxCard.appendChild(chips);
+        }
+        const meta = context.meta || {};
+        const parts = [];
+        const savedAt = shortStamp(context.capturedAt || item.createdAt);
+        if (savedAt) parts.push("存自 " + savedAt);
+        if (Number.isFinite(meta.sourceTurn) && meta.sourceTurn > 0) parts.push("第 " + meta.sourceTurn + " 轮");
+        if (Number(meta.resumeCount) > 0) parts.push("已推进 " + meta.resumeCount + " 次");
+        if (parts.length) {
+          const foot = document.createElement("p");
+          foot.className = "tdl-ctx-foot";
+          foot.textContent = parts.join(" · ");
+          ctxCard.appendChild(foot);
+        }
+      };
+
       const ensureBody = () => {
         if (bodyBuilt) return;
         bodyBuilt = true;
@@ -1723,8 +2076,34 @@ window.__ModuleLoader__.load({
         jumpBtn = document.createElement("button");
         jumpBtn.className = "bt-icon-btn tdl-expand-jump";
         jumpBtn.setAttribute("type", "button");
-        jumpBtn.setAttribute("aria-label", isSummary ? "跳到总结原文" : "跳到来源轮次");
+        jumpBtn.setAttribute("aria-label", "跳到来源轮次");
         jumpBtn.appendChild(lineIcon(JUMP_ROUTE_PATHS, 16, "0 0 24 24", "2"));
+
+        resumeBar = document.createElement("div");
+        resumeBar.className = "tdl-resume-bar";
+        resumeTargetEl = document.createElement("span");
+        resumeTargetEl.className = "tdl-resume-target";
+        resumeTargetEl.textContent = RESUME_TARGET_HINT;
+        resumeNote = document.createElement("input");
+        resumeNote.type = "text";
+        resumeNote.className = "bt-input tdl-resume-note";
+        resumeNote.setAttribute("placeholder", "补充一句…");
+        resumeNote.setAttribute("aria-label", "恢复推进补充说明");
+        resumeCopy = document.createElement("button");
+        resumeCopy.type = "button";
+        resumeCopy.className = "tdl-resume-copy";
+        resumeCopy.textContent = "复制包";
+        resumeCopy.setAttribute("aria-label", "复制恢复推进包");
+        resumeSend = document.createElement("button");
+        resumeSend.type = "button";
+        resumeSend.className = "tdl-resume-send";
+        resumeSend.textContent = "发送";
+        resumeSend.setAttribute("aria-label", "发送恢复推进");
+        resumeBar.append(resumeTargetEl, resumeNote, resumeCopy, resumeSend);
+
+        ctxCard = document.createElement("div");
+        ctxCard.className = "tdl-ctx-card";
+        ctxCard.hidden = true;
 
         expandText = document.createElement("textarea");
         expandText.className = "tdl-expand-text";
@@ -1740,39 +2119,90 @@ window.__ModuleLoader__.load({
         renderMeta = () => {
           const turn = expandRow.getAttribute(ANCHOR_TURN_ATTR);
           const parts = [];
-          if (createdText && !isSummary) parts.push("创建于 " + createdText);
-          if (turn) parts.push((isSummary ? "总结原文：第 " : "来源：第 ") + turn + " 轮");
+          if (createdText) parts.push("创建于 " + createdText);
+          if (turn) parts.push("来源：第 " + turn + " 轮");
           expandMeta.textContent = parts.join(" · ");
           expandMeta.hidden = parts.length === 0;
         };
         renderMeta();
 
-        let summarySource = null;
-        if (isSummary) {
-          summarySource = document.createElement("p");
-          summarySource.className = "tdl-expand-source";
-          summarySource.setAttribute("data-dt-summary-source", "");
-          summarySource.textContent =
-            "由 " + summaryBotName + " 总结生成" + (summaryWhen ? " · " + summaryWhen : "");
-        }
+        renderCtx = () => { buildCtxCard(); };
+
+        let targetState = "idle";
+        const setTargetDisplay = (state, text) => {
+          if (!resumeTargetEl) return;
+          targetState = state;
+          resumeTargetEl.dataset.state = state;
+          resumeTargetEl.textContent = "";
+          if (state === "loading") {
+            resumeTargetEl.append(makeSpinner("bt-loading-spin"), document.createTextNode(text));
+          } else {
+            resumeTargetEl.textContent = text;
+          }
+          resumeTargetEl.setAttribute("title", text);
+          if (resumeSend) {
+            const busy = resumingIds.has(String(cur.id));
+            resumeSend.disabled = busy || state === "error";
+          }
+        };
+        const refreshTarget = () => {
+          if (!resumeTargetEl) return;
+          const cached = resumeTargetCache.get(String(item.id));
+          if (cached) {
+            setTargetDisplay("ready", "发给 @" + cached.name);
+            return;
+          }
+          setTargetDisplay("loading", RESUME_TARGET_HINT);
+          ensureResumeTarget(cur).then((target) => {
+            if (!resumeTargetEl) return;
+            if (target) setTargetDisplay("ready", "发给 @" + target.name);
+            else setTargetDisplay("error", "! 未识别到发送对象");
+          }).catch(() => {
+            if (resumeTargetEl) setTargetDisplay("error", "! 读取发送对象失败");
+          });
+        };
+
+        const doSend = (extra) => {
+          if (!resumeSend || targetState === "error") return;
+          resumeSend.disabled = true;
+          sendResume(cur, extra, null).finally(() => {
+            if (resumeSend) resumeSend.disabled = targetState === "error";
+          });
+        };
+
+        resumeSend.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          doSend(resumeNote ? resumeNote.value : "");
+        });
+        resumeNote.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            doSend(resumeNote.value);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setExpanded(false);
+          }
+        });
+        resumeCopy.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const text = resumePackageFor(cur, resumeNote ? resumeNote.value : "");
+          copyText(text).then((ok) => {
+            announce(ok ? "恢复推进包已复制" : "复制失败，请手动选择", true);
+          });
+        });
 
         jumpBtn.addEventListener("click", (e) => {
           e.preventDefault();
           e.stopPropagation();
-          const needles = SUMMARY_ANCHOR_NEEDLES.get(item.id) || readSummaryNeedle(item.id, store.scope) || null;
-          let hit = null;
-          if (isSummary && needles && needles.length) {
-            for (const needle of needles) {
-              hit = scrollToAnchor(needle);
-              if (hit && hit.turn != null) break;
-            }
-          } else {
-            hit = scrollToAnchor(cur.text);
-          }
+          const hit = jumpToItemSource(cur);
           if (hit && hit.turn != null) {
             expandRow.setAttribute(ANCHOR_TURN_ATTR, String(hit.turn));
             expandRow.removeAttribute(ANCHOR_MISS_ATTR);
-            showSummaryNotice(isSummary ? "已跳到总结原文" : "已跳到第 " + hit.turn + " 轮");
+            showNotice("已跳到第 " + hit.turn + " 轮");
             closePanel(false);
             const landed = hit.node && typeof hit.node.focus === "function" ? hit.node : null;
             if (landed) {
@@ -1781,17 +2211,20 @@ window.__ModuleLoader__.load({
                 landed.focus({ preventScroll: true });
               } catch (_) {}
             }
-            renderMeta();          } else {
+            renderMeta();
+          } else {
             expandRow.setAttribute(ANCHOR_MISS_ATTR, "");
             expandRow.removeAttribute(ANCHOR_TURN_ATTR);
-            announce("未找到来源轮次，可稍后重试", true);            renderMeta();
+            announce("未找到来源轮次，可稍后重试", true);
+            renderMeta();
           }
         });
 
         expandText.addEventListener("input", () => {
           editing.set(item.id, expandText.value);
           setLabelText(expandText.value);
-          fitExpandText(expandText);        });
+          fitExpandText(expandText);
+        });
         expandText.addEventListener("change", commit);
         expandText.addEventListener("keydown", (e) => {
           if (e.key === "Enter" && !e.shiftKey) {
@@ -1801,11 +2234,12 @@ window.__ModuleLoader__.load({
           }
         });
 
-        if (summarySource) expandBody.append(expandText, summarySource, expandMeta);
-        else expandBody.append(expandText, expandMeta);
+        expandBody.append(resumeBar, ctxCard, expandText, expandMeta);
         expandRow.insertBefore(jumpBtn, expandBody);
         jumpBtn.setAttribute("inert", "");
         expandBody.setAttribute("inert", "");
+        refreshTarget();
+        renderCtx();
       };
 
       let expanded = expandedRows.has(item.id);
@@ -1847,11 +2281,96 @@ window.__ModuleLoader__.load({
         setExpanded(!expanded);
       });
 
+      // Click opens the one-row confirmation and focuses its note input; Shift+Click sends right away.
+      resumeBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (cur.done || !canResume(cur)) return;
+        const key = String(cur.id);
+        if (e.shiftKey) {
+          resumeOpenIds.add(key);
+          if (!expanded) setExpanded(true);
+          syncResume();
+          sendResume(cur, resumeNote ? resumeNote.value : "", null);
+          return;
+        }
+        if (expanded && resumeOpenIds.has(key)) {
+          resumeOpenIds.delete(key);
+          setExpanded(false);
+          return;
+        }
+        resumeOpenIds.add(key);
+        if (!expanded) setExpanded(true);
+        syncResume();
+        if (resumeNote) { try { resumeNote.focus(); } catch (_) {} }
+      });
+
       if (store.scopeState !== "ready") {
         check.disabled = true;
         del.disabled = true;
       }
       wrap.append(row, expandRow);
+
+      const syncResume = () => {
+        const badgeInfo = badgeFor(cur);
+        if (badge.textContent !== badgeInfo.text) badge.textContent = badgeInfo.text;
+        if (badge.getAttribute("aria-label") !== (badgeInfo.aria || "")) {
+          if (badgeInfo.aria) badge.setAttribute("aria-label", badgeInfo.aria);
+          else badge.removeAttribute("aria-label");
+        }
+        if (badge.getAttribute("data-kind") !== badgeInfo.kind) {
+          if (badgeInfo.kind) badge.setAttribute("data-kind", badgeInfo.kind);
+          else badge.removeAttribute("data-kind");
+        }
+        badge.hidden = !badgeInfo.text;
+        const isJustAdded = justAddedId && String(cur.id) === justAddedId;
+        if (isJustAdded && !wrap.hasAttribute("data-just-added")) wrap.setAttribute("data-just-added", "");
+        else if (!isJustAdded && wrap.hasAttribute("data-just-added")) wrap.removeAttribute("data-just-added");
+        // Completed rows hide [▶] entirely; unchecking brings it back.
+        const showResume = !cur.done;
+        resumeBtn.hidden = !showResume;
+        const plain = !hasSnapshot(cur);
+        if (plain) resumeBtn.setAttribute("data-tdl-ctx", "plain");
+        else resumeBtn.removeAttribute("data-tdl-ctx");
+        const resuming = resumingIds.has(String(cur.id));
+        if (resuming) {
+          resumeBtn.setAttribute("data-resuming", "");
+          resumeBtn.setAttribute("aria-busy", "true");
+          if (!resumeIco.querySelector(".bt-mem-spin")) {
+            resumeIco.textContent = "";
+            resumeIco.appendChild(makeSpinner("bt-mem-spin"));
+          }
+        } else {
+          resumeBtn.removeAttribute("data-resuming");
+          resumeBtn.removeAttribute("aria-busy");
+          if (resumeIco.querySelector(".bt-mem-spin")) {
+            resumeIco.textContent = "";
+            resumeIco.appendChild(lineIcon(PLAY_PATHS, 14, "0 0 24 24", "2"));
+          }
+        }
+        const disabled = !canResume(cur) || resuming;
+        if (resumeBtn.disabled !== disabled) resumeBtn.disabled = disabled;
+        const tip = resuming ? "正在发送恢复推进…" : resumeTooltip(cur);
+        if (resumeBtn.getAttribute("title") !== tip) resumeBtn.setAttribute("title", tip);
+        const aria = (cur.done ? "已完成：" : (resuming ? "正在发送恢复推进：" : "恢复推进：")) + cur.text;
+        if (resumeBtn.getAttribute("aria-label") !== aria) resumeBtn.setAttribute("aria-label", aria);
+        if (bodyBuilt) {
+          const wantResumeBar = showResume && (!plain || resumeOpenIds.has(String(cur.id)));
+          if (resumeBar) resumeBar.hidden = !wantResumeBar;
+          if (resumeSend) {
+            const targetFailed = resumeTargetEl && resumeTargetEl.dataset.state === "error";
+            resumeSend.disabled = resuming || !!targetFailed;
+            const hasSpin = !!resumeSend.querySelector(".bt-loading-spin");
+            if (resuming && !hasSpin) {
+              resumeSend.textContent = "";
+              resumeSend.append(makeSpinner("bt-loading-spin"), document.createTextNode("发送中…"));
+            } else if (!resuming && (hasSpin || resumeSend.textContent !== "发送")) {
+              resumeSend.textContent = "发送";
+            }
+          }
+          renderCtx();
+        }
+      };
 
       const sync = (next) => {
         cur = next;
@@ -1878,6 +2397,7 @@ window.__ModuleLoader__.load({
         const dis = store.scopeState !== "ready";
         if (check.disabled !== dis) check.disabled = dis;
         if (del.disabled !== dis) del.disabled = dis;
+        syncResume();
         const shouldExpand = expandedRows.has(item.id);
         if (shouldExpand !== expanded) {
           expanded = shouldExpand;
@@ -1888,6 +2408,7 @@ window.__ModuleLoader__.load({
           }
         }
       };
+      syncResume();
       return { wrap, sync };
     }
 
@@ -1902,17 +2423,20 @@ window.__ModuleLoader__.load({
       if (undoTimer !== null) { clearTimeout(undoTimer); undoTimer = null; }
       undoCtx = null;
       undoItem = null;
+      undoContext = null;
       renderUndo();
     }
-    function showUndo(ctx, item) {
+    function showUndo(ctx, item, context) {
       if (undoTimer !== null) clearTimeout(undoTimer);
       undoCtx = ctx;
       undoItem = { ...item };
+      undoContext = context ? { ...context } : null;
       renderUndo();
       undoTimer = setTimeout(() => {
         undoTimer = null;
         undoCtx = null;
         undoItem = null;
+        undoContext = null;
         renderUndo();
       }, 4000);
     }
@@ -1925,7 +2449,8 @@ window.__ModuleLoader__.load({
     }
 
     function positionRows(container, rows) {
-      let anchor = null;      for (let i = rows.length - 1; i >= 0; i--) {
+      let anchor = null;
+      for (let i = rows.length - 1; i >= 0; i--) {
         const node = rows[i];
         if (node.parentNode !== container || node.nextSibling !== anchor) {
           container.insertBefore(node, anchor);
@@ -2032,16 +2557,20 @@ window.__ModuleLoader__.load({
 
     function render() {
       if (stopped || !panel) return;
-      pruneSummaryNeedleKeys(store.scope);      pruneExpandedRows();      const err = panel.querySelector(".tdl-error");
+      pruneExpandedRows();
+      const err = panel.querySelector(".tdl-error");
       const list = panel.querySelector(".tdl-list");
       const footInput = panel.querySelector(".tdl-new-input");
       const scopeEl = panel.querySelector(".tdl-scope");
       const resolving = store.scopeState === "resolving";
       const suspended = store.scopeState === "suspended";
       const writable = store.scopeState === "ready";
+      const listLoading = resolving || (writable && !store.ready && !store.error);
       const scopeTextNow = resolving ? "" : scopeText(store.scopeKind, store.scopeLabel);
       if (scopeEl && scopeEl.textContent !== scopeTextNow) scopeEl.textContent = scopeTextNow;
-      renderUndo();      const composer = panel.querySelector(".tdl-new");
+      applyCaptureVisualState();
+      renderUndo();
+      const composer = panel.querySelector(".tdl-new");
       if (composer) composer.toggleAttribute("inert", !writable);
 
       const pending = pendingCount();
@@ -2059,7 +2588,8 @@ window.__ModuleLoader__.load({
           err.textContent = "";
           const mark = document.createElement("span");
           mark.className = "tdl-mark";
-          mark.textContent = "!";          const msg = document.createElement("span");
+          mark.textContent = "!";
+          const msg = document.createElement("span");
           msg.textContent = store.error.msg;
           err.append(mark, msg);
         }
@@ -2091,13 +2621,29 @@ window.__ModuleLoader__.load({
       if (!sorted.length) {
         if (!emptyNode) {
           emptyNode = document.createElement("div");
-          emptyNode.className = "tdl-empty";
         }
-        const emptyText = resolving
-          ? "正在定位当前会话…"
-          : (suspended ? "侧栏已收起，展开侧栏后显示该会话的待办。"
-            : (store.lastOutcome === "no-progress" ? "本群最近没有可记录的进展。" : "还没有待办，在输入框回车添加。"));
-        if (emptyNode.textContent !== emptyText) emptyNode.textContent = emptyText;
+        if (listLoading) {
+          const loadText = resolving ? "正在定位当前会话…" : "正在读取待办…";
+          if (emptyNode.className !== "tdl-loading" || emptyNode.dataset.loadText !== loadText) {
+            emptyNode.className = "tdl-loading";
+            emptyNode.dataset.loadText = loadText;
+            emptyNode.textContent = "";
+            emptyNode.append(makeSpinner("bt-model-spin"), document.createTextNode(loadText));
+          }
+        } else {
+          const emptyText = suspended
+            ? "侧栏已收起，展开侧栏后显示该会话的待办。"
+            : (store.lastOutcome === "no-progress"
+              ? "本群最近没有可记录的进展。"
+              : (store.scopeKind === "room"
+                ? "还没有待办。回车新建，或点右上角「记入待办」提炼本群进展。"
+                : "还没有待办，在输入框回车添加。"));
+          if (emptyNode.className !== "tdl-empty" || emptyNode.textContent !== emptyText) {
+            emptyNode.className = "tdl-empty";
+            emptyNode.dataset.loadText = "";
+            emptyNode.textContent = emptyText;
+          }
+        }
         keep.add(emptyNode);
         if (list.firstChild !== emptyNode) list.insertBefore(emptyNode, list.firstChild);
       }
@@ -2141,10 +2687,11 @@ window.__ModuleLoader__.load({
 
       if (footInput && document.activeElement !== footInput) {
         footInput.value = store.draft;
-        autoGrow(footInput);      }
+        autoGrow(footInput);
+      }
     }
 
-    function setExpanded(on) {
+    function setBtnExpanded(on) {
       if (btn) btn.setAttribute("aria-expanded", on ? "true" : "false");
     }
     function togglePanel() {
@@ -2152,14 +2699,16 @@ window.__ModuleLoader__.load({
     }
     function openPanel() {
       open = true;
-      doneExpanded = false;      ensurePanel();
+      doneExpanded = false;
+      ensurePanel();
       panel.hidden = false;
       if (panelStatus) {
         panelStatus.setAttribute("data-visible", "false");
         panelStatus.textContent = "";
-        panelStatusSeq++;      }
+        panelStatusSeq++;
+      }
       if (btn) btn.setAttribute("data-panel-open", "");
-      setExpanded(true);
+      setBtnExpanded(true);
       placePanel();
       render();
       const input = panel.querySelector(".tdl-new-input");
@@ -2172,12 +2721,14 @@ window.__ModuleLoader__.load({
       if (panelStatus) {
         panelStatus.setAttribute("data-visible", "false");
         panelStatus.textContent = "";
-        panelStatusSeq++;      }
+        panelStatusSeq++;
+      }
       closeVisiblePanels();
       if (btn) btn.removeAttribute("data-panel-open");
-      setExpanded(false);
+      setBtnExpanded(false);
       if (btn && restoreFocus === true) {
-        btn.focus();      } else if (btn && restoreFocus === "defer") {
+        btn.focus();
+      } else if (btn && restoreFocus === "defer") {
         setTimeout(() => { if (!open && btn.isConnected) btn.focus(); }, 0);
       }
       place();
@@ -2186,7 +2737,8 @@ window.__ModuleLoader__.load({
     function onKey(e) {
       if (e.key === "Escape" && open) {
         e.preventDefault();
-        closePanel(true);      }
+        closePanel(true);
+      }
     }
 
     function onPointerDown(e) {
@@ -2197,7 +2749,8 @@ window.__ModuleLoader__.load({
       if (!open) return;
       const t = e.target;
       if (panel && panel.contains(t)) return;
-      if (btn && btn.contains(t)) return;      const focusWasInPanel = !!(panel && panel.contains(document.activeElement));
+      if (btn && btn.contains(t)) return;
+      const focusWasInPanel = !!(panel && panel.contains(document.activeElement));
       const targetFocusable = !!(t && t.closest && t.closest('button,a[href],input,textarea,select,[tabindex]:not([tabindex="-1"])'));
       closePanel(focusWasInPanel && !targetFocusable ? "defer" : false);
     }
@@ -2214,7 +2767,8 @@ window.__ModuleLoader__.load({
         lastRunAt = now();
         if (stopped) return;
         try {
-          switchScopeIfNeeded();          place();
+          switchScopeIfNeeded();
+          place();
         } catch {}
       }, wait);
     }
@@ -2261,7 +2815,8 @@ window.__ModuleLoader__.load({
       try {
         menuObserver = new MutationObserver(() => injectAnchorMenuItems());
         if (document.body) menuObserver.observe(document.body, { childList: true, subtree: true });
-        injectAnchorMenuItems();      } catch {}
+        injectAnchorMenuItems();
+      } catch {}
 
       ensureRelock();
 
@@ -2274,7 +2829,8 @@ window.__ModuleLoader__.load({
           const i = reg2.indexOf(disposeSelf);
           if (i >= 0) reg2.splice(i, 1);
         }
-        stopRelock();        if (observer) observer.disconnect();
+        stopRelock();
+        if (observer) observer.disconnect();
         observer = null;
         if (menuObserver) menuObserver.disconnect();
         menuObserver = null;
@@ -2290,16 +2846,31 @@ window.__ModuleLoader__.load({
         if (btn && btn.__dtFibre === FIBRE) btn.remove();
         if (panel && panel.__dtFibre === FIBRE) panel.remove();
         if (styleTag && styleTag.parentNode) styleTag.remove();
-        if (undoTimer !== null) clearTimeout(undoTimer);        undoTimer = null; undoCtx = null; undoItem = null;
+        if (undoTimer !== null) clearTimeout(undoTimer);
+        undoTimer = null; undoCtx = null; undoItem = null; undoContext = null;
+        if (typeof stopCaptureTimer === "function") stopCaptureTimer();
+        captureJob.scope = ""; captureJob.startedAt = 0;
+        if (typeof clearPanelFeedback === "function") clearPanelFeedback();
+        if (justAddedTimer !== null) clearTimeout(justAddedTimer);
+        justAddedTimer = null; justAddedId = "";
+        if (typeof resumeOpenIds !== "undefined") resumeOpenIds.clear();
+        resumingIds.clear();
+        roomAdminCache.clear();
+        resumeTargetCache.clear();
+        roomStateCache = null;
+        roomStateAt = 0;
         if (liveFibres === 0 && window.__DSH_TODOLIST_STATE__ === snapshot) {
           delete window.__DSH_TODOLIST_STATE__;
         }
         btn = null;
         panel = null;
-        panelStatus = null;        panelStatusSeq = 0;
-        resetRowCache();      };
+        panelStatus = null;
+        panelStatusSeq = 0;
+        resetRowCache();
+      };
       const regSelf = genRegistry();
-      selfDispose = disposeSelf;      if (regSelf) regSelf.push(disposeSelf);
+      selfDispose = disposeSelf;
+      if (regSelf) regSelf.push(disposeSelf);
       return (disposeSelf);
     }
 

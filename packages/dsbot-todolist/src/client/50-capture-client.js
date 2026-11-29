@@ -1,307 +1,248 @@
-// @segment: 50-summary-parser
-    // Dispatch Escape on the menu itself so other host escape layers remain open.
-    function closePlusMenuNatively(menuNode) {
-      const menu = menuNode && menuNode.isConnected ? menuNode : document.querySelector(".bt-plus-menu:not([data-leaving])");
-      if (!menu) return;
-      try { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); }
-      catch (_) {}
+// @segment: 50-capture-client
+
+    // ---- host calls -------------------------------------------------------
+
+    function jsonPost(url, body, headers) {
+      return fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", ...(headers || {}) },
+        body: JSON.stringify(body || {}),
+      });
     }
-    function isAdminBodyItem(it) {
-      if (!it || it.kind === "user") return false;
-      const text = String(it.text || "");
-      if (text.length < 8 && !isNoProgressBody(text)) return false;
-      if (/admin-passed|管理员未回复|\[PASS\]/i.test(text)) return false;
-      return true;
+
+    async function errorCode(res) {
+      try {
+        const data = await res.json();
+        if (data && data.error) return " " + (data.error.code || data.error.message || "error");
+      } catch (_) {}
+      return "";
     }
-    let lastSummaryIgnored = 0;
-    let lastSummaryReject = "";
-    const NO_PROGRESS_SENTINEL = "无进展";
-    function isNoProgressBody(text) {
-      const lines = String(text == null ? "" : text).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      if (lines.length !== 1) return false;
-      const body = lines[0]
-        .replace(/^[\s>]*(?:[-•*+]|\d+[.)、])\s*/, "")
-        .replace(/[。．.！!？?、，,；;：:\s]+$/u, "")
-        .replace(/\s+/g, "");
-      return body === NO_PROGRESS_SENTINEL;
-    }
-    // Chinese summaries are compared to source material using overlapping two-character grams.
-    const SUM_SUPPORT_FULL_KEEP = 0.9;
-    const SUM_SUPPORT_FLOOR = 0.35;
-    const SUM_SUPPORT_TAIL_MAX = 0.25;
-    const SUM_SUPPORT_MIN_LEN = 8;
-    const SUM_SUPPORT_MIN_TAIL = 4;
-    const SUM_SUPPORT_QUOTE_MIN = 0.5;
-    const SUM_SUPPORT_OUTSIDE_MAX = 0.15;
-    const SUM_SUPPORT_SHORT_FLOOR = 0.2;
-    const SUM_SUPPORT_CUT_MIN = 0.2;
-    const SUM_SUPPORT_DRY_RUN = 8;
-    const SUM_SUPPORT_HEAD_GAP_MAX = 3;
-    const SUM_SPEAKER_RE = /^(?:[A-Za-z_][\w .-]{0,30}|用户|助手|群主|管理员)\s*[:：]/;
-    const sumSqueeze = (s) => String(s == null ? "" : s).replace(/\s+/g, "");
-    function summaryGrams(text) {
-      const t = sumSqueeze(text);
-      const out = new Set();
-      for (let i = 0; i + 1 < t.length; i++) out.add(t.slice(i, i + 2));
-      return out;
-    }
-    function summarySupport(text, grams) {
-      const t = sumSqueeze(text);
-      if (t.length < 2 || !grams || !grams.size) return 0;
-      let hit = 0;
-      const total = t.length - 1;
-      for (let i = 0; i < total; i++) if (grams.has(t.slice(i, i + 2))) hit++;
-      return hit / total;
-    }
-    function summaryHeadGapMax(head, grams) {
-      const t = sumSqueeze(head);
-      let run = 0;
-      let max = 0;
-      for (let i = 0; i + 1 < t.length; i++) {
-        if (grams.has(t.slice(i, i + 2))) run = 0;
-        else { run += 1; if (run > max) max = run; }
+
+    // One click → POST /capture. The host owns reading, model choice, the
+    // bounded repair turn and the atomic write, so the browser stays thin.
+    async function postCapture(scope, rescan) {
+      const res = await jsonPost(
+        CAPTURE_API + "?scope=" + encodeURIComponent(scope),
+        rescan ? { rescan: true } : {},
+        { [ACTOR_HEADER]: ACTOR }
+      );
+      if (!res.ok) throw new Error("记入待办失败 HTTP " + res.status + (await errorCode(res)));
+      const data = await res.json().catch(() => ({}));
+      if (!data || data.ok !== true) {
+        const code = data && data.error ? (data.error.code || data.error.message) : "ok:false";
+        throw new Error("记入待办失败 " + code);
       }
-      return max;
+      return data;
     }
-    // Return null to use the fallback, an empty string to reject, or a supported prefix.
-    function summaryDryCut(text, grams) {
-      const t = sumSqueeze(text);
-      let run = 0;
-      for (let i = 0; i + 1 < t.length; i++) {
-        if (grams.has(t.slice(i, i + 2))) run = 0;
-        else {
-          run += 1;
-          if (run < SUM_SUPPORT_DRY_RUN) continue;
-          const cutAt = i - SUM_SUPPORT_DRY_RUN + 2;
-          let seen = 0;
-          let orig = text.length;
-          for (let k = 0; k < text.length; k++) {
-            if (/\s/.test(text[k])) continue;
-            if (seen === cutAt) { orig = k; break; }
-            seen += 1;
-          }
-          const cut = text.slice(0, orig).trim().replace(/[、，,。；;：:！!？?\s]+$/, "");
-          if ([...cut].length < SUM_SUPPORT_MIN_LEN) return "";
-          if (summarySupport(cut, grams) < SUM_SUPPORT_FLOOR) return null;
-          if (summaryHeadGapMax(cut, grams) > SUM_SUPPORT_HEAD_GAP_MAX) return null;
-          return cut;
+
+    // Record that a resume package was handed off. Failure is not fatal: the
+    // message already left, and the counter is only provenance.
+    async function postResumeMark(scope, id, requestId) {
+      try {
+        const res = await jsonPost(
+          RESUME_MARK_API + "?scope=" + encodeURIComponent(scope),
+          { id, requestId },
+          { [ACTOR_HEADER]: ACTOR }
+        );
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => ({}));
+        return data && data.ok ? (data.meta || null) : null;
+      } catch (_) { return null; }
+    }
+
+    // The in-process send endpoint. mode:"queue" never interrupts a running
+    // turn; requestId gives the host idempotent de-duplication.
+    async function botSend(sessionId, text, requestId) {
+      const res = await jsonPost(BOT_API, {
+        endpoint: "send",
+        payload: { sessionId, text, mode: "queue", requestId },
+      });
+      if (!res.ok) throw new Error("发送失败 HTTP " + res.status + (await errorCode(res)));
+      const data = await res.json().catch(() => ({}));
+      if (!data || data.ok !== true) {
+        const code = data && data.error ? (data.error.code || data.error.message) : "ok:false";
+        throw new Error("发送失败 " + code);
+      }
+      return data.value;
+    }
+
+    // ---- room admin resolution -------------------------------------------
+
+    let roomStateCache = null;
+    let roomStateAt = 0;
+    const ROOM_STATE_TTL_MS = 30000;
+
+    async function readBotState(force) {
+      const fresh = roomStateCache && Date.now() - roomStateAt < ROOM_STATE_TTL_MS;
+      if (fresh && !force) return roomStateCache;
+      const res = await jsonPost(BOT_API, { endpoint: "state", payload: {} });
+      if (!res.ok) throw new Error("读取群状态失败 HTTP " + res.status);
+      const data = await res.json().catch(() => ({}));
+      if (!data || data.ok !== true || !data.value) throw new Error("读取群状态失败");
+      roomStateCache = data.value;
+      roomStateAt = Date.now();
+      return roomStateCache;
+    }
+
+    // Name of who a hand-off should address: the room's admin bot in a group,
+    // the bot itself in a 1:1 chat. null when it cannot be resolved.
+    async function resolveHandoffTarget(scope, kind) {
+      const cached = roomAdminCache.get(scope);
+      if (cached) return cached;
+      let state;
+      try { state = await readBotState(false); } catch (_) { return null; }
+      const bots = Array.isArray(state.bots) ? state.bots : [];
+      if (kind === "room") {
+        const rooms = Array.isArray(state.rooms) ? state.rooms : [];
+        const room = rooms.find(
+          (r) => r && (String(r.id) === String(scope) || String(r.sessionId) === String(scope))
+        );
+        if (!room || room.admin == null) return null;
+        const bot = bots.find((b) => b && String(b.id) === String(room.admin));
+        const target = {
+          adminId: String(room.admin),
+          name: bot && bot.name ? String(bot.name) : "管理员",
+          kind: "room",
+          roomId: String(room.id),
+          sessionId: room.sessionId ? String(room.sessionId) : "",
+        };
+        roomAdminCache.set(scope, target);
+        return target;
+      }
+      const bot = bots.find((b) => b && String(b.id) === String(scope));
+      if (!bot || !bot.name) return null;
+      const target = { adminId: String(scope), name: String(bot.name), kind: "bot" };
+      roomAdminCache.set(scope, target);
+      return target;
+    }
+
+    // ---- resume package --------------------------------------------------
+
+    const RESUME_MAX_LINES = 6;
+
+    function ctxList(value, cap) {
+      if (!Array.isArray(value)) return [];
+      return value
+        .map((entry) => String(entry == null ? "" : entry).trim())
+        .filter((entry) => entry)
+        .slice(0, cap);
+    }
+
+    // Typed hand-off: goal, where it stopped, what is already done (so it is
+    // not repeated), the blocker, constraints and artifacts, then the first
+    // step. The instruction to re-check the live room keeps an old snapshot
+    // from being trusted blindly.
+    function buildResumePackage(item, context, target, extra) {
+      const snap = context || {};
+      const meta = snap.meta || {};
+      const lines = [];
+      const who = target && target.name ? "@" + target.name + " " : "";
+      lines.push(who + "【恢复推进待办】" + String(item.text || ""));
+      if (snap.goal) lines.push("目标：" + snap.goal);
+      if (snap.currentState) lines.push("挂起时进度：" + snap.currentState);
+      const done = ctxList(snap.completed, 5);
+      if (done.length) lines.push("已完成（勿重复）：" + done.join("；"));
+      if (snap.blocker) lines.push("当时卡点/待决：" + snap.blocker);
+      const constraints = ctxList(snap.constraints, 4);
+      if (constraints.length) lines.push("约束与避坑：" + constraints.join("；"));
+      const artifacts = ctxList(snap.artifacts, 6);
+      if (artifacts.length) lines.push("关联产物：" + artifacts.join("；"));
+      if (snap.nextAction) lines.push("建议第一步：" + snap.nextAction);
+      const note = String(extra == null ? "" : extra).trim();
+      if (note) lines.push("补充：" + note);
+      lines.push("先核对群内最新现场，勿盲信旧快照；卡点需拍板就直接列选项，否则从建议第一步开始推进。");
+      return lines.slice(0, RESUME_MAX_LINES + 8).join("\n");
+    }
+
+    // A hand-written 50-character todo has no snapshot; keep the package light.
+    function buildPlainResumePackage(item, target, extra) {
+      const who = target && target.name ? "@" + target.name + " " : "";
+      const lines = [who + "【推进待办】" + String(item.text || "")];
+      const note = String(extra == null ? "" : extra).trim();
+      if (note) lines.push("补充：" + note);
+      lines.push("先核对群内最新上下文，然后接着推进这一条。");
+      return lines.join("\n");
+    }
+
+    const resumeTargetCache = new Map();
+
+    function resumePackageFor(item, extra) {
+      const context = store.contexts[String(item.id)] || null;
+      const target = resumeTargetCache.get(String(item.id)) || null;
+      return context
+        ? buildResumePackage(item, context, target, extra)
+        : buildPlainResumePackage(item, target, extra);
+    }
+
+    // Cross-room guard: a snapshot remembers the room it came from. Sending it
+    // into a different room would be a mis-delivery, so it is blocked outright.
+    function resumeRoomMismatch(item) {
+      const context = store.contexts[String(item.id)];
+      if (!context) return null;
+      const evidence = context.evidence || {};
+      const roomId = evidence.roomId || context.roomId || null;
+      if (roomId == null) return null;
+      if (String(roomId) === String(store.scope)) return null;
+      const cached = roomAdminCache.get(store.scope);
+      if (cached && (String(roomId) === String(cached.roomId) || String(roomId) === String(cached.sessionId))) {
+        return null;
+      }
+      return String(roomId);
+    }
+
+    async function copyText(text) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
         }
+      } catch (_) {}
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        ta.remove();
+        return ok;
+      } catch (_) { return false; }
+    }
+
+    // ---- jump to source --------------------------------------------------
+
+    function findTurnNodeByText(text) {
+      const needle = String(text || "").replace(/\s+/g, "").trim();
+      if (!needle) return null;
+      const holders = Array.from(document.querySelectorAll("[data-chat-turn]"));
+      for (const holder of holders) {
+        if (holder.hasAttribute("hidden")) continue;
+        if (holder.getBoundingClientRect().height <= 0) continue;
+        const t = (holder.textContent || "").replace(/\s+/g, "").trim();
+        if (t && t.indexOf(needle) !== -1) return holder;
       }
       return null;
     }
-    const SUM_META_PHRASES = [
-      "上一条", "最终交付", "无需再调用工具", "无需再补充", "已完整输出",
-      "未执行的承诺动作", "未执行的承诺", "承诺动作", "那一行", "本条总结", "以上就是",
-    ];
-    const SUM_META_AFTER = ["就是", "那一行", "已经完整", "已完整", "没有", "只有", "说的", "说了", "指的是"];
-    const SUM_META_AFTER_RE = /^(?:已经|已)?(?:说了|说|输出|总结|结束|完毕|到此|所述|全部内容|补充|调用工具|交付|承诺)/;
-    const SUM_META_PUNCT = /^[。．.！!？?、，,；;：:\s"'」』）)…—－]/;
-    function summaryMetaAt(t, at, len) {
-      const rest = t.slice(at + len);
-      if (!rest) return true;
-      if (SUM_META_PUNCT.test(rest)) return true;      if (SUM_META_AFTER_RE.test(rest)) return true;
-      for (const p of SUM_META_AFTER) if (rest.startsWith(p)) return true;
-      return false;
-    }
-    function summaryMetaCut(text) {
-      const t = String(text == null ? "" : text);
-      let at = -1;
-      let atLen = 0;
-      for (const p of SUM_META_PHRASES) {
-        let from = 0;
-        for (;;) {
-          const i = t.indexOf(p, from);
-          if (i < 0) break;
-          if (summaryMetaAt(t, i, p.length)) {
-            if (at < 0 || i < at || (i === at && p.length > atLen)) { at = i; atLen = p.length; }
-            break;
-          }
-          from = i + 1;
-        }
+    function scrollToAnchor(text) {
+      const node = findTurnNodeByText(text);
+      if (node) {
+        try { node.scrollIntoView({ behavior: "smooth", block: "center" }); }
+        catch (_) { node.scrollIntoView(); }
+        return { node, turn: node.getAttribute("data-chat-turn") };
       }
-      if (at < 0) return t;
-      const cut = t.slice(0, at).replace(/[、，,。；;：:！!？?\s…—－-]+$/, "");
-      if ([...cut].length < SUM_SUPPORT_MIN_LEN) return "";
-      return cut;
+      return { node: null, turn: null };
     }
-    function stripSummaryMeta(line, grams) {
-      return summaryMetaCut(stripSummaryMetaBySupport(line, grams));
-    }
-    function stripSummaryMetaBySupport(line, grams) {
-      const text = String(line == null ? "" : line).trim();
-      if (!text) return "";
-      if (SUM_SPEAKER_RE.test(text)) return "";      if (!grams || !grams.size) return text;
-      if (summarySupport(text, grams) >= SUM_SUPPORT_FULL_KEEP) return text;
-      const dry = summaryDryCut(text, grams);
-      if (dry !== null) return dry;      const quoteRe = /[「『“]([^」』”]{8,})[」』”]/g;
-      let qm;
-      let bestQuote = null;
-      let bestQuoteSup = -1;
-      while ((qm = quoteRe.exec(text)) !== null) {
-        const insideSup = summarySupport(qm[1], grams);
-        if (insideSup < SUM_SUPPORT_QUOTE_MIN) continue;
-        const outsideSup = summarySupport(sumSqueeze(text.replace(qm[0], " ")), grams);
-        if (outsideSup > SUM_SUPPORT_OUTSIDE_MAX) continue;
-        if (insideSup > bestQuoteSup || (insideSup === bestQuoteSup && bestQuote && qm[1].trim().length > bestQuote.length)) {
-          bestQuote = qm[1].trim();
-          bestQuoteSup = insideSup;
-        }
+    // Server-persisted anchors are tried first, then the todo text itself.
+    function jumpToItemSource(item) {
+      const context = store.contexts[String(item.id)] || null;
+      const needles = context && context.meta && Array.isArray(context.meta.anchorNeedles)
+        ? context.meta.anchorNeedles
+        : [];
+      for (const needle of needles) {
+        const hit = scrollToAnchor(needle);
+        if (hit.turn != null) return hit;
       }
-      if (bestQuote) return bestQuote;
-      if (text.length < SUM_SUPPORT_MIN_LEN) {
-        return summarySupport(text, grams) >= SUM_SUPPORT_SHORT_FLOOR ? text : "";
-      }
-      let best = -1;
-      let bl = 0;
-      for (let L = SUM_SUPPORT_MIN_LEN; L <= text.length; L++) {
-        const v = summarySupport(text.slice(0, L), grams);
-        if (v >= best) { best = v; bl = L; }      }
-      if (best < SUM_SUPPORT_FLOOR) return "";
-      const rest = text.slice(bl);
-      if (rest.length < SUM_SUPPORT_MIN_TAIL) return text;
-      if (summarySupport(rest, grams) > SUM_SUPPORT_TAIL_MAX) return text;
-      const cut = text.slice(0, bl).replace(/[、，,。；;：:！!？?\s]+$/, "");
-      if ([...cut].length < SUM_SUPPORT_MIN_LEN) return "";
-      return summarySupport(cut, grams) >= SUM_SUPPORT_CUT_MIN ? cut : "";
-    }
-    const LIST_LEAD_MARK = String.raw`(?:[-•*]|\d+[.)、])`;
-    const LIST_LEAD_MARK_STRIP = String.raw`(?:[-•*+]|\d+[.)、])`;
-    const LIST_LEAD_GAP = String.raw`(?:\s+|(?=\p{Script=Han}))`;
-    const LIST_LEAD_RE = new RegExp(String.raw`^\s*` + LIST_LEAD_MARK + LIST_LEAD_GAP + String.raw`(\S.*)$`, "u");
-    const LIST_LEAD_ANY_RE = new RegExp(String.raw`(^|\n)\s*` + LIST_LEAD_MARK + LIST_LEAD_GAP + String.raw`\S`, "u");
-    const LIST_LEAD_STRIP_RE = new RegExp(String.raw`^[\s>]*` + LIST_LEAD_MARK_STRIP + String.raw`\s*`);
-    function parseSummaryBody(text, grams) {
-      lastSummaryIgnored = 0;
-      lastSummaryReject = "";
-      const body = String(text == null ? "" : text)
-        .replace(/^(?:[ \t]*\r?\n)+/, "")
-        .replace(/(?:\r?\n[ \t]*)+$/, "");
-      if (!body.trim()) { lastSummaryReject = "no-list-line"; return []; }
-      const out = [];
-      let sawSentinel = false;      let sawListLine = false;
-      let sawTooShort = false;      const lines = body.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        const raw = lines[i];
-        if (!raw.trim()) continue;
-        if (/^\s*```/.test(raw)) continue;        const m = LIST_LEAD_RE.exec(raw);
-        if (!m) continue;        sawListLine = true;
-        const parts = [m[1].trim()];
-        while (grams && i + 1 < lines.length) {
-          const nxt = lines[i + 1];
-          if (!nxt.trim() || /^\s*```/.test(nxt) || LIST_LEAD_RE.test(nxt)) break;
-          if (!stripSummaryMeta(nxt.trim(), grams)) break;
-          i++;
-          parts.push(nxt.trim());
-        }
-        const item = parts.join("\n");
-        if (sumSqueeze(item).replace(/[。．.！!？?、，,；;：:\s]+$/u, "") === NO_PROGRESS_SENTINEL) { sawSentinel = true; continue; }
-        const t = clipSummaryText(stripSummaryMeta(item, grams));        if (!t) {
-          if (!SUM_SPEAKER_RE.test(item) && sumSqueeze(item).length < SUM_SUPPORT_MIN_LEN) sawTooShort = true;
-          continue;
-        }
-        out.push(t);
-      }
-      if (out.length > 1) lastSummaryIgnored = out.length - 1;
-      if (!out.length) {
-        if (sawSentinel) lastSummaryReject = "no-progress-declared";
-        else if (!sawListLine) lastSummaryReject = "no-list-line";
-        else if (sawTooShort) lastSummaryReject = "too-short";
-        else lastSummaryReject = "no-material-support";
-      }
-      return out.slice(0, 1);    }
-    const SUM_ANCHOR_NEEDLE_LEN = 16;
-    const SUMMARY_ANCHOR_NEEDLES = new Map();
-    const SUMMARY_NEEDLE_LS_PREFIX = "dsbot-todolist:summary-needle:";
-    function summaryNeedleLsKey(id, scope) { return SUMMARY_NEEDLE_LS_PREFIX + String(scope) + "|" + String(id); }
-    function persistSummaryNeedle(id, candidates, scope) {
-      try {
-        if (!Array.isArray(candidates) || !candidates.length) return;
-        localStorage.setItem(summaryNeedleLsKey(id, scope), JSON.stringify(candidates));
-      } catch (_) {}
-    }
-    function readSummaryNeedle(id, scope) {
-      try {
-        const raw = localStorage.getItem(summaryNeedleLsKey(id, scope));
-        if (!raw) return null;
-        const arr = JSON.parse(raw);
-        return Array.isArray(arr) && arr.length ? arr.filter((x) => typeof x === "string" && x) : null;
-      } catch (_) { return null; }
-    }
-    // Stored summaries cannot supply their own evidence; remove them from the source window.
-    function summaryMaterialLines(lines, scope) {
-      const src = Array.isArray(lines) ? lines : [];
-      const needles = [];
-      for (const it of store.items) {
-        if (!it || String(it.source || "").indexOf("summary:") !== 0) continue;
-        const arr = SUMMARY_ANCHOR_NEEDLES.get(it.id) || readSummaryNeedle(it.id, scope);
-        if (Array.isArray(arr)) for (const n of arr) if (n) needles.push(sumSqueeze(n));
-      }
-      if (!needles.length) return src.slice();
-      const out = [];
-      for (const line of src) {
-        const sq = sumSqueeze(line);
-        let drop = false;
-        for (const n of needles) if (n && sq.indexOf(n) >= 0) { drop = true; break; }
-        if (!drop) out.push(line);
-      }
-      return out;
-    }
-    function pruneSummaryNeedleKeys(scope) {
-      if (!store.ready) return;      try {
-        const keep = new Set(store.items.map((x) => String(x.id)));
-        for (const id of SUMMARY_ANCHOR_NEEDLES.keys()) keep.add(String(id));
-        const scopedPrefix = SUMMARY_NEEDLE_LS_PREFIX + String(scope) + "|";
-        const doomed = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (!k || k.indexOf(SUMMARY_NEEDLE_LS_PREFIX) !== 0) continue;
-          const suffix = k.slice(SUMMARY_NEEDLE_LS_PREFIX.length);
-          if (suffix.indexOf("|") < 0) { doomed.push(k); continue; }          if (k.indexOf(scopedPrefix) !== 0) continue;          if (!keep.has(k.slice(scopedPrefix.length))) doomed.push(k);
-        }
-        for (const k of doomed) localStorage.removeItem(k);
-      } catch (_) {}
-    }
-    let lastSummarySkipped = 0;
-    function makeSummaryItems(texts, adminName, needles, runKey, scope) {
-      const ts = nowIso();
-      const src = "summary:" + String(adminName || "管理员") + "#" + String(runKey || "");
-      const made = texts.map((text, i) => {
-        const it = {
-          id: summaryItemId(runKey, i), text, done: false, actor: ACTOR,
-          source: src,
-          createdAt: ts, updatedAt: ts,
-        };
-        SUMMARY_ANCHOR_NEEDLES.set(it.id, needles);
-        persistSummaryNeedle(it.id, needles, scope);        return it;
-      });
-      return (items) => {
-        const base = Array.isArray(items) ? items : [];
-        const prevIds = new Set(base.map((x) => String(x.id)));
-        const updated = made.filter((m) => prevIds.has(String(m.id))).length;
-        const out = mergeSummaryItems(base, made);
-        lastSummarySkipped = updated;
-        if (updated) {
-          try { document.dispatchEvent(new CustomEvent("dsbot-todolist:summary-dedup", { detail: { skipped: updated } })); } catch (_) {}
-        }
-        return out;
-      };
-    }
-    function mergeSummaryItems(baseItems, madeItems) {
-      const base = Array.isArray(baseItems) ? baseItems.slice() : [];
-      const made = Array.isArray(madeItems) ? madeItems : [];
-      const idx = new Map();
-      for (let i = 0; i < base.length; i++) idx.set(String(base[i].id), i);
-      let order = base.reduce((m, x) => Math.max(m, Number(x.order) || 0), 0);
-      for (const it of made) {
-        const key = String(it.id);
-        const at = idx.get(key);
-        if (at === undefined) {
-          order += 1;
-          base.push({ ...it, order });
-          idx.set(key, base.length - 1);
-        } else {
-          base[at] = { ...base[at], text: it.text, updatedAt: it.updatedAt };
-        }
-      }
-      return base;
+      return scrollToAnchor(item.text);
     }

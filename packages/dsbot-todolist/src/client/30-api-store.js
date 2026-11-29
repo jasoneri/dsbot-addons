@@ -50,6 +50,8 @@
     let queued = false;
     let lastRunAt = 0;
     let docListeners = [];
-    let doneExpanded = false;    let undoCtx = null;
+    let doneExpanded = false;
+    let undoCtx = null;
     let undoItem = null;
+    let undoContext = null;
     let undoTimer = null;
