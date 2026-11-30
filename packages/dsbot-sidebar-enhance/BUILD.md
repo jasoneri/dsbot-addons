@@ -1,7 +1,7 @@
 # Browser client build
 
 `plugin/lib/client.js` and `plugin/lib/client.js.map` are generated from the
-27 files in `src/client/`. Do not edit either generated file.
+33 files in `src/client/`. Do not edit either generated file.
 
 ## Layout
 

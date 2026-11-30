@@ -266,7 +266,7 @@ function syncPills() {
   if (!overlay) return;
   let rows;
   try {
-    rows = [...document.querySelectorAll(ROW_SELECTOR)].filter((r) => !seFocusRowIsHidden(r));
+    rows = [...document.querySelectorAll(ROW_SELECTOR)].filter((r) => !seFocusRowIsHidden(r) && !r.hasAttribute(SE_FF_EXTRACTED_ATTR));
   } catch {
     return;
   }

@@ -27,6 +27,14 @@ module.exports = {
   seFocusWriteSuppressUnread,
   SE_HIDDEN_SECS_KEY,
   SE_SUPPRESS_UNREAD_KEY,
+  seFocusFloatReadEnabled,
+  seFocusFloatReadRooms,
+  seFocusFloatReadHeight,
+  seFocusFloatWriteHeight,
+  seFocusFloatRestoreAll,
+  SE_FOCUS_FLOAT_ENABLED_KEY,
+  SE_FOCUS_FLOAT_ROOMS_KEY,
+  SE_FOCUS_FLOAT_HEIGHT_KEY,
 };
 
 		return module.exports;

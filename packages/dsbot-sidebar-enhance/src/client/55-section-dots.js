@@ -79,7 +79,7 @@ function syncWideDotRules(overrides) {
 }
 
 function syncSectionPills() {
-  var divs = document.querySelectorAll(".bt-rail-sec-div[data-sec-id], .bt-rail-sec[data-sec-id] .bt-rail-sec-div, .bt-rail-sec-div[data-se-ung-head]");
+  var divs = document.querySelectorAll(".bt-leftcol .bt-rail-sec-div[data-sec-id], .bt-leftcol .bt-rail-sec[data-sec-id] .bt-rail-sec-div, .bt-leftcol .bt-rail-sec-div[data-se-ung-head]");
   // One parsed color map is shared by every section in this pass.
   var colorMap = seColorReadSnap();
   // Stylesheet rules survive host node replacement; inline variables do not.

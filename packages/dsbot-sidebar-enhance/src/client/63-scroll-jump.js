@@ -1,86 +1,147 @@
 // @segment: scroll-jump
-/* ---- 侧栏 .bt-list 快捷滚动钮（滚到顶 / 滚到底）· v3 定案 ---------------
- * 唯一权威规格：.trellis/spec/sidebar-enhance/scroll-jump-plan-v3.md（k3 定案）。
+/* ---- 侧栏 .bt-list 快捷导航钮（四角）· v4 --------------------------------
+ * 几何基线：.trellis/spec/sidebar-enhance/scroll-jump-plan-v3.md（条位置、
+ * 叠半、形态门禁继续有效）。v4 只把「两枚横排」扩成「四角四枚」。
  *
- * 【用户决策死线（11-28 最终）】
- *   - 「se-scroll-jump 不是响应式独有」：常驻 feature，584 与 1280 都出钮。
- *   - 「高频操作按钮禁止藏在需要二次点击才展开的容器内，必须常驻可见」
- *   - 「斜边三角形态保留，不是等价 .bt-round 圆钮」
- *   - 「与 bt-leftcol-foot 有维和的空间，y 坐标高度要叠一半」
- *   - 「foot 36px 紧凑规则不许回退」
+ * 【用户令（2026-11-30，逐字）】
+ *   「se-scroll-jump 要做调整了，左上是 scroll-bt-list-top , 左下是
+ *     scroll-bt-list-bottom, 右上是 scroll-previous-group, 右下是
+ *     scroll-next-group 。当然 等边三角去除斜边」
  *
- * 【形态门禁，不是视口门禁（§2.4 / S1）】本段不做任何断点/媒体查询/窗口宽
+ * 【四角与命名】条内 2×2，位置与语义（用户 11-30 指定）：
+ *   左上 scroll-bt-list-top     → bt-list 滚到顶
+ *   左下 scroll-bt-list-bottom  → bt-list 滚到底
+ *   右上 scroll-previous-group  → 跳上一个分组头
+ *   右下 scroll-next-group      → 跳下一个分组头
+ * aria-label 逐字用四个英文名（用户原话「aria-label/可见名就用这四个名」），
+ * title 用中文可读名（W32 口径：滚动到 bt-list 顶部 / 滚动到 bt-list 底部 /
+ * 跳到上一组 / 跳到下一组）；英文名同时落 data-se-sj-name，供量测逐字对账。
+ *
+ * 【形态门禁，不是视口门禁（v3 §2.4 / S1）】本段不做任何断点/媒体查询/窗口宽
  * 判断（S1 门禁要求这三类 token 在源码里零出现）。形态只由 foot 是否竖排
  * （flexDirection==="column" 或带 bt-leftcol-foot-rail 类）决定：
- *   rail（竖排 foot）→ 条 = list 满宽 88×44，top = list.bottom，叠半进 foot。
- *   wide（横排 foot）→ 条 = foot 行内右侧空带（barW = foot.right − lastBtn.right），
- *                      top = foot.top，作为 foot 的绝对定位子层，list 零损失。
- * 两形态都必须出条（v2 的「1280 零节点」是自造条款，已删除）。
+ *   rail（竖排 foot）→ 层矩形 = foot 矩形横向扩成 88 宽整条带
+ *                      （left = foot 中心 − 44、width = 88、top = foot.top、
+ *                       height = foot.height），四角贴该带四角。
+ *   wide（横排 foot）→ 层 = foot 行内右侧空带（left = 末钮右缘 + 2、
+ *                      width = foot.right − left、top = foot.top、height = 44）。
+ * 两形态的层都是 body 级 fixed，几何对齐目标矩形，不是 foot 的子节点。
+ * 两形态都必须出层。
  *
- * 【叠半账本（§3.1，rail）】三条一起改才成立：
- *   foot.padding-top = 24（CSS 按 form 属性给）
- *   list.margin-block-end = 22 − side.gap = 16（CSS 按 form 属性给）
- *   条 top = list.bottom（JS 写）
- * → bar.bottom − foot.top = 22（叠一半）；bar.bottom − 首钮顶 = −2（2px 净空）。
+ * 【锚点（v5 §2.2，2026-11-30 用户贴图纠偏后定案）】用户 21:02 贴图指出四角
+ * 锚的是「控制钮列」（chevron / gear / plug 竖排三圆钮）那个方框的四个角，
+ * 不是 bt-list 下方的 44px 横条。旧横条 top = list.bottom 实测 t=731..775
+ * 正压住首钮 t=752..788 的上半 23px——这是「不是你搞的这个」的直接后果。
+ * 现层 = foot 矩形，四角落在宿主钮之外的空带与外侧净空里。
  *
- * 【不插入 React 托管子树（§7）】严禁向 .bt-list / .bt-side / foot 子树
- * appendChild。条是 body 级 div[data-se-scroll-jump-layer]，position:fixed；
- * 只给已有元素加属性（scope / host / form）。
+ * 【list 让位（v5 §2.4 + 实测校准）】原 SE_SJ_LIST_RESERVE（= −9）删除：层已整体
+ * 落在 foot 矩形内，与 list 无竖向交叠。仅保留 −6px 吃掉 .bt-side 的 6px 行 gap
+ * ⇒ 不变量 list.bottom === foot.top、listH = 577±1（真机 584）。
+ * foot.padding-top 24（SE_SJ_FOOT_PAD）保留——它是上排两格的落位空带，
+ * 不是让位杠杆；用户红线「rail 态优先给 bt-list 腾可视高度」照旧成立。
  *
- * 【命中盒与三角（§3.1 / §3.2）】两枚命中盒各占条宽一半、高 44（rail 44×44，
- * wide 87×44，均 ≥44 下限）；视觉三角 28×28 描边（1.5px currentColor，
- * focus 2.5）贴条上半 top:0，跨过 foot 顶线 6px。图标 Boxicons v2 官方 path
- * 逐字沿用。**左钮用 bottom path（↓滚到底）、右钮用 top path（↑滚到顶）**。
+ * 【不插入 React 托管子树（v3 §7）】严禁向 .bt-list / .bt-side / foot 子树
+ * appendChild。层是 body 级 div[data-se-scroll-jump-layer]，position:fixed；
+ * 只给已有元素加属性（scope / host / form）与 body 级 data-se-sj-rail。
  *
- * 【四态（§4）】不可滚→都隐；在顶→隐上显下；中间→都显；到底→显上隐下。
- * ε=1px。隐藏用 display:none：同时脱离渲染、指针、Tab 顺序。
+ * 【命中盒（v5 §2.2 / §3.2）】层内 2×2，每格 22 高：
+ *   rail 上排 36×22 落 l=0 / l=52（中间竖槽 x 36..52 恒空，槽心 44 ≈ 钮心 43.5），
+ *        下排 24×22 落 l=0 / l=64（中间 x 24..64 恒空）。
+ *        上排落在 foot 的 padding-top 24 空带里，与首钮零重叠；下排缩到圆钮
+ *        外侧净空（plug 圆 (43.5,858) r=18，y=854 处横向 25.95..61.05 →
+ *        左格净空 1.95px、右格 2.95px），与三枚宿主钮的圆形可点区零重叠。
+ *   wide 四枚一律 50%（(barW/2)×22）：空带内无任何宿主钮，互不相交。
+ * **22 高低于 v3 用户已批的 29 下限**（29 是两枚横排时代的数），这是 2×2
+ * 的几何必然；Chief 2026-11-30 已拍「接受 22px 命中高」，不得再以「低于 29」
+ * 打回，也不得用加高 foot 的办法换 29（那会拿走 bt-list 的高度）。
  *
- * 【刷新（§4 / §7）】list passive scroll、list ResizeObserver、core pass、
+ * 【角标（等边三角去除斜边）】只画构成该角的两条边，同一 stroke、2.5px、
+ * var(--bt-accent, currentColor)，focus-visible 再加粗到 3.5：
+ *   左上 = 顶边 + 左边；右上 = 顶边 + 右边；
+ *   左下 = 左边 + 底边；右下 = 右边 + 底边。
+ *
+ * 【四态】不可滚→四枚全隐；在顶→隐左上；到底→隐左下；无上一组头→隐右上；
+ * 无下一组头→隐右下。ε=1px。隐藏用 display:none：同时脱离渲染、指针、Tab 顺序。
+ * 「上/下一组头」= 严格在当前滚动位置之上/之下最近的分组头；人在组中间时
+ * 第一次按回到本组头、再按才到上一组（逐头推进，不跳空）。
+ *
+ * 【贴边不循环】末组按「下一组」绕回首组是一次大跨度、且与「下一组」语义相反
+ * 的跳转，用户不会预期；两端本就由「滚到顶 / 滚到底」覆盖。故首/末组时隐藏对应
+ * 钮，不绕回。
+ *
+ * 【刷新（v3 §4 / §7）】list passive scroll、list ResizeObserver、core pass、
  * window resize。list 内部滚动只重判显隐不重定位；RO/resize/pass 才重定位。
  *
- * 【dispose（§7）】摘 scope/host/form 属性、移除 layer、解绑 scroll/RO/resize、
+ * 【dispose（v3 §7）】摘 scope/host/form 属性、移除 layer、解绑 scroll/RO/resize、
  * 清模块态。FIBRE 世代标记。
  */
 var SE_SCROLLJUMP_ATTR = "data-se-scroll-jump";
 var SE_SCROLLJUMP_HOST_ATTR = "data-se-scroll-jump-host";
 var SE_SCROLLJUMP_LAYER_ATTR = "data-se-scroll-jump-layer";
 var SE_SCROLLJUMP_SCOPE_ATTR = "data-se-sj-scope";
-/* 条高：44 = 命中盒下限（规格 :220 / N2 / N3 / W4），rail 与 wide 同值。
- * 11-28 晚曾按形态缩成 rail 28，被 Chief 判为越权并回滚——条高不是本轮杠杆。 */
+/* 条高 44：v5 之后 rail 层高改为 foot.height（148，四角是 36×22 / 24×22 两排），
+ * 44 只剩两处用途——wide 层的行内条高，以及 85 段首帧（foot 还没量到时）的兜底高。
+ * 11-28 晚曾按形态缩成 rail 28，被 Chief 判为越权并回滚。 */
 var SE_SJ_BAR_HEIGHT = 44;
-/* 叠半量：wide 条高的一半（22）。rail 的叠半见 SE_SJ_FOOT_PAD 注释。 */
-var SE_SJ_OVERLAP = 22;
-/* rail foot 顶部内边距：24 = 三角 28 − 叠半 14 + 三角到首钮 8 + 2px 抗抖净空。 */
+/* rail 层宽：foot 36 + 两侧各 26 净空 = 88（26 = (88 − 36) / 2，由钮中心
+ * x = 43.5 反推；v5 §2.2）。四格中竖槽心 x = 44 落在钮中心列上，
+ * 三枚宿主钮的中心永不被覆盖。 */
+var SE_SJ_RAIL_W = 88;
+/* rail foot 顶部内边距：24 = 角标 28 − 叠半 14 + 角标到首钮 8 + 2px 抗抖净空。 */
 var SE_SJ_FOOT_PAD = 24;
+/* rail list 底边吃掉的 .bt-side 行 gap（见上：6px 白拿的高度）。 */
+var SE_SJ_LIST_MBE = -6;
 /* rail foot 钮间距：回滚为宿主原值 8（11-28 曾收 0 换 16px，越权，已回滚）。
  * 保留常量只为让 85-css 显式写回宿主值，避免继承漂移。 */
 var SE_SJ_FOOT_GAP = 8;
-/* rail list 底部让位（唯一在册的 y 杠杆）。
- * 11-28 定 1：每减 1px → list 高 +1、条顶与三角同步下移 1px；命中盒高由
- * SE_SJ_RAIL_HIT_HEIGHT 派生（三角 28 + 让位），顶边贴 layer 顶。
- * 1 = 用户指定的 top:15px（44 − (28 + 1) = 15）。
- * 11-29 用户令：layer top 再下移 10px、bt-list 再高 10px → 让位 1−10=−9
- * （584 实测 layer.top 721→731）。不变量仍闭合：foot.top = list.bottom +
- * 让位 + side.gap 6 保持不动、btnTop 不动、盒底 = btnTop − 2 成立。 */
-var SE_SJ_LIST_RESERVE = -9;
+/* rail list 底边：v5 §2.4 的「让位」整条删除（原 SE_SJ_LIST_RESERVE = −9 是给
+ * 44px 横条让位，层已整体落在 foot 矩形内，不再需要）。
+ * 但 .bt-side 是 flex column 且有 6px 行 gap：实测 mbe=0 时 list.bottom=722、
+ * foot.top=728，k3 稿的「list.bottom === foot.top、listH=571」不成立。
+ * 故保留一个只吃 gap 的负边距 −6：list.bottom === foot.top（±0.5）、
+ * listH = 577 ± 1（v4 是 580，v5 归零版是 571）——用户红线
+ * 「rail 态优先给 bt-list 腾可视高度」，能白拿的 6px 不还回去。 */
 /* rail 顶部按钮组（宿主 .bt-rail-top）：11-28 曾收 gap 8→4 / padding 8→0 换 20px，
  * 越权，已整条回滚并删除对应 CSS 规则；此处不留常量。 */
 /* 形态标记属性（挂在 .bt-side 上，供 85-css 分形态写规则）。 */
 var SE_SCROLLJUMP_FORM_ATTR = "data-se-sj-form";
-/* 视觉三角 28×28 贴各自命中盒外上角（§3.1）。 */
+/* rail 形态的 body 级标记（v5 §3.1）：85-css 用 body[data-se-sj-rail] 选择器
+ * 给升级 badge 让位，替代原先的 :has(> [data-se-scroll-jump-layer])——:has()
+ * 不支持的宿主会整条规则丢弃，badge 又压回右上格，等于把 bug 留成环境依赖。 */
+var SE_SJ_RAIL_BODY_ATTR = "data-se-sj-rail";
+/* 视觉角标 28×28 贴各自命中格的**外角**（§3.1）。四枚共用同一尺寸。 */
 var SE_SJ_TRIANGLE_SIZE = 28;
-/* rail 命中盒高 = 三角高 + 让位。命中盒顶边贴 layer 顶（= list 底），
- * 故底边恒落在 btnTop − 2（不变量，见 §2.2），钮一格不会被盖；
- * 让位越小 → 盒越矮 → 三角越贴近首钮、list 越高。让位 1 时盒高 29、
- * 三角顶比改前低 15px，等价于用户指定的 top:15px。
- * wide 不受影响，仍用 SE_SJ_BAR_HEIGHT(44)。 */
-var SE_SJ_RAIL_HIT_HEIGHT = SE_SJ_TRIANGLE_SIZE + SE_SJ_LIST_RESERVE;
 var SE_SCROLLJUMP_TOP_D =
   "M6 4h12v2H6zm.707 11.707L11 11.414V20h2v-8.586l4.293 4.293l1.414-1.414L12 7.586l-6.707 6.707z";
 var SE_SCROLLJUMP_BOTTOM_D =
   "M6 18h12v2H6zm5-14v8.586L6.707 8.293L5.293 9.707L12 16.414l6.707-6.707l-1.414-1.414L13 12.586V4z";
+/* 组间跳用双箭头（chevrons，24 坐标系），与「滚到顶/底」的单箭头区分语义：
+ * prev = 双上箭头（上一组在上方），next = 双下箭头（下一组在下方）。 */
+var SE_SJ_CHEVRONS_UP_D =
+  "M12 3.5L4.5 11h3.4L12 6.9 16.1 11h3.4zM12 12.5L4.5 20h3.4L12 15.9 16.1 20h3.4z";
+var SE_SJ_CHEVRONS_DOWN_D =
+  "M12 20.5L4.5 13h3.4L12 17.1 16.1 13h3.4zM12 11.5L4.5 4h3.4L12 8.1 16.1 4h3.4z";
+/* 四枚角钮的英文名（用户 11-30 指定）→ 落 data-se-sj-name，供量测对账。 */
+var SE_SJ_LABELS = {
+  top: "scroll-bt-list-top",
+  bottom: "scroll-bt-list-bottom",
+  prev: "scroll-previous-group",
+  next: "scroll-next-group"
+};
+/* aria-label / title（W32 口径，中文可读名）。
+ * 2026-11-30 21:2x 文案更正：实现是「逐头推进」——人在组中间时第一次按
+ * 回到本组头，所以 title 不能写「跳到上一组/下一组」（那是跨组语义），
+ * 统一改成「上一个分组头 / 下一个分组头」。四个英文名与 data-se-sj-name 不动。 */
+var SE_SJ_ARIA = {
+  top: "滚动到 bt-list 顶部",
+  bottom: "滚动到 bt-list 底部",
+  prev: "跳到上一个分组头",
+  next: "跳到下一个分组头"
+};
 var seSjTopBtn = null;
 var seSjBottomBtn = null;
+var seSjPrevBtn = null;
+var seSjNextBtn = null;
 var seSjLayer = null;
 var seSjHost = null;       /* foot（保留 36px 紧凑规则作用域） */
 var seSjScope = null;      /* .bt-side.bt-rail（list margin-block-end 让位作用域） */
@@ -102,18 +163,15 @@ var seSjLastBarH = null;
 var SE_SJ_EDGE_EPS = 1;
 
 function seScrollJumpIcon(which) {
-  /* v2.1 修复：三角轮廓从「CSS border + clip-path」改为 SVG stroke path。
-   * 根因：clip-path 只裁已有 border 像素，不会沿斜边生成新描边，导致 ⌐/¬
-   * 形态（顶边+竖边，斜边零像素）。改用一条带 stroke 的 path 画三角轮廓。
-   *
-   * 2026-11-29 用户令：斜边不渲染，只留两条直角边（顶边 + 竖边），
-   * 线宽 1.5 → 2.5、颜色 currentColor → var(--bt-accent, currentColor)。
-   * 因此 path 不再闭合（去掉 Z），斜边像素归零；两条边仍是同一 stroke。
-   *
+  /* 角标 = 等边三角去除斜边：只画构成该角的两条边，同一 stroke、2.5px、
+   * var(--bt-accent, currentColor)，focus-visible 再加粗到 3.5（85-css）。
+   * 四角对应：
+   *   top（左上）   = 左边 + 顶边：M1.25 26.75 V1.25 H26.75
+   *   bottom（左下）= 左边 + 底边：M1.25 1.25 V26.75 H26.75
+   *   prev（右上）  = 顶边 + 右边：M1.25 1.25 H26.75 V26.75
+   *   next（右下）  = 右边 + 底边：M26.75 1.25 V26.75 H1.25
    * viewBox 0 0 28 28、svg 28×28；2.5 stroke 半宽 1.25，path 内缩 1.25
-   * 让描边正好贴住盒边界、不被裁半。内缩而非 overflow:visible，是为了让
-   * svg 盒尺寸 = 视觉尺寸 28，N6 的「三角 bbox 28×28 ±1」直接对得上 svg 盒。
-   */
+   * 让描边正好贴住盒边界、不被裁半（svg 盒尺寸 = 视觉尺寸，便于量测）。 */
   var SVG = "http://www.w3.org/2000/svg";
   var svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("width", "28");
@@ -121,35 +179,38 @@ function seScrollJumpIcon(which) {
   svg.setAttribute("viewBox", "0 0 28 28");
   svg.setAttribute("fill", "none");
   svg.setAttribute("aria-hidden", "true");
-  /* 外层轮廓 path：两条直角边，不画斜边（2026-11-29 用户令）。
-   * bottom（左钮，直角左上）：M26.75 1.25 H1.25 V26.75
-   *   顶边从右到左，再沿左边向下；斜边不画（无 Z、无第三段）。
-   * top（右钮，直角右上）：M1.25 1.25 H26.75 V26.75
-   *   顶边从左到右，再沿右边向下；斜边不画（无 Z、无第三段）。
-   * 内缩 1.25 = 2.5 stroke 半宽，描边不越出 28 盒。 */
+  var OUTLINE_D = {
+    top: "M1.25 26.75 V1.25 H26.75",
+    bottom: "M1.25 1.25 V26.75 H26.75",
+    prev: "M1.25 1.25 H26.75 V26.75",
+    next: "M26.75 1.25 V26.75 H1.25"
+  };
   var outline = document.createElementNS(SVG, "path");
-  outline.setAttribute("d", which === "top"
-    ? "M1.25 1.25 H26.75 V26.75"
-    : "M26.75 1.25 H1.25 V26.75");
+  outline.setAttribute("d", OUTLINE_D[which] || OUTLINE_D.top);
   outline.setAttribute("fill", "none");
   outline.setAttribute("stroke", "var(--bt-accent, currentColor)");
   outline.setAttribute("stroke-width", "2.5");
   outline.setAttribute("stroke-linejoin", "miter");
   outline.setAttribute("data-se-sj-outline", "");
   svg.appendChild(outline);
-  /* 箭头 path 沿用 Boxicons v2 官方（24 坐标系）。svg viewBox 已是 28，需要把
-   * 24 的箭头映射到 28 里的合适位置：用 <g transform="translate(...) scale(...)">
-   * 把箭头缩到 14×14 并摆到三角质心附近（距直角边约 1/3，§3.1）。
-   * 缩放 14/24 ≈ 0.5833；左钮（bottom）箭头放左上三角质心 ≈ (9.3, 9.3)，
-   * translate(2.3, 2.3)；右钮（top）质心 ≈ (18.7, 9.3)，translate(11.7, 2.3)。 */
+  /* 箭头沿用 Boxicons v2 官方 24 坐标系，缩到 14×14（scale 0.5833），
+   * 摆进各自角标的内侧空档（3.5 起，避开 2.5 描边）。
+   * 组间跳用双箭头（chevrons），与「滚到顶/底」的单箭头区分。 */
+  var GLYPH_TF = {
+    top: "translate(3.5 3.5) scale(0.5833)",
+    bottom: "translate(3.5 10.5) scale(0.5833)",
+    prev: "translate(10.5 3.5) scale(0.5833)",
+    next: "translate(10.5 10.5) scale(0.5833)"
+  };
   var g = document.createElementNS(SVG, "g");
-  g.setAttribute("transform", which === "top"
-    ? "translate(11.7 2.3) scale(0.5833)"
-    : "translate(2.3 2.3) scale(0.5833)");
+  g.setAttribute("transform", GLYPH_TF[which] || GLYPH_TF.top);
   var p = document.createElementNS(SVG, "path");
-  /* §3.2：左钮 = ↓ 滚到底 = bottom path；右钮 = ↑ 滚到顶 = top path。
-   * 「which」语义是「点击后的滚动方向」，与 path 同名——别弄反。 */
-  p.setAttribute("d", which === "top" ? SE_SCROLLJUMP_TOP_D : SE_SCROLLJUMP_BOTTOM_D);
+  var glyphD;
+  if (which === "top") glyphD = SE_SCROLLJUMP_TOP_D;
+  else if (which === "bottom") glyphD = SE_SCROLLJUMP_BOTTOM_D;
+  else if (which === "prev") glyphD = SE_SJ_CHEVRONS_UP_D;
+  else glyphD = SE_SJ_CHEVRONS_DOWN_D;
+  p.setAttribute("d", glyphD);
   p.setAttribute("fill", "currentColor");
   p.setAttribute("stroke", "none");
   g.appendChild(p);
@@ -161,10 +222,12 @@ function seScrollJumpMakeBtn(which) {
   var btn = document.createElement("button");
   btn.type = "button";
   btn.className = "se-scroll-jump";
-  var label = which === "top" ? "滚动到顶部" : "滚动到底部";
-  btn.setAttribute("aria-label", label);
-  btn.setAttribute("title", label);
+  /* aria-label = 用户 11-30 指定的四个英文名（逐字，可机器核对）；
+   * title = 中文可读名（W32 口径），悬停提示用。 */
+  btn.setAttribute("aria-label", SE_SJ_LABELS[which] || which);
+  btn.setAttribute("title", SE_SJ_ARIA[which] || which);
   btn.setAttribute(SE_SCROLLJUMP_ATTR, which);
+  btn.setAttribute("data-se-sj-name", SE_SJ_LABELS[which] || which);
   btn.__seSjFibre = FIBRE;
   btn.appendChild(seScrollJumpIcon(which));
   btn.addEventListener("pointerdown", function (e) {
@@ -189,11 +252,78 @@ function seScrollJumpList() {
   return null;
 }
 
+/* ---- 组间跳：以 bt-list 当前滚动位置为基准找上/下一个分组头 ------------
+ * 分组头 = section 边界，按 DOM 形态三选一（与 rankHeadSecId 同口径）：
+ *   rail 展开态 .bt-rail-sec-div[data-sec-id]、rail 折叠态 .bt-rail-sec[data-sec-id]、
+ *   wide .bt-sec[data-sec-id]；未分组合成头 [data-se-ung-head] / .bt-sec-ungrouped
+ *   同样是分组边界，一并算头。
+ * 位置用「元素 rect − list rect + scrollTop」换算成内容坐标，不依赖 offsetParent
+ * 链（宿主有多层定位容器）。focus 隐藏功能把分组 display:none 后 rect 全 0，
+ * 直接跳过——跳转会落到下一个可见分组头。 */
+function seScrollJumpHeadTops(list) {
+  var tops = [];
+  try {
+    var lr = list.getBoundingClientRect();
+    var st = list.scrollTop;
+    var sel = ".bt-rail-sec-div[data-sec-id],.bt-rail-sec[data-sec-id]," +
+      ".bt-sec[data-sec-id],[" + SE_UNG_HEAD_ATTR + "],.bt-sec-ungrouped";
+    var els = list.querySelectorAll(sel);
+    /* 同一 section 会命中两个都带 data-sec-id 的元素（宿主 rail 折叠态
+     * .bt-rail-sec[data-sec-id] 包住 .bt-rail-sec-div[data-sec-id]，
+     * ds-bot/client.js:49935-49942），同一位置因此被返回两次。按 data-sec-id
+     * 去重留最小 top；无 id 的（合成头 / 未分组头）按取整位置去重。 */
+    var byKey = {};
+    for (var i = 0; i < els.length; i++) {
+      var r = els[i].getBoundingClientRect();
+      if (r.width <= 0 && r.height <= 0) continue;
+      var t = r.top - lr.top + st;
+      var sid = els[i].getAttribute ? els[i].getAttribute("data-sec-id") : null;
+      var key = sid ? "id:" + sid : "t:" + Math.round(t);
+      if (byKey[key] === undefined || t < byKey[key]) byKey[key] = t;
+    }
+    for (var k in byKey) {
+      if (Object.prototype.hasOwnProperty.call(byKey, k)) tops.push(byKey[k]);
+    }
+    tops.sort(function (a, b) { return a - b; });
+  } catch (e) {}
+  return tops;
+}
+
+/* dir < 0 → 严格在当前滚动位置之上最近的头；dir > 0 → 之下最近的头。
+ * 找不到返回 null（贴边）。ε 与顶/底判定同源。 */
+function seScrollJumpPickHead(tops, cur, dir) {
+  var best = null;
+  for (var i = 0; i < tops.length; i++) {
+    var t = tops[i];
+    if (dir < 0) {
+      if (t < cur - SE_SJ_EDGE_EPS && (best === null || t > best)) best = t;
+    } else if (t > cur + SE_SJ_EDGE_EPS && (best === null || t < best)) {
+      best = t;
+    }
+  }
+  return best;
+}
+
 function seScrollJumpGo(which) {
   try {
     var list = seSjList && seSjList.isConnected ? seSjList : seScrollJumpList();
     if (!list) return;
-    var top = which === "top" ? 0 : Math.max(0, list.scrollHeight - list.clientHeight);
+    var top;
+    if (which === "top") {
+      top = 0;
+    } else if (which === "bottom") {
+      top = Math.max(0, list.scrollHeight - list.clientHeight);
+    } else {
+      /* prev / next：按当前滚动位置找最近的分组头（见上方口径注释）。
+       * 贴边不循环：末组再按「下一组」绕回首组是一次大跨度、且与「下一组」
+       * 语义相反的跳转；两端本就由「滚到顶/底」覆盖。找不到目标时该钮已被
+       * refresh 隐藏（hidden 同时脱离指针与 Tab），这里直接返回。 */
+      top = seScrollJumpPickHead(
+        seScrollJumpHeadTops(list), list.scrollTop, which === "prev" ? -1 : 1);
+      if (top === null) return;
+      /* 与 refresh 同一条可达性守卫：目标在 max 之外就滚不过去。 */
+      if (top > Math.max(0, list.scrollHeight - list.clientHeight) + 0.5) return;
+    }
     if (typeof list.scrollTo === "function") list.scrollTo({ top: top, behavior: "auto" });
     else list.scrollTop = top;
     seScrollJumpRefresh();
@@ -210,8 +340,19 @@ function seScrollJumpRefresh() {
     var overflow = list.scrollHeight > list.clientHeight + SE_SJ_EDGE_EPS;
     var atTop = list.scrollTop <= SE_SJ_EDGE_EPS;
     var atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - SE_SJ_EDGE_EPS;
+    /* 组间跳两枚：不可滚时一并隐藏；否则按「上/下是否还有分组头」显隐。
+     * 下一组头若落在最大可滚位置之外（滚不到它），按不可用处理：
+     * 否则点下去只会被浏览器夹到 max，成为一枚「点了没反应」的死钮。 */
+    var tops = overflow ? seScrollJumpHeadTops(list) : [];
+    var maxTop = Math.max(0, list.scrollHeight - list.clientHeight);
+    var prevT = seScrollJumpPickHead(tops, list.scrollTop, -1);
+    var nextT = seScrollJumpPickHead(tops, list.scrollTop, 1);
+    var hasPrev = prevT !== null;
+    var hasNext = nextT !== null && nextT <= maxTop + 0.5;
     if (seSjTopBtn) seSjTopBtn.hidden = !overflow || atTop;
     if (seSjBottomBtn) seSjBottomBtn.hidden = !overflow || atBottom;
+    if (seSjPrevBtn) seSjPrevBtn.hidden = !overflow || !hasPrev;
+    if (seSjNextBtn) seSjNextBtn.hidden = !overflow || !hasNext;
   } catch (e) {}
 }
 
@@ -244,54 +385,35 @@ function seScrollJumpWideLeft(foot) {
   return right;
 }
 
-/* 条（layer）高：两形态同值 44，恒不变——它只是「三角+让位」的容器。
- * 11-28 曾把 rail 的 layer 缩到 28，被 Chief 判为越权并回滚。 */
-function seScrollJumpBarHeight() {
-  return SE_SJ_BAR_HEIGHT;
-}
-
-/* 命中盒高：rail = 三角 28 + 让位（让位 1 → 29），wide = 44。
- * 命中盒顶边恒贴 layer 顶（top:0）——layer 顶 = list 底，所以让位每减 1px，
- * list 底与三角同步下移 1px（让位 1 时三角比原位置低 15px = 用户要的 top:15），
- * 盒底则停在 list 底 + 29 = btnTop − 2，钮一格不被盖。 */
-function seScrollJumpHitHeight() {
-  return seSjForm === "rail" ? SE_SJ_RAIL_HIT_HEIGHT : SE_SJ_BAR_HEIGHT;
-}
-
-function seScrollJumpApplyBarHeight() {
-  if (!seSjLayer) return;
-  var h = seScrollJumpBarHeight();
-  var hitH = seScrollJumpHitHeight();
-  if (seSjLastBarH === h + ":" + hitH) return;
-  seSjLayer.style.height = h + "px";
-  /* 命中盒：顶边不动（贴 layer 顶），只按形态改高度，底边随之落位。 */
-  if (seSjBottomBtn) seSjBottomBtn.style.height = hitH + "px";
-  if (seSjTopBtn) seSjTopBtn.style.height = hitH + "px";
-  seSjLastBarH = h + ":" + hitH;
-}
-
-/* 重定位（§2.2 / §2.3）。两形态分两路，先比后写；list 内部滚动不调用。 */
+/* 命中盒尺寸与四角落位全在 85-css（v5 §2.2：rail 上排 36×22 落 l=0/52、
+ * 下排 24×22 落 l=0/64、t=0/126；wide 四枚 50%/50%）。
+ * JS 只写层本身的 left/top/width/height：rail 高度 = foot.height（动态读，
+ * 实测 148），wide 高度 = foot.height（44）。v4 的「层高恒 44」随锚点改到
+ * foot 矩形一并作废（v5 §2.2 末），seScrollJumpBarHeight() 同轮删除（死代码）。 */
 function seScrollJumpReposition() {
   try {
     if (!seSjLayer) return;
     var list = seSjList;
     if (!list || !list.isConnected) return;
-    seScrollJumpApplyBarHeight();
-    var lr = list.getBoundingClientRect();
-    var left, top, width;
+    var foot = seSjHost;
+    var fr = foot && foot.isConnected ? foot.getBoundingClientRect() : null;
+    if (!fr) return;
+    var left, top, width, height;
     if (seSjForm === "wide") {
-      var foot = seSjHost;
-      var fr = foot && foot.isConnected ? foot.getBoundingClientRect() : null;
-      if (!fr) return;
+      /* wide（v5 §2.3 = v4 §2.3 原样）：层 = 两枚宿主钮右侧空带。
+       * left = 末钮右缘 + 2（2px 间隙是 v5 落实的硬判据），宽 = foot.right − left。 */
       var startX = seScrollJumpWideLeft(foot);
-      left = Math.round(startX);
-      width = Math.round(fr.right - startX);
+      left = Math.round(startX) + 2;
+      width = Math.round(fr.right - left);
       top = Math.round(fr.top);
+      height = Math.round(fr.height);
     } else {
-      /* rail：条 = list 满宽（88），左对齐 list 左缘，top = list 底边。 */
-      width = Math.max(88, Math.round(lr.width));
-      left = Math.round(lr.left - (width - lr.width) / 2);
-      top = Math.round(lr.bottom);
+      /* rail（v5 §2.2）：层矩形 = foot 矩形，横向扩到 88 宽整条带；
+       * 左缘 = foot 中心 − 44（实测 25.5 + 18 − 44 = −0.5 → 0）。 */
+      width = SE_SJ_RAIL_W;
+      left = Math.round(fr.left + fr.width / 2 - SE_SJ_RAIL_W / 2) || 0;
+      top = Math.round(fr.top);
+      height = Math.round(fr.height);
     }
     if (seSjLastLeft !== left) {
       seSjLayer.style.left = left + "px";
@@ -304,6 +426,10 @@ function seScrollJumpReposition() {
     if (seSjLastWidth !== width) {
       seSjLayer.style.width = width + "px";
       seSjLastWidth = width;
+    }
+    if (seSjLastBarH !== height) {
+      seSjLayer.style.height = height + "px";
+      seSjLastBarH = height;
     }
   } catch (e) {}
 }
@@ -347,11 +473,15 @@ function seScrollJumpDispose() {
     try { window.removeEventListener("resize", seScrollJumpOnResize); } catch (e) {}
     seSjResizeBound = false;
   }
-  /* 摘 layer（含两钮）；清引用。 */
+  /* 摘 layer（含四钮）；清引用。 */
   if (seSjLayer && seSjLayer.parentNode) seSjLayer.parentNode.removeChild(seSjLayer);
   seSjLayer = null;
+  /* 摘 body 上的 rail 标记，badge 让位规则随之失效（v5 §3.1）。 */
+  try { document.body.removeAttribute(SE_SJ_RAIL_BODY_ATTR); } catch (eRB) {}
   seSjTopBtn = null;
   seSjBottomBtn = null;
+  seSjPrevBtn = null;
+  seSjNextBtn = null;
   /* 摘 foot host 标记（36px 紧凑规则作用域；只在本世代挂上的 foot 上移除）。 */
   if (seSjHost && seSjHost.removeAttribute) {
     try { seSjHost.removeAttribute(SE_SCROLLJUMP_HOST_ATTR); } catch (eH) {}
@@ -462,7 +592,7 @@ function syncScrollJump() {
       }
     }
 
-    /* 建 layer + 两钮（幂等：只在缺失时建；已存在不动）。 */
+    /* 建 layer + 四钮（幂等：只在缺失时建；已存在不动）。 */
     if (!seSjLayer || !seSjLayer.isConnected) {
       seSjLayer = document.createElement("div");
       seSjLayer.setAttribute(SE_SCROLLJUMP_LAYER_ATTR, "");
@@ -473,11 +603,28 @@ function syncScrollJump() {
       seSjLastBarH = null;
       seSjTopBtn = seScrollJumpMakeBtn("top");
       seSjBottomBtn = seScrollJumpMakeBtn("bottom");
-      /* §3.2：左钮 = ↓ 滚到底 = bottom；右钮 = ↑ 滚到顶 = top。
-       * DOM 顺序：bottom 在前（左）、top 在后（右），CSS 用 left/right 锚定。 */
-      seSjLayer.appendChild(seSjBottomBtn);
+      seSjPrevBtn = seScrollJumpMakeBtn("prev");
+      seSjNextBtn = seScrollJumpMakeBtn("next");
+      /* 四角定位全在 85-css（left/right + top/bottom + 50%/28%），JS 不写
+       * 每枚按钮的 inline 几何；DOM 顺序只为可读性，不影响落位。 */
       seSjLayer.appendChild(seSjTopBtn);
+      seSjLayer.appendChild(seSjPrevBtn);
+      seSjLayer.appendChild(seSjBottomBtn);
+      seSjLayer.appendChild(seSjNextBtn);
       document.body.appendChild(seSjLayer);
+    }
+    /* 条自带形态属性：85-css 的「rail 下排收窄」按它生效——条在 body 下，
+     * 拿不到 .bt-side 上的形态属性。 */
+    if (seSjLayer.getAttribute(SE_SCROLLJUMP_FORM_ATTR) !== form) {
+      seSjLayer.setAttribute(SE_SCROLLJUMP_FORM_ATTR, form);
+    }
+    /* body 上的 rail 标记（v5 §3.1）：供 85-css 给升级 badge 让位。 */
+    if (form === "rail") {
+      if (document.body.getAttribute(SE_SJ_RAIL_BODY_ATTR) !== "") {
+        document.body.setAttribute(SE_SJ_RAIL_BODY_ATTR, "");
+      }
+    } else if (document.body.getAttribute(SE_SJ_RAIL_BODY_ATTR) !== null) {
+      document.body.removeAttribute(SE_SJ_RAIL_BODY_ATTR);
     }
 
     seScrollJumpBindList(list);

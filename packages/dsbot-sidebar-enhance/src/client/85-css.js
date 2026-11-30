@@ -9,21 +9,27 @@ const BASE_CSS = [
   ".bt-leftcol{--tp-divider:#000}",
   "body[data-ds-dark-theme] .bt-leftcol{--tp-divider:#fff}",
   ".bt-leftcol [" + SE_UNG_HEAD_ATTR + "]{pointer-events:none}",
-  /* ---- scroll-jump v3：两形态常驻（rail 叠半 / wide foot 行内） -------------
-   * 权威规格：.trellis/spec/sidebar-enhance/scroll-jump-plan-v3.md（k3 定案）。
+  /* ---- scroll-jump v5：四角贴「控制钮带」的四角，两形态常驻 --------------
+   * 权威规格：.trellis/spec/sidebar-enhance/scroll-jump-plan-v5.md（v5-rev1，
+   * 锚点修正增量）+ 63-scroll-jump 段头。用户 11-30 令：左上 scroll-bt-list-top、
+   * 左下 scroll-bt-list-bottom、右上 scroll-previous-group、右下 scroll-next-group；
+   * 21:02 贴图纠偏：四角锚的是控制钮列（chevron / gear / plug 竖排三圆钮）那个
+   * 方框的四个角，不是 bt-list 下方的 44px 横条。
    *
-   * 【形态，不是视口】所有规则的门槛都是 side 上的 data-se-sj-form 属性
+   * 【形态，不是视口】所有规则的门槛都是形态属性 data-se-sj-form
    * （由 63-scroll-jump 段按「foot 是否竖排」写入 rail|wide），不是媒体查询。
-   * 用户在 11-28 明令 se-scroll-jump 是常驻 feature，1280 也必须出钮。
    *
-   * 【rail 叠半账本（§3.1）】三条同时成立才叫叠半：
-   *   foot padding-top 24（原 8）→ 首钮下移，给条底留 2px 净空
-   *   list margin-block-end 16（= 22 − side.gap 6）→ list 底让出条的上半 22px
-   *   条 top = list.bottom（JS 写）
-   * 结果：bar.bottom − foot.top = 22（叠一半）、list +56px、foot −28px。
+   * 【rail 几何（v5 §2.2）】层 = foot 矩形横向扩成 88 宽整条带：
+   *   上排 36×22 落 l=0 / l=52（竖槽 x 36..52 恒空，槽心 44 ≈ 钮心 43.5）
+   *   下排 24×22 落 l=0 / l=64（中间 x 24..64 恒空，让开 plug 圆钮）
+   *   上排落在 foot 的 padding-top 24 空带里，与首钮零重叠。
+   * 【list 让位】v5 §2.4 已删除（原 SE_SJ_LIST_RESERVE = −9）：层整体落在 foot
+   * 矩形内，与 list 无竖向交叠，故只吃 6px 行 gap（SE_SJ_LIST_MBE = −6）、
+   * 不变量 list.bottom === foot.top、listH = 577±1（真机 584）。
    *
-   * 【wide 行内（§2.3）】条是 foot 的绝对定位子层，宽度/位置由 JS 按
-   * 「foot 右缘 − 最后一枚原生钮右缘」写入；list 零损失、foot 零改动。 */
+   * 【wide 行内（v5 §2.3 = v4 §2.3）】层是 body 级 fixed，几何对齐
+   * 「最后一枚原生钮右缘 + 2 → foot 右缘」的空带（JS 写）；list 零损失、
+   * foot 零改动、每格 86×22。 */
 
   /* rail foot 的 36px 紧凑规格（宿主窄屏会放大到 56px）。
    * 门槛是形态属性，不是断点——条款 14：不许回退 36px、不许删这条覆盖。
@@ -37,10 +43,12 @@ const BASE_CSS = [
     "padding:0;margin:0;box-sizing:border-box}" +
   ".bt-leftcol .bt-leftcol-foot.bt-leftcol-foot-rail[" + SE_SCROLLJUMP_HOST_ATTR + "]" +
     ">:is(.bt-round,.bt-account)>svg{width:20px;height:20px}",
-  /* rail：foot 顶部内边距 24（原 8），给叠半的条底留 2px 净空；
-   * 钮间距显式写回宿主原值 8（本轮不动，不是杠杆）。 */
+  /* rail：foot 顶部内边距 24（原 8）——v5 起它是「上排两格」的落位空带
+   * （上排 y = foot.top..foot.top+22，宿主首钮从 +24 起），不是让位杠杆；
+   * 钮间距显式写回宿主原值 8（本轮不动，不是杠杆）。
+   * list 不再为横条让位（v5 §2.4）：只吃 .bt-side 的 6px 行 gap（SE_SJ_LIST_MBE）。 */
   ".bt-side[" + SE_SCROLLJUMP_SCOPE_ATTR + "][data-se-sj-form=rail]>.bt-list{" +
-    "margin-block-end:" + SE_SJ_LIST_RESERVE + "px}",
+    "margin-block-end:" + SE_SJ_LIST_MBE + "px}",
   ".bt-side[" + SE_SCROLLJUMP_SCOPE_ATTR + "][data-se-sj-form=rail]>.bt-leftcol-foot," +
   ".bt-leftcol .bt-leftcol-foot.bt-leftcol-foot-rail[" + SE_SCROLLJUMP_HOST_ATTR + "]" +
     "[data-se-sj-form=rail]{" +
@@ -51,31 +59,60 @@ const BASE_CSS = [
     "margin-block-end:0px}",
   ".bt-leftcol .bt-leftcol-foot[" + SE_SCROLLJUMP_HOST_ATTR + "][data-se-sj-form=wide]{" +
     "position:relative}",
-  /* 【条：body 级 fixed layer】脱离 .bt-side 的 flex 与 React 托管子树；
+  /* 【层：body 级 fixed layer】脱离 .bt-side 的 flex 与 React 托管子树；
    * pointer-events:none 让空白区不挡宿主；z-index:26 高于 .bt-leftcol z25、
-   * 低于 .sidebar-func-float z30。left/top/width 全部由 JS 按形态写入。
-   * height 这里只给 wide 的默认 44（命中盒下限）；rail 28 由 JS 写 inline 覆盖。 */
+   * 低于 .sidebar-func-float z30。left/top/width/height 全由 JS 按形态写入
+   * （rail = foot 矩形横向扩成 88 宽整条带、height = foot.height 实测 148；
+   *  wide = 空带、height = 44）。这里的 88×44 只是首帧兜底值。 */
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "]{" +
     "position:fixed;left:0;top:0;width:88px;height:" + SE_SJ_BAR_HEIGHT + "px;" +
     "pointer-events:none;z-index:26;display:block}",
-  /* 【两枚命中盒】各占条宽一半。宽达标：rail 44×28、wide 87×44。
-   * 高由 JS 按形态写 inline；这里给 wide 的 44 作默认。 */
+  /* 【四枚命中盒 · 2×2】每格 22 高。wide 用百分比（层宽由空带算，四枚各 50%）；
+   * rail 用显式 px（v5 §2.2：上排 36×22 落 l=0 / l=52、下排 24×22 落 l=0 / l=64），
+   * 因为上下两排宽度不同，百分比表达不了。上下排都用 top/bottom 贴边，
+   * 层高变化（foot.height 148）时自然落到底部两格。 */
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]{" +
-    "position:absolute;top:0;width:50%;height:" + SE_SJ_BAR_HEIGHT + "px;box-sizing:border-box;" +
+    "position:absolute;box-sizing:border-box;overflow:visible;" +
     "padding:0;margin:0;border:0;background:transparent;cursor:pointer;" +
     "color:var(--bt-ink,CanvasText);pointer-events:auto;opacity:.78;" +
     "display:block}",
-  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom]{left:0}",
-  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top]{right:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top]{" +
+    "left:0;top:0;width:50%;height:50%}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=prev]{" +
+    "right:0;top:0;width:50%;height:50%}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom]{" +
+    "left:0;bottom:0;width:50%;height:50%}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=next]{" +
+    "right:0;bottom:0;width:50%;height:50%}",
+  /* rail 四格显式几何：上排 36×22 贴外角（落在 foot padding-top 24 空带里，
+   * 与首钮零重叠）；下排 24×22 缩到 plug 圆钮外侧净空（左格 x 0..24、
+   * 右格 x 64..88，中间 x 24..64 恒空）。命中区严格这些矩形，不随 glyph 变。 */
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "][" + SE_SCROLLJUMP_FORM_ATTR + "=rail]" +
+    " .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top]{" +
+    "left:0;top:0;width:36px;height:22px}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "][" + SE_SCROLLJUMP_FORM_ATTR + "=rail]" +
+    " .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=prev]{" +
+    "right:0;top:0;width:36px;height:22px}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "][" + SE_SCROLLJUMP_FORM_ATTR + "=rail]" +
+    " .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom]{" +
+    "left:0;bottom:0;width:24px;height:22px}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "][" + SE_SCROLLJUMP_FORM_ATTR + "=rail]" +
+    " .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=next]{" +
+    "right:0;bottom:0;width:24px;height:22px}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "][hidden]{display:none}",
-  /* 【视觉三角 = SVG stroke path】不用 border+clip-path：clip-path 只裁已有
-   * 边框像素，不沿斜边生成描边（11-28 实证斜边零像素）。svg 28×28 贴条上半
-   * top:0，跨过 foot 顶线 6px 形成「叠一半」的视觉暗示。 */
+  /* 【视觉角标 = SVG stroke path】28×28 贴各自命中格的**外角**：
+   *   左上 left+top、右上 right+top、左下 left+bottom、右下 right+bottom。
+   * 只画构成该角的两条边（等边三角去斜边，2026-11-30 用户令）；常态 2.5px
+   * var(--bt-accent)，focus-visible 加粗到 3.5。下排钮只有 ≈24.6 宽，svg 28
+   * 宽会越出格 ≈3.4px——overflow:visible + pointer-events:none，纯视觉、
+   * 不影响命中。 */
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > svg{" +
-    "position:absolute;top:0;width:" + SE_SJ_TRIANGLE_SIZE + "px;height:" + SE_SJ_TRIANGLE_SIZE + "px;" +
+    "position:absolute;width:" + SE_SJ_TRIANGLE_SIZE + "px;height:" + SE_SJ_TRIANGLE_SIZE + "px;" +
     "pointer-events:none;color:inherit}",
-  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom] > svg{left:0}",
-  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top] > svg{right:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top] > svg{left:0;top:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=prev] > svg{right:0;top:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom] > svg{left:0;bottom:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=next] > svg{right:0;bottom:0}",
   /* hover / focus：抬 opacity（无 transition）；focus-visible 把轮廓 stroke
    * 加粗到 3.5（键盘可见性）。2026-11-29 用户令：斜边不渲染，垂直边
    * 常态 2.5px 且用 var(--bt-accent) 强调色；focus 在此之上再 +1px。 */
@@ -354,6 +391,20 @@ const BASE_CSS = [
    * 触发钮自己的点击。 */
   "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge::after{" +
     "content:\"\";position:absolute;top:-8px;right:-8px;bottom:0;left:2px}",
+  /* 【升级 badge 与右上格的重叠（v5 §3.1 实测改写，2026-11-30 二版）】
+   * rail 态四角层 = foot 矩形，右上格（scroll-previous-group）占 y foot.top..+22。
+   * badge 锚在触发钮右上角（用户 11-29 定的锚位，不动），3097 实测视觉
+   * y 746..764、与右上格只叠 4px；但命中区向上扩 8px（top:-8px）后到 738，
+   * 正好盖住 prev 中心 739 —— 实测 prev 中心被 se-update-badge 命中。
+   * 处置：badge 位置一律不动，只把 rail 态命中区的向上扩张收掉（top:0），
+   * prev 中心即回位。曾试整枚上移 38px，实测证伪：badge 会被推进 list 末行
+   * （badge 700..726 vs list.bottom 728），与「badge 不遮末行右缘」冲突。
+   * 代价：prev 格底部 4px 仍被 badge 视觉压住、点不到，可接受（中心可用）。
+   * 选择器用 body[data-se-sj-rail]（63 段按形态写入、dispose 摘除），
+   * **不用 :has()**——不支持的宿主会整条规则丢弃，badge 又压回右上格。
+   * wide 态无此重叠（层在 foot 行内右侧空带），规则只挂 rail。 */
+  "body[" + SE_SJ_RAIL_BODY_ATTR + "]" +
+    " > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge::after{top:0}",
   "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge:hover{" +
     "filter:brightness(1.1)}",
   "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge:focus-visible{" +
@@ -411,7 +462,97 @@ const BASE_CSS = [
   ".se-hidden-pop-all:hover,.se-hidden-pop-restore:hover{background:rgba(128,128,128,.12)}",
   ".se-hidden-pop-list{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto}",
   ".se-hidden-pop-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 4px}",
-  ".se-hidden-pop-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}"
+  ".se-hidden-pop-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}",
+  /* ---- Focus Float (64-focus-float) ------------------------------------- */
+  ".bt-leftcol .bt-row[" + SE_FF_EXTRACTED_ATTR + '="true"]{display:none!important}',
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "]{" +
+    "position:fixed;top:50%;transform:translateY(-50%);z-index:28;" +
+    "overflow:visible;pointer-events:none;color:var(--bt-ink,CanvasText);font:inherit}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-rail{" +
+    "position:relative;width:88px;" +
+    "height:auto;max-height:calc(var(--se-ff-height-pct,70) * 1dvh);" +
+    "display:flex;flex-direction:column;align-items:center;" +
+    "border-radius:20px;padding:6px 0;box-sizing:border-box;pointer-events:auto;" +
+    "background:var(--bt-glass-bg,var(--bt-card,Canvas));" +
+    "-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);" +
+    "border:.5px solid var(--bt-glass-rim,var(--bt-line-2,rgba(128,128,128,.35)));" +
+    "box-shadow:var(--bt-glass-shadow,0 8px 24px rgba(0,0,0,.22))}",
+  "body:is([data-bt-effects=reduced],[data-bt-effects=off],[data-bt-os=windows]) > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-rail{" +
+    "background:var(--bt-card,Canvas);-webkit-backdrop-filter:none;backdrop-filter:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-list{" +
+    "width:100%;flex:0 1 auto;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;" +
+    "border-radius:19px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:2px 0;scrollbar-width:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-list::-webkit-scrollbar{display:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec-div{" +
+    "display:flex;justify-content:center;width:100%;padding:5px 0 2px;cursor:pointer;box-sizing:border-box}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec-div .bt-rail-sec-pill," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec-div.bt-rail-sec-div:hover .bt-rail-sec-pill," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec[data-sec-id] .bt-rail-sec-div .bt-rail-sec-pill," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec[data-sec-id] .bt-rail-sec-div:hover .bt-rail-sec-pill{" +
+    "width:76px;transform:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec-div .bt-rail-sec-pill .se-pill-label{" +
+    "padding:0 6px}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec-div[data-se-ff-ungrouped] .bt-rail-sec-pill{" +
+    "box-shadow:0 0 0 2.5px var(--bt-ink)!important}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-sec{" +
+    "display:flex;flex-direction:column;align-items:center;gap:4px;width:100%}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-row{" +
+    "justify-content:center;width:56px;height:56px;min-height:56px;padding:0;border-radius:16px}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-overlay{" +
+    "position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:5}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-row[" + ROW_ATTR + "] .bt-pin," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-row[" + ROW_ATTR + "] .bt-dot," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-row[" + ROW_ATTR + "] .bt-badge-working{display:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-row[" + ROW_ATTR + "][" + ASK_PLACED_ATTR + "] .bt-badge-alert{display:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-fallback-mark{" +
+    "position:absolute;display:inline-flex;align-items:center;justify-content:center;" +
+    "border-radius:50%;corner-shape:round;background:var(--bt-accent,#5865f2);color:#fff;" +
+    "font-weight:600;line-height:1;overflow:hidden;box-shadow:0 0 0 1px rgba(0,0,0,.08)}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "]{" +
+    "position:absolute;left:0;top:0;z-index:0;" +
+    "display:inline-flex;align-items:center;width:fit-content;height:20px;" +
+    "max-width:none;padding:0 6px;border-radius:999px;" +
+    "background:var(--bt-card,Canvas);border:1px solid var(--bt-line-2,rgba(128,128,128,.35));" +
+    "-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none;" +
+    "color:var(--bt-ink,CanvasText);font:inherit;font-size:11px;line-height:1;cursor:default;" +
+    "pointer-events:none;box-sizing:border-box;isolation:isolate;" +
+    "transition:border-color .2s ease,box-shadow .2s ease}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-name{" +
+    "position:relative;z-index:40;display:inline-block;max-width:4.4em;padding-bottom:1px;" +
+    "vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" +
+    "font-weight:500;letter-spacing:0;line-height:1.35}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .status-btn-group{" +
+    "position:absolute;top:-7px;left:-7px;z-index:300;display:inline-flex;align-items:center;gap:3px;pointer-events:auto}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-pin{" +
+    "width:15px;height:15px;flex-shrink:0;order:-1;display:flex;align-items:center;justify-content:center;" +
+    "color:inherit;pointer-events:none;z-index:50;transform:none!important;margin-left:0!important}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-pin svg{" +
+    "width:12px;height:12px;display:block;transform:scaleX(-1);fill:currentColor}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .status-btn-group > :not(.bt-pill-pin){margin-left:-3px;transform:rotate(-15deg)}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .status-btn-group > .bt-ask-btn{margin-left:-3px;transform:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-ask-btn{pointer-events:auto;z-index:60}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "].tp-working{" +
+    "border-bottom:none;border-radius:6px 6px 0 0;padding-bottom:1px;box-shadow:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-ecg-container{" +
+    "position:absolute;left:0;right:0;bottom:-6px;height:14px;z-index:30;overflow:hidden;pointer-events:none;opacity:.7}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-ecg-track{" +
+    "display:flex;width:200%;height:100%;animation:ecgMarqueeFlow 1.6s linear infinite}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-ecg-track svg{width:50%;height:100%;flex-shrink:0;display:block}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .ecg-line{" +
+    "fill:none;stroke:var(--tp-ecg,#598c74);stroke-width:1.6px;stroke-linecap:round;stroke-linejoin:round;filter:none}",
+  "@media (prefers-reduced-motion:reduce){" +
+    "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-ecg-track{animation:none}" +
+    "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .status-btn-group > .bt-ask-btn{transform:rotate(-15deg)}}",
+  // dsbot-addons settings page: one tab per plugin, this build ships sidebar-enhance only.
+  ".se-addon-tabs{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb);padding-bottom:0;margin-bottom:2px}",
+  ".se-addon-tab{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#6b7280);" +
+    "font:inherit;font-size:13px;line-height:1.4;padding:7px 12px 9px;border-radius:8px 8px 0 0;cursor:pointer;" +
+    "position:relative;white-space:nowrap;transition:color 120ms ease,background 120ms ease}",
+  ".se-addon-tab:hover{color:var(--dsw-alias-label-primary,#111827);background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.08))}",
+  ".se-addon-tab-on{color:var(--dsw-alias-label-primary,#111827);font-weight:600}",
+  ".se-addon-tab-on::after{content:\"\";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:2px;" +
+    "background:var(--dsw-alias-brand-primary,#e6e8eb)}",
+  ".se-addon-tab:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#e6e8eb);outline-offset:-2px}"
 ].join("\n");
 
 /**
@@ -445,3 +586,14 @@ function injectStyles() {
     if (typeof document === "undefined") return null;
     const previous = document.querySelector('style[data-plugin-css="' + STYLE_MARK + '"]');
     if (previous) previous.remove();
+    const tag = document.createElement("style");
+    tag.dataset.plugin = "dsbot-sidebar-enhance";
+    tag.dataset.pluginCss = STYLE_MARK;
+    tag.textContent = BASE_CSS;
+    (document.head || document.documentElement).appendChild(tag);
+    return tag;
+  } catch {
+    // A rejected stylesheet is cosmetic; never a boot failure.
+    return null;
+  }
+}

@@ -5,6 +5,12 @@ The project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Sidebar Enhance:** four always-visible scroll corners on the collapsed control column (list top and bottom, previous and next group head), each painted as a two-edge triangle.
+- **Sidebar Enhance:** Float in Focus lifts any session row into a free-floating rail-shaped panel that keeps the host section heads and name pills, survives collapsing the whole sidebar, and follows two settings for vertical position and maximum height.
+- **Sidebar Enhance:** the settings entry is now a single `dsbot-addons` page whose sections render as tabs, so sibling plugins can append their own tab.
+
 ### Changed
 
 - **Todolist:** group-chat summaries no longer pause the live room; instead the plugin silently distills group breakpoints into captured snapshots that can be resumed with one click.

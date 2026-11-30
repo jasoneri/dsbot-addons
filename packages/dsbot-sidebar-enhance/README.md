@@ -64,6 +64,23 @@ More demonstrations: [aggregate badges](../../docs/images/sidebar-enhance/se-bad
   <img src="../../docs/images/sidebar-enhance/se-func-float.gif" alt="Collapsed sidebar footer opens native new group, search, and new session actions" width="640" loading="lazy">
 </p>
 
+### Scroll corners and focus float
+
+| Feature | Behavior | Trigger / boundary |
+| --- | --- | --- |
+| **Four scroll corners** | Four always-visible corner buttons sit on the collapsed control column: list top and bottom on the left, previous and next group head on the right. Each corner paints two edges only, so the marks stay triangles without a hypotenuse. | Always visible in both layouts; the expanded layout places them inside the native footer row and keeps the session list height unchanged. |
+| **Group-head jumps** | Previous and next stop at the nearest section head above or below the current scroll position and never wrap around. | A corner disables itself when no head is reachable in that direction. |
+| **Focus float** | Right-click a session row and choose Float in Focus to lift it into a free-floating rail-shaped panel beside the sidebar; the panel keeps the host's section heads and name pills rather than a bespoke list. | The source row is hidden while floating and returns when moved back. |
+| **Float survives collapse** | The float is a body-level fixed layer, so collapsing the whole sidebar leaves it on screen and still switchable. | Left offset tracks the sidebar edge and locks to 10px once the sidebar is gone. |
+| **Float geometry** | Two settings control vertical position (10–90% of the viewport) and maximum height (10–90%); the rendered height follows the content, so few groups never leave a hollow panel. | Both values are clamped so the panel can never leave the 10–90% band. |
+
+### Settings page
+
+| Feature | Behavior | Trigger / boundary |
+| --- | --- | --- |
+| **Add-ons entry** | The plugin registers one settings entry named `dsbot-addons` and renders its sections as tabs inside that page. | Sibling plugins can append a tab through `window.__dsbotAddonsRegisterTab`; the entry stays a single settings section. |
+| **In-page groups** | Ranking, the focus float, and its two sliders are separate cards in the same page. | Cards inherit the host page width and never set their own maximum. |
+
 ## Data and API boundary
 
 | Resource | Purpose |

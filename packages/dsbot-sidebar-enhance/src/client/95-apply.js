@@ -8,6 +8,7 @@ var SE_REGISTRARS = [
   ["wsco", seSetupWsCo],
   ["styles", seSetupStyles],
   ["ranking", seSetupRanking],
+  ["settings", seSetupSettings],
   ["menuHook", seSetupMenuHook],
   ["storage", seSetupStorage],
   ["firstPass", seSetupFirstPass],
@@ -171,6 +172,11 @@ function seNewPassCore() {
     } catch {
       /* A missing host update button must not affect other layers. */
     }
+    try {
+      syncFocusFloat();
+    } catch {
+      /* Focus float must not affect other layers. */
+    }
     seUnreadSnapshotEnd();
     seColorSnapshotEnd();
   };
@@ -237,13 +243,17 @@ function seSetupRanking(ctx, core) {
   } catch {
     stopRanking = null;
   }
-  registerRankSection(ctx);
   return function disposeRanking() {
     if (stopRanking) {
       stopRanking();
       stopRanking = null;
     }
   };
+}
+
+function seSetupSettings(ctx, core) {
+  registerSettingsSection(ctx);
+  return null;
 }
 
 /* Coalesce commands/change frames across HMR generations with __wsCoGen. */
@@ -276,7 +286,10 @@ function seSetupStorage(ctx, core) {
     if (e && e.key &&
         e.key !== UNREAD_STORE_KEY &&
         e.key !== SE_HIDDEN_SECS_KEY &&
-        e.key !== SE_SUPPRESS_UNREAD_KEY) return;
+        e.key !== SE_SUPPRESS_UNREAD_KEY &&
+        e.key !== SE_FOCUS_FLOAT_ENABLED_KEY &&
+        e.key !== SE_FOCUS_FLOAT_ROOMS_KEY &&
+        e.key !== SE_FOCUS_FLOAT_HEIGHT_KEY) return;
     core.runNow();
   };
   const onFocusSignal = () => {
@@ -286,6 +299,7 @@ function seSetupStorage(ctx, core) {
     if (typeof window.addEventListener === "function") {
       window.addEventListener("storage", onUnreadSignal);
       window.addEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
+      window.addEventListener(SE_FOCUS_FLOAT_EVENT, onFocusSignal);
     }
   } catch {
     // A frozen window must not break boot; the observer still covers DOM.
@@ -295,6 +309,7 @@ function seSetupStorage(ctx, core) {
       if (typeof window.removeEventListener === "function") {
         window.removeEventListener("storage", onUnreadSignal);
         window.removeEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
+        window.removeEventListener(SE_FOCUS_FLOAT_EVENT, onFocusSignal);
       }
     } catch (e) {
       /* Listener cleanup is best-effort during host teardown. */
@@ -560,6 +575,8 @@ function seTeardownDom(core) {
   try { seScrollJumpDispose(); } catch (eSj) {}
   /* 升级提示 pill 清理（layer/pill/模块态）。 */
   try { seUpdDispose(); } catch (eUpd) {}
+  /* Focus Float 浮层清理（layer/RO/rAF/模块态）。 */
+  try { seFocusFloatDispose(); } catch (eFf) {}
   if (window.__SE_SPRING_ACTIVE__) delete window.__SE_SPRING_ACTIVE__;
   if (window.__SE_SPRING_PENDING__) delete window.__SE_SPRING_PENDING__;
   /* Cancel optimistic animations; their map entries do not cross generations. */

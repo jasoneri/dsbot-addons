@@ -31,6 +31,9 @@ const SE_FOCUS_QUIET_ATTR = "data-se-focus-quiet";
 const SE_PILL_QUIET_ATTR = "data-se-quiet";
 const SE_HIDDEN_TRAY_ATTR = "data-se-hidden-tray";
 const SE_HIDDEN_POPOVER_ATTR = "data-se-hidden-popover";
+/** Focus-float body layer & extracted-row marker stamped by 64-focus-float. */
+const SE_FOCUS_FLOAT_ATTR = "data-se-focus-float";
+const SE_FF_EXTRACTED_ATTR = "data-se-ff-extracted";
 
 /** The observer watches `class`; identity writes must not schedule another pass. */
 function setAttrOnce(el, name, value) {
@@ -56,7 +59,8 @@ function recIsOwnMutation(rec) {
   if (rec.type === "attributes" && (
     rec.attributeName === SE_SEC_HIDDEN_ATTR ||
     rec.attributeName === SE_FOCUS_QUIET_ATTR ||
-    rec.attributeName === SE_PILL_QUIET_ATTR
+    rec.attributeName === SE_PILL_QUIET_ATTR ||
+    rec.attributeName === SE_FF_EXTRACTED_ATTR
   )) return true;
   var nodes = [n];
   if (rec.type === "childList") {
@@ -95,12 +99,15 @@ function recIsOwnMutation(rec) {
       el.hasAttribute(SE_UPD_BADGE_ATTR) ||
       /* Focus section tray & popover. */
       el.hasAttribute(SE_HIDDEN_TRAY_ATTR) ||
-      el.hasAttribute(SE_HIDDEN_POPOVER_ATTR)
+      el.hasAttribute(SE_HIDDEN_POPOVER_ATTR) ||
+      /* Focus float body layer. */
+      el.hasAttribute(SE_FOCUS_FLOAT_ATTR)
     )) return true;
     if (el.closest && el.closest("[" + SE_SCROLLJUMP_LAYER_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_UPD_LAYER_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_HIDDEN_TRAY_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_HIDDEN_POPOVER_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_FOCUS_FLOAT_ATTR + "]")) return true;
     /* 宿主 rail 升级钮被浮层吸收时加的类（我们写的），其 class 变化不能反过来
      * 触发 pass，否则形成自激。 */
     if (el.classList && el.classList.contains("se-upd-absorbed")) return true;
@@ -1133,7 +1140,7 @@ function seMenuHookMark(e) {
   try {
     var t = e && e.target;
     if (t && t.nodeType === 1 && t.closest &&
-        t.closest(".bt-rail-sec-pill, .bt-sec-act, .bt-rail-folder, .bt-sec-head-wrap, [aria-haspopup]")) {
+        t.closest(".bt-rail-sec-pill, .bt-sec-act, .bt-rail-folder, .bt-sec-head-wrap, .bt-row[data-room-id], [data-se-focus-float] [data-room-id], [aria-haspopup]")) {
       seMenuHookSchedule(30);
     }
   } catch (e2) {}
@@ -1198,7 +1205,13 @@ function seMenuHookPass(left) {
       // Injection may need another frame for dimensions or fiber props.
       var r = seMenuAppendSecItems(m, null);
       if (r === 1) { seMenuReclamp(m); return; }
-      if (r !== 0) return;
+      if (r === 0) {
+        if (left > 0) seMenuHookSchedule(left - 1);
+        return;
+      }
+      var rr = typeof seMenuAppendRoomItems === "function" ? seMenuAppendRoomItems(m) : 3;
+      if (rr === 1) { seMenuReclamp(m); return; }
+      if (rr !== 0) return;
     }
     if (left > 0) seMenuHookSchedule(left - 1);
   } catch (e) {}
@@ -1952,7 +1965,7 @@ function syncWideDotRules(overrides) {
 }
 
 function syncSectionPills() {
-  var divs = document.querySelectorAll(".bt-rail-sec-div[data-sec-id], .bt-rail-sec[data-sec-id] .bt-rail-sec-div, .bt-rail-sec-div[data-se-ung-head]");
+  var divs = document.querySelectorAll(".bt-leftcol .bt-rail-sec-div[data-sec-id], .bt-leftcol .bt-rail-sec[data-sec-id] .bt-rail-sec-div, .bt-leftcol .bt-rail-sec-div[data-se-ung-head]");
   // One parsed color map is shared by every section in this pass.
   var colorMap = seColorReadSnap();
   // Stylesheet rules survive host node replacement; inline variables do not.
@@ -2787,88 +2800,149 @@ function syncUngroupedHeads() {
     else if (!fr && !ex.parentNode) ung.appendChild(ex);
   }
 }
-/* ---- 侧栏 .bt-list 快捷滚动钮（滚到顶 / 滚到底）· v3 定案 ---------------
- * 唯一权威规格：.trellis/spec/sidebar-enhance/scroll-jump-plan-v3.md（k3 定案）。
+/* ---- 侧栏 .bt-list 快捷导航钮（四角）· v4 --------------------------------
+ * 几何基线：.trellis/spec/sidebar-enhance/scroll-jump-plan-v3.md（条位置、
+ * 叠半、形态门禁继续有效）。v4 只把「两枚横排」扩成「四角四枚」。
  *
- * 【用户决策死线（11-28 最终）】
- *   - 「se-scroll-jump 不是响应式独有」：常驻 feature，584 与 1280 都出钮。
- *   - 「高频操作按钮禁止藏在需要二次点击才展开的容器内，必须常驻可见」
- *   - 「斜边三角形态保留，不是等价 .bt-round 圆钮」
- *   - 「与 bt-leftcol-foot 有维和的空间，y 坐标高度要叠一半」
- *   - 「foot 36px 紧凑规则不许回退」
+ * 【用户令（2026-11-30，逐字）】
+ *   「se-scroll-jump 要做调整了，左上是 scroll-bt-list-top , 左下是
+ *     scroll-bt-list-bottom, 右上是 scroll-previous-group, 右下是
+ *     scroll-next-group 。当然 等边三角去除斜边」
  *
- * 【形态门禁，不是视口门禁（§2.4 / S1）】本段不做任何断点/媒体查询/窗口宽
+ * 【四角与命名】条内 2×2，位置与语义（用户 11-30 指定）：
+ *   左上 scroll-bt-list-top     → bt-list 滚到顶
+ *   左下 scroll-bt-list-bottom  → bt-list 滚到底
+ *   右上 scroll-previous-group  → 跳上一个分组头
+ *   右下 scroll-next-group      → 跳下一个分组头
+ * aria-label 逐字用四个英文名（用户原话「aria-label/可见名就用这四个名」），
+ * title 用中文可读名（W32 口径：滚动到 bt-list 顶部 / 滚动到 bt-list 底部 /
+ * 跳到上一组 / 跳到下一组）；英文名同时落 data-se-sj-name，供量测逐字对账。
+ *
+ * 【形态门禁，不是视口门禁（v3 §2.4 / S1）】本段不做任何断点/媒体查询/窗口宽
  * 判断（S1 门禁要求这三类 token 在源码里零出现）。形态只由 foot 是否竖排
  * （flexDirection==="column" 或带 bt-leftcol-foot-rail 类）决定：
- *   rail（竖排 foot）→ 条 = list 满宽 88×44，top = list.bottom，叠半进 foot。
- *   wide（横排 foot）→ 条 = foot 行内右侧空带（barW = foot.right − lastBtn.right），
- *                      top = foot.top，作为 foot 的绝对定位子层，list 零损失。
- * 两形态都必须出条（v2 的「1280 零节点」是自造条款，已删除）。
+ *   rail（竖排 foot）→ 层矩形 = foot 矩形横向扩成 88 宽整条带
+ *                      （left = foot 中心 − 44、width = 88、top = foot.top、
+ *                       height = foot.height），四角贴该带四角。
+ *   wide（横排 foot）→ 层 = foot 行内右侧空带（left = 末钮右缘 + 2、
+ *                      width = foot.right − left、top = foot.top、height = 44）。
+ * 两形态的层都是 body 级 fixed，几何对齐目标矩形，不是 foot 的子节点。
+ * 两形态都必须出层。
  *
- * 【叠半账本（§3.1，rail）】三条一起改才成立：
- *   foot.padding-top = 24（CSS 按 form 属性给）
- *   list.margin-block-end = 22 − side.gap = 16（CSS 按 form 属性给）
- *   条 top = list.bottom（JS 写）
- * → bar.bottom − foot.top = 22（叠一半）；bar.bottom − 首钮顶 = −2（2px 净空）。
+ * 【锚点（v5 §2.2，2026-11-30 用户贴图纠偏后定案）】用户 21:02 贴图指出四角
+ * 锚的是「控制钮列」（chevron / gear / plug 竖排三圆钮）那个方框的四个角，
+ * 不是 bt-list 下方的 44px 横条。旧横条 top = list.bottom 实测 t=731..775
+ * 正压住首钮 t=752..788 的上半 23px——这是「不是你搞的这个」的直接后果。
+ * 现层 = foot 矩形，四角落在宿主钮之外的空带与外侧净空里。
  *
- * 【不插入 React 托管子树（§7）】严禁向 .bt-list / .bt-side / foot 子树
- * appendChild。条是 body 级 div[data-se-scroll-jump-layer]，position:fixed；
- * 只给已有元素加属性（scope / host / form）。
+ * 【list 让位（v5 §2.4 + 实测校准）】原 SE_SJ_LIST_RESERVE（= −9）删除：层已整体
+ * 落在 foot 矩形内，与 list 无竖向交叠。仅保留 −6px 吃掉 .bt-side 的 6px 行 gap
+ * ⇒ 不变量 list.bottom === foot.top、listH = 577±1（真机 584）。
+ * foot.padding-top 24（SE_SJ_FOOT_PAD）保留——它是上排两格的落位空带，
+ * 不是让位杠杆；用户红线「rail 态优先给 bt-list 腾可视高度」照旧成立。
  *
- * 【命中盒与三角（§3.1 / §3.2）】两枚命中盒各占条宽一半、高 44（rail 44×44，
- * wide 87×44，均 ≥44 下限）；视觉三角 28×28 描边（1.5px currentColor，
- * focus 2.5）贴条上半 top:0，跨过 foot 顶线 6px。图标 Boxicons v2 官方 path
- * 逐字沿用。**左钮用 bottom path（↓滚到底）、右钮用 top path（↑滚到顶）**。
+ * 【不插入 React 托管子树（v3 §7）】严禁向 .bt-list / .bt-side / foot 子树
+ * appendChild。层是 body 级 div[data-se-scroll-jump-layer]，position:fixed；
+ * 只给已有元素加属性（scope / host / form）与 body 级 data-se-sj-rail。
  *
- * 【四态（§4）】不可滚→都隐；在顶→隐上显下；中间→都显；到底→显上隐下。
- * ε=1px。隐藏用 display:none：同时脱离渲染、指针、Tab 顺序。
+ * 【命中盒（v5 §2.2 / §3.2）】层内 2×2，每格 22 高：
+ *   rail 上排 36×22 落 l=0 / l=52（中间竖槽 x 36..52 恒空，槽心 44 ≈ 钮心 43.5），
+ *        下排 24×22 落 l=0 / l=64（中间 x 24..64 恒空）。
+ *        上排落在 foot 的 padding-top 24 空带里，与首钮零重叠；下排缩到圆钮
+ *        外侧净空（plug 圆 (43.5,858) r=18，y=854 处横向 25.95..61.05 →
+ *        左格净空 1.95px、右格 2.95px），与三枚宿主钮的圆形可点区零重叠。
+ *   wide 四枚一律 50%（(barW/2)×22）：空带内无任何宿主钮，互不相交。
+ * **22 高低于 v3 用户已批的 29 下限**（29 是两枚横排时代的数），这是 2×2
+ * 的几何必然；Chief 2026-11-30 已拍「接受 22px 命中高」，不得再以「低于 29」
+ * 打回，也不得用加高 foot 的办法换 29（那会拿走 bt-list 的高度）。
  *
- * 【刷新（§4 / §7）】list passive scroll、list ResizeObserver、core pass、
+ * 【角标（等边三角去除斜边）】只画构成该角的两条边，同一 stroke、2.5px、
+ * var(--bt-accent, currentColor)，focus-visible 再加粗到 3.5：
+ *   左上 = 顶边 + 左边；右上 = 顶边 + 右边；
+ *   左下 = 左边 + 底边；右下 = 右边 + 底边。
+ *
+ * 【四态】不可滚→四枚全隐；在顶→隐左上；到底→隐左下；无上一组头→隐右上；
+ * 无下一组头→隐右下。ε=1px。隐藏用 display:none：同时脱离渲染、指针、Tab 顺序。
+ * 「上/下一组头」= 严格在当前滚动位置之上/之下最近的分组头；人在组中间时
+ * 第一次按回到本组头、再按才到上一组（逐头推进，不跳空）。
+ *
+ * 【贴边不循环】末组按「下一组」绕回首组是一次大跨度、且与「下一组」语义相反
+ * 的跳转，用户不会预期；两端本就由「滚到顶 / 滚到底」覆盖。故首/末组时隐藏对应
+ * 钮，不绕回。
+ *
+ * 【刷新（v3 §4 / §7）】list passive scroll、list ResizeObserver、core pass、
  * window resize。list 内部滚动只重判显隐不重定位；RO/resize/pass 才重定位。
  *
- * 【dispose（§7）】摘 scope/host/form 属性、移除 layer、解绑 scroll/RO/resize、
+ * 【dispose（v3 §7）】摘 scope/host/form 属性、移除 layer、解绑 scroll/RO/resize、
  * 清模块态。FIBRE 世代标记。
  */
 var SE_SCROLLJUMP_ATTR = "data-se-scroll-jump";
 var SE_SCROLLJUMP_HOST_ATTR = "data-se-scroll-jump-host";
 var SE_SCROLLJUMP_LAYER_ATTR = "data-se-scroll-jump-layer";
 var SE_SCROLLJUMP_SCOPE_ATTR = "data-se-sj-scope";
-/* 条高：44 = 命中盒下限（规格 :220 / N2 / N3 / W4），rail 与 wide 同值。
- * 11-28 晚曾按形态缩成 rail 28，被 Chief 判为越权并回滚——条高不是本轮杠杆。 */
+/* 条高 44：v5 之后 rail 层高改为 foot.height（148，四角是 36×22 / 24×22 两排），
+ * 44 只剩两处用途——wide 层的行内条高，以及 85 段首帧（foot 还没量到时）的兜底高。
+ * 11-28 晚曾按形态缩成 rail 28，被 Chief 判为越权并回滚。 */
 var SE_SJ_BAR_HEIGHT = 44;
-/* 叠半量：wide 条高的一半（22）。rail 的叠半见 SE_SJ_FOOT_PAD 注释。 */
-var SE_SJ_OVERLAP = 22;
-/* rail foot 顶部内边距：24 = 三角 28 − 叠半 14 + 三角到首钮 8 + 2px 抗抖净空。 */
+/* rail 层宽：foot 36 + 两侧各 26 净空 = 88（26 = (88 − 36) / 2，由钮中心
+ * x = 43.5 反推；v5 §2.2）。四格中竖槽心 x = 44 落在钮中心列上，
+ * 三枚宿主钮的中心永不被覆盖。 */
+var SE_SJ_RAIL_W = 88;
+/* rail foot 顶部内边距：24 = 角标 28 − 叠半 14 + 角标到首钮 8 + 2px 抗抖净空。 */
 var SE_SJ_FOOT_PAD = 24;
+/* rail list 底边吃掉的 .bt-side 行 gap（见上：6px 白拿的高度）。 */
+var SE_SJ_LIST_MBE = -6;
 /* rail foot 钮间距：回滚为宿主原值 8（11-28 曾收 0 换 16px，越权，已回滚）。
  * 保留常量只为让 85-css 显式写回宿主值，避免继承漂移。 */
 var SE_SJ_FOOT_GAP = 8;
-/* rail list 底部让位（唯一在册的 y 杠杆）。
- * 11-28 定 1：每减 1px → list 高 +1、条顶与三角同步下移 1px；命中盒高由
- * SE_SJ_RAIL_HIT_HEIGHT 派生（三角 28 + 让位），顶边贴 layer 顶。
- * 1 = 用户指定的 top:15px（44 − (28 + 1) = 15）。
- * 11-29 用户令：layer top 再下移 10px、bt-list 再高 10px → 让位 1−10=−9
- * （584 实测 layer.top 721→731）。不变量仍闭合：foot.top = list.bottom +
- * 让位 + side.gap 6 保持不动、btnTop 不动、盒底 = btnTop − 2 成立。 */
-var SE_SJ_LIST_RESERVE = -9;
+/* rail list 底边：v5 §2.4 的「让位」整条删除（原 SE_SJ_LIST_RESERVE = −9 是给
+ * 44px 横条让位，层已整体落在 foot 矩形内，不再需要）。
+ * 但 .bt-side 是 flex column 且有 6px 行 gap：实测 mbe=0 时 list.bottom=722、
+ * foot.top=728，k3 稿的「list.bottom === foot.top、listH=571」不成立。
+ * 故保留一个只吃 gap 的负边距 −6：list.bottom === foot.top（±0.5）、
+ * listH = 577 ± 1（v4 是 580，v5 归零版是 571）——用户红线
+ * 「rail 态优先给 bt-list 腾可视高度」，能白拿的 6px 不还回去。 */
 /* rail 顶部按钮组（宿主 .bt-rail-top）：11-28 曾收 gap 8→4 / padding 8→0 换 20px，
  * 越权，已整条回滚并删除对应 CSS 规则；此处不留常量。 */
 /* 形态标记属性（挂在 .bt-side 上，供 85-css 分形态写规则）。 */
 var SE_SCROLLJUMP_FORM_ATTR = "data-se-sj-form";
-/* 视觉三角 28×28 贴各自命中盒外上角（§3.1）。 */
+/* rail 形态的 body 级标记（v5 §3.1）：85-css 用 body[data-se-sj-rail] 选择器
+ * 给升级 badge 让位，替代原先的 :has(> [data-se-scroll-jump-layer])——:has()
+ * 不支持的宿主会整条规则丢弃，badge 又压回右上格，等于把 bug 留成环境依赖。 */
+var SE_SJ_RAIL_BODY_ATTR = "data-se-sj-rail";
+/* 视觉角标 28×28 贴各自命中格的**外角**（§3.1）。四枚共用同一尺寸。 */
 var SE_SJ_TRIANGLE_SIZE = 28;
-/* rail 命中盒高 = 三角高 + 让位。命中盒顶边贴 layer 顶（= list 底），
- * 故底边恒落在 btnTop − 2（不变量，见 §2.2），钮一格不会被盖；
- * 让位越小 → 盒越矮 → 三角越贴近首钮、list 越高。让位 1 时盒高 29、
- * 三角顶比改前低 15px，等价于用户指定的 top:15px。
- * wide 不受影响，仍用 SE_SJ_BAR_HEIGHT(44)。 */
-var SE_SJ_RAIL_HIT_HEIGHT = SE_SJ_TRIANGLE_SIZE + SE_SJ_LIST_RESERVE;
 var SE_SCROLLJUMP_TOP_D =
   "M6 4h12v2H6zm.707 11.707L11 11.414V20h2v-8.586l4.293 4.293l1.414-1.414L12 7.586l-6.707 6.707z";
 var SE_SCROLLJUMP_BOTTOM_D =
   "M6 18h12v2H6zm5-14v8.586L6.707 8.293L5.293 9.707L12 16.414l6.707-6.707l-1.414-1.414L13 12.586V4z";
+/* 组间跳用双箭头（chevrons，24 坐标系），与「滚到顶/底」的单箭头区分语义：
+ * prev = 双上箭头（上一组在上方），next = 双下箭头（下一组在下方）。 */
+var SE_SJ_CHEVRONS_UP_D =
+  "M12 3.5L4.5 11h3.4L12 6.9 16.1 11h3.4zM12 12.5L4.5 20h3.4L12 15.9 16.1 20h3.4z";
+var SE_SJ_CHEVRONS_DOWN_D =
+  "M12 20.5L4.5 13h3.4L12 17.1 16.1 13h3.4zM12 11.5L4.5 4h3.4L12 8.1 16.1 4h3.4z";
+/* 四枚角钮的英文名（用户 11-30 指定）→ 落 data-se-sj-name，供量测对账。 */
+var SE_SJ_LABELS = {
+  top: "scroll-bt-list-top",
+  bottom: "scroll-bt-list-bottom",
+  prev: "scroll-previous-group",
+  next: "scroll-next-group"
+};
+/* aria-label / title（W32 口径，中文可读名）。
+ * 2026-11-30 21:2x 文案更正：实现是「逐头推进」——人在组中间时第一次按
+ * 回到本组头，所以 title 不能写「跳到上一组/下一组」（那是跨组语义），
+ * 统一改成「上一个分组头 / 下一个分组头」。四个英文名与 data-se-sj-name 不动。 */
+var SE_SJ_ARIA = {
+  top: "滚动到 bt-list 顶部",
+  bottom: "滚动到 bt-list 底部",
+  prev: "跳到上一个分组头",
+  next: "跳到下一个分组头"
+};
 var seSjTopBtn = null;
 var seSjBottomBtn = null;
+var seSjPrevBtn = null;
+var seSjNextBtn = null;
 var seSjLayer = null;
 var seSjHost = null;       /* foot（保留 36px 紧凑规则作用域） */
 var seSjScope = null;      /* .bt-side.bt-rail（list margin-block-end 让位作用域） */
@@ -2890,18 +2964,15 @@ var seSjLastBarH = null;
 var SE_SJ_EDGE_EPS = 1;
 
 function seScrollJumpIcon(which) {
-  /* v2.1 修复：三角轮廓从「CSS border + clip-path」改为 SVG stroke path。
-   * 根因：clip-path 只裁已有 border 像素，不会沿斜边生成新描边，导致 ⌐/¬
-   * 形态（顶边+竖边，斜边零像素）。改用一条带 stroke 的 path 画三角轮廓。
-   *
-   * 2026-11-29 用户令：斜边不渲染，只留两条直角边（顶边 + 竖边），
-   * 线宽 1.5 → 2.5、颜色 currentColor → var(--bt-accent, currentColor)。
-   * 因此 path 不再闭合（去掉 Z），斜边像素归零；两条边仍是同一 stroke。
-   *
+  /* 角标 = 等边三角去除斜边：只画构成该角的两条边，同一 stroke、2.5px、
+   * var(--bt-accent, currentColor)，focus-visible 再加粗到 3.5（85-css）。
+   * 四角对应：
+   *   top（左上）   = 左边 + 顶边：M1.25 26.75 V1.25 H26.75
+   *   bottom（左下）= 左边 + 底边：M1.25 1.25 V26.75 H26.75
+   *   prev（右上）  = 顶边 + 右边：M1.25 1.25 H26.75 V26.75
+   *   next（右下）  = 右边 + 底边：M26.75 1.25 V26.75 H1.25
    * viewBox 0 0 28 28、svg 28×28；2.5 stroke 半宽 1.25，path 内缩 1.25
-   * 让描边正好贴住盒边界、不被裁半。内缩而非 overflow:visible，是为了让
-   * svg 盒尺寸 = 视觉尺寸 28，N6 的「三角 bbox 28×28 ±1」直接对得上 svg 盒。
-   */
+   * 让描边正好贴住盒边界、不被裁半（svg 盒尺寸 = 视觉尺寸，便于量测）。 */
   var SVG = "http://www.w3.org/2000/svg";
   var svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("width", "28");
@@ -2909,35 +2980,38 @@ function seScrollJumpIcon(which) {
   svg.setAttribute("viewBox", "0 0 28 28");
   svg.setAttribute("fill", "none");
   svg.setAttribute("aria-hidden", "true");
-  /* 外层轮廓 path：两条直角边，不画斜边（2026-11-29 用户令）。
-   * bottom（左钮，直角左上）：M26.75 1.25 H1.25 V26.75
-   *   顶边从右到左，再沿左边向下；斜边不画（无 Z、无第三段）。
-   * top（右钮，直角右上）：M1.25 1.25 H26.75 V26.75
-   *   顶边从左到右，再沿右边向下；斜边不画（无 Z、无第三段）。
-   * 内缩 1.25 = 2.5 stroke 半宽，描边不越出 28 盒。 */
+  var OUTLINE_D = {
+    top: "M1.25 26.75 V1.25 H26.75",
+    bottom: "M1.25 1.25 V26.75 H26.75",
+    prev: "M1.25 1.25 H26.75 V26.75",
+    next: "M26.75 1.25 V26.75 H1.25"
+  };
   var outline = document.createElementNS(SVG, "path");
-  outline.setAttribute("d", which === "top"
-    ? "M1.25 1.25 H26.75 V26.75"
-    : "M26.75 1.25 H1.25 V26.75");
+  outline.setAttribute("d", OUTLINE_D[which] || OUTLINE_D.top);
   outline.setAttribute("fill", "none");
   outline.setAttribute("stroke", "var(--bt-accent, currentColor)");
   outline.setAttribute("stroke-width", "2.5");
   outline.setAttribute("stroke-linejoin", "miter");
   outline.setAttribute("data-se-sj-outline", "");
   svg.appendChild(outline);
-  /* 箭头 path 沿用 Boxicons v2 官方（24 坐标系）。svg viewBox 已是 28，需要把
-   * 24 的箭头映射到 28 里的合适位置：用 <g transform="translate(...) scale(...)">
-   * 把箭头缩到 14×14 并摆到三角质心附近（距直角边约 1/3，§3.1）。
-   * 缩放 14/24 ≈ 0.5833；左钮（bottom）箭头放左上三角质心 ≈ (9.3, 9.3)，
-   * translate(2.3, 2.3)；右钮（top）质心 ≈ (18.7, 9.3)，translate(11.7, 2.3)。 */
+  /* 箭头沿用 Boxicons v2 官方 24 坐标系，缩到 14×14（scale 0.5833），
+   * 摆进各自角标的内侧空档（3.5 起，避开 2.5 描边）。
+   * 组间跳用双箭头（chevrons），与「滚到顶/底」的单箭头区分。 */
+  var GLYPH_TF = {
+    top: "translate(3.5 3.5) scale(0.5833)",
+    bottom: "translate(3.5 10.5) scale(0.5833)",
+    prev: "translate(10.5 3.5) scale(0.5833)",
+    next: "translate(10.5 10.5) scale(0.5833)"
+  };
   var g = document.createElementNS(SVG, "g");
-  g.setAttribute("transform", which === "top"
-    ? "translate(11.7 2.3) scale(0.5833)"
-    : "translate(2.3 2.3) scale(0.5833)");
+  g.setAttribute("transform", GLYPH_TF[which] || GLYPH_TF.top);
   var p = document.createElementNS(SVG, "path");
-  /* §3.2：左钮 = ↓ 滚到底 = bottom path；右钮 = ↑ 滚到顶 = top path。
-   * 「which」语义是「点击后的滚动方向」，与 path 同名——别弄反。 */
-  p.setAttribute("d", which === "top" ? SE_SCROLLJUMP_TOP_D : SE_SCROLLJUMP_BOTTOM_D);
+  var glyphD;
+  if (which === "top") glyphD = SE_SCROLLJUMP_TOP_D;
+  else if (which === "bottom") glyphD = SE_SCROLLJUMP_BOTTOM_D;
+  else if (which === "prev") glyphD = SE_SJ_CHEVRONS_UP_D;
+  else glyphD = SE_SJ_CHEVRONS_DOWN_D;
+  p.setAttribute("d", glyphD);
   p.setAttribute("fill", "currentColor");
   p.setAttribute("stroke", "none");
   g.appendChild(p);
@@ -2949,10 +3023,12 @@ function seScrollJumpMakeBtn(which) {
   var btn = document.createElement("button");
   btn.type = "button";
   btn.className = "se-scroll-jump";
-  var label = which === "top" ? "滚动到顶部" : "滚动到底部";
-  btn.setAttribute("aria-label", label);
-  btn.setAttribute("title", label);
+  /* aria-label = 用户 11-30 指定的四个英文名（逐字，可机器核对）；
+   * title = 中文可读名（W32 口径），悬停提示用。 */
+  btn.setAttribute("aria-label", SE_SJ_LABELS[which] || which);
+  btn.setAttribute("title", SE_SJ_ARIA[which] || which);
   btn.setAttribute(SE_SCROLLJUMP_ATTR, which);
+  btn.setAttribute("data-se-sj-name", SE_SJ_LABELS[which] || which);
   btn.__seSjFibre = FIBRE;
   btn.appendChild(seScrollJumpIcon(which));
   btn.addEventListener("pointerdown", function (e) {
@@ -2977,11 +3053,78 @@ function seScrollJumpList() {
   return null;
 }
 
+/* ---- 组间跳：以 bt-list 当前滚动位置为基准找上/下一个分组头 ------------
+ * 分组头 = section 边界，按 DOM 形态三选一（与 rankHeadSecId 同口径）：
+ *   rail 展开态 .bt-rail-sec-div[data-sec-id]、rail 折叠态 .bt-rail-sec[data-sec-id]、
+ *   wide .bt-sec[data-sec-id]；未分组合成头 [data-se-ung-head] / .bt-sec-ungrouped
+ *   同样是分组边界，一并算头。
+ * 位置用「元素 rect − list rect + scrollTop」换算成内容坐标，不依赖 offsetParent
+ * 链（宿主有多层定位容器）。focus 隐藏功能把分组 display:none 后 rect 全 0，
+ * 直接跳过——跳转会落到下一个可见分组头。 */
+function seScrollJumpHeadTops(list) {
+  var tops = [];
+  try {
+    var lr = list.getBoundingClientRect();
+    var st = list.scrollTop;
+    var sel = ".bt-rail-sec-div[data-sec-id],.bt-rail-sec[data-sec-id]," +
+      ".bt-sec[data-sec-id],[" + SE_UNG_HEAD_ATTR + "],.bt-sec-ungrouped";
+    var els = list.querySelectorAll(sel);
+    /* 同一 section 会命中两个都带 data-sec-id 的元素（宿主 rail 折叠态
+     * .bt-rail-sec[data-sec-id] 包住 .bt-rail-sec-div[data-sec-id]，
+     * ds-bot/client.js:49935-49942），同一位置因此被返回两次。按 data-sec-id
+     * 去重留最小 top；无 id 的（合成头 / 未分组头）按取整位置去重。 */
+    var byKey = {};
+    for (var i = 0; i < els.length; i++) {
+      var r = els[i].getBoundingClientRect();
+      if (r.width <= 0 && r.height <= 0) continue;
+      var t = r.top - lr.top + st;
+      var sid = els[i].getAttribute ? els[i].getAttribute("data-sec-id") : null;
+      var key = sid ? "id:" + sid : "t:" + Math.round(t);
+      if (byKey[key] === undefined || t < byKey[key]) byKey[key] = t;
+    }
+    for (var k in byKey) {
+      if (Object.prototype.hasOwnProperty.call(byKey, k)) tops.push(byKey[k]);
+    }
+    tops.sort(function (a, b) { return a - b; });
+  } catch (e) {}
+  return tops;
+}
+
+/* dir < 0 → 严格在当前滚动位置之上最近的头；dir > 0 → 之下最近的头。
+ * 找不到返回 null（贴边）。ε 与顶/底判定同源。 */
+function seScrollJumpPickHead(tops, cur, dir) {
+  var best = null;
+  for (var i = 0; i < tops.length; i++) {
+    var t = tops[i];
+    if (dir < 0) {
+      if (t < cur - SE_SJ_EDGE_EPS && (best === null || t > best)) best = t;
+    } else if (t > cur + SE_SJ_EDGE_EPS && (best === null || t < best)) {
+      best = t;
+    }
+  }
+  return best;
+}
+
 function seScrollJumpGo(which) {
   try {
     var list = seSjList && seSjList.isConnected ? seSjList : seScrollJumpList();
     if (!list) return;
-    var top = which === "top" ? 0 : Math.max(0, list.scrollHeight - list.clientHeight);
+    var top;
+    if (which === "top") {
+      top = 0;
+    } else if (which === "bottom") {
+      top = Math.max(0, list.scrollHeight - list.clientHeight);
+    } else {
+      /* prev / next：按当前滚动位置找最近的分组头（见上方口径注释）。
+       * 贴边不循环：末组再按「下一组」绕回首组是一次大跨度、且与「下一组」
+       * 语义相反的跳转；两端本就由「滚到顶/底」覆盖。找不到目标时该钮已被
+       * refresh 隐藏（hidden 同时脱离指针与 Tab），这里直接返回。 */
+      top = seScrollJumpPickHead(
+        seScrollJumpHeadTops(list), list.scrollTop, which === "prev" ? -1 : 1);
+      if (top === null) return;
+      /* 与 refresh 同一条可达性守卫：目标在 max 之外就滚不过去。 */
+      if (top > Math.max(0, list.scrollHeight - list.clientHeight) + 0.5) return;
+    }
     if (typeof list.scrollTo === "function") list.scrollTo({ top: top, behavior: "auto" });
     else list.scrollTop = top;
     seScrollJumpRefresh();
@@ -2998,8 +3141,19 @@ function seScrollJumpRefresh() {
     var overflow = list.scrollHeight > list.clientHeight + SE_SJ_EDGE_EPS;
     var atTop = list.scrollTop <= SE_SJ_EDGE_EPS;
     var atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - SE_SJ_EDGE_EPS;
+    /* 组间跳两枚：不可滚时一并隐藏；否则按「上/下是否还有分组头」显隐。
+     * 下一组头若落在最大可滚位置之外（滚不到它），按不可用处理：
+     * 否则点下去只会被浏览器夹到 max，成为一枚「点了没反应」的死钮。 */
+    var tops = overflow ? seScrollJumpHeadTops(list) : [];
+    var maxTop = Math.max(0, list.scrollHeight - list.clientHeight);
+    var prevT = seScrollJumpPickHead(tops, list.scrollTop, -1);
+    var nextT = seScrollJumpPickHead(tops, list.scrollTop, 1);
+    var hasPrev = prevT !== null;
+    var hasNext = nextT !== null && nextT <= maxTop + 0.5;
     if (seSjTopBtn) seSjTopBtn.hidden = !overflow || atTop;
     if (seSjBottomBtn) seSjBottomBtn.hidden = !overflow || atBottom;
+    if (seSjPrevBtn) seSjPrevBtn.hidden = !overflow || !hasPrev;
+    if (seSjNextBtn) seSjNextBtn.hidden = !overflow || !hasNext;
   } catch (e) {}
 }
 
@@ -3032,54 +3186,35 @@ function seScrollJumpWideLeft(foot) {
   return right;
 }
 
-/* 条（layer）高：两形态同值 44，恒不变——它只是「三角+让位」的容器。
- * 11-28 曾把 rail 的 layer 缩到 28，被 Chief 判为越权并回滚。 */
-function seScrollJumpBarHeight() {
-  return SE_SJ_BAR_HEIGHT;
-}
-
-/* 命中盒高：rail = 三角 28 + 让位（让位 1 → 29），wide = 44。
- * 命中盒顶边恒贴 layer 顶（top:0）——layer 顶 = list 底，所以让位每减 1px，
- * list 底与三角同步下移 1px（让位 1 时三角比原位置低 15px = 用户要的 top:15），
- * 盒底则停在 list 底 + 29 = btnTop − 2，钮一格不被盖。 */
-function seScrollJumpHitHeight() {
-  return seSjForm === "rail" ? SE_SJ_RAIL_HIT_HEIGHT : SE_SJ_BAR_HEIGHT;
-}
-
-function seScrollJumpApplyBarHeight() {
-  if (!seSjLayer) return;
-  var h = seScrollJumpBarHeight();
-  var hitH = seScrollJumpHitHeight();
-  if (seSjLastBarH === h + ":" + hitH) return;
-  seSjLayer.style.height = h + "px";
-  /* 命中盒：顶边不动（贴 layer 顶），只按形态改高度，底边随之落位。 */
-  if (seSjBottomBtn) seSjBottomBtn.style.height = hitH + "px";
-  if (seSjTopBtn) seSjTopBtn.style.height = hitH + "px";
-  seSjLastBarH = h + ":" + hitH;
-}
-
-/* 重定位（§2.2 / §2.3）。两形态分两路，先比后写；list 内部滚动不调用。 */
+/* 命中盒尺寸与四角落位全在 85-css（v5 §2.2：rail 上排 36×22 落 l=0/52、
+ * 下排 24×22 落 l=0/64、t=0/126；wide 四枚 50%/50%）。
+ * JS 只写层本身的 left/top/width/height：rail 高度 = foot.height（动态读，
+ * 实测 148），wide 高度 = foot.height（44）。v4 的「层高恒 44」随锚点改到
+ * foot 矩形一并作废（v5 §2.2 末），seScrollJumpBarHeight() 同轮删除（死代码）。 */
 function seScrollJumpReposition() {
   try {
     if (!seSjLayer) return;
     var list = seSjList;
     if (!list || !list.isConnected) return;
-    seScrollJumpApplyBarHeight();
-    var lr = list.getBoundingClientRect();
-    var left, top, width;
+    var foot = seSjHost;
+    var fr = foot && foot.isConnected ? foot.getBoundingClientRect() : null;
+    if (!fr) return;
+    var left, top, width, height;
     if (seSjForm === "wide") {
-      var foot = seSjHost;
-      var fr = foot && foot.isConnected ? foot.getBoundingClientRect() : null;
-      if (!fr) return;
+      /* wide（v5 §2.3 = v4 §2.3 原样）：层 = 两枚宿主钮右侧空带。
+       * left = 末钮右缘 + 2（2px 间隙是 v5 落实的硬判据），宽 = foot.right − left。 */
       var startX = seScrollJumpWideLeft(foot);
-      left = Math.round(startX);
-      width = Math.round(fr.right - startX);
+      left = Math.round(startX) + 2;
+      width = Math.round(fr.right - left);
       top = Math.round(fr.top);
+      height = Math.round(fr.height);
     } else {
-      /* rail：条 = list 满宽（88），左对齐 list 左缘，top = list 底边。 */
-      width = Math.max(88, Math.round(lr.width));
-      left = Math.round(lr.left - (width - lr.width) / 2);
-      top = Math.round(lr.bottom);
+      /* rail（v5 §2.2）：层矩形 = foot 矩形，横向扩到 88 宽整条带；
+       * 左缘 = foot 中心 − 44（实测 25.5 + 18 − 44 = −0.5 → 0）。 */
+      width = SE_SJ_RAIL_W;
+      left = Math.round(fr.left + fr.width / 2 - SE_SJ_RAIL_W / 2) || 0;
+      top = Math.round(fr.top);
+      height = Math.round(fr.height);
     }
     if (seSjLastLeft !== left) {
       seSjLayer.style.left = left + "px";
@@ -3092,6 +3227,10 @@ function seScrollJumpReposition() {
     if (seSjLastWidth !== width) {
       seSjLayer.style.width = width + "px";
       seSjLastWidth = width;
+    }
+    if (seSjLastBarH !== height) {
+      seSjLayer.style.height = height + "px";
+      seSjLastBarH = height;
     }
   } catch (e) {}
 }
@@ -3135,11 +3274,15 @@ function seScrollJumpDispose() {
     try { window.removeEventListener("resize", seScrollJumpOnResize); } catch (e) {}
     seSjResizeBound = false;
   }
-  /* 摘 layer（含两钮）；清引用。 */
+  /* 摘 layer（含四钮）；清引用。 */
   if (seSjLayer && seSjLayer.parentNode) seSjLayer.parentNode.removeChild(seSjLayer);
   seSjLayer = null;
+  /* 摘 body 上的 rail 标记，badge 让位规则随之失效（v5 §3.1）。 */
+  try { document.body.removeAttribute(SE_SJ_RAIL_BODY_ATTR); } catch (eRB) {}
   seSjTopBtn = null;
   seSjBottomBtn = null;
+  seSjPrevBtn = null;
+  seSjNextBtn = null;
   /* 摘 foot host 标记（36px 紧凑规则作用域；只在本世代挂上的 foot 上移除）。 */
   if (seSjHost && seSjHost.removeAttribute) {
     try { seSjHost.removeAttribute(SE_SCROLLJUMP_HOST_ATTR); } catch (eH) {}
@@ -3250,7 +3393,7 @@ function syncScrollJump() {
       }
     }
 
-    /* 建 layer + 两钮（幂等：只在缺失时建；已存在不动）。 */
+    /* 建 layer + 四钮（幂等：只在缺失时建；已存在不动）。 */
     if (!seSjLayer || !seSjLayer.isConnected) {
       seSjLayer = document.createElement("div");
       seSjLayer.setAttribute(SE_SCROLLJUMP_LAYER_ATTR, "");
@@ -3261,11 +3404,28 @@ function syncScrollJump() {
       seSjLastBarH = null;
       seSjTopBtn = seScrollJumpMakeBtn("top");
       seSjBottomBtn = seScrollJumpMakeBtn("bottom");
-      /* §3.2：左钮 = ↓ 滚到底 = bottom；右钮 = ↑ 滚到顶 = top。
-       * DOM 顺序：bottom 在前（左）、top 在后（右），CSS 用 left/right 锚定。 */
-      seSjLayer.appendChild(seSjBottomBtn);
+      seSjPrevBtn = seScrollJumpMakeBtn("prev");
+      seSjNextBtn = seScrollJumpMakeBtn("next");
+      /* 四角定位全在 85-css（left/right + top/bottom + 50%/28%），JS 不写
+       * 每枚按钮的 inline 几何；DOM 顺序只为可读性，不影响落位。 */
       seSjLayer.appendChild(seSjTopBtn);
+      seSjLayer.appendChild(seSjPrevBtn);
+      seSjLayer.appendChild(seSjBottomBtn);
+      seSjLayer.appendChild(seSjNextBtn);
       document.body.appendChild(seSjLayer);
+    }
+    /* 条自带形态属性：85-css 的「rail 下排收窄」按它生效——条在 body 下，
+     * 拿不到 .bt-side 上的形态属性。 */
+    if (seSjLayer.getAttribute(SE_SCROLLJUMP_FORM_ATTR) !== form) {
+      seSjLayer.setAttribute(SE_SCROLLJUMP_FORM_ATTR, form);
+    }
+    /* body 上的 rail 标记（v5 §3.1）：供 85-css 给升级 badge 让位。 */
+    if (form === "rail") {
+      if (document.body.getAttribute(SE_SJ_RAIL_BODY_ATTR) !== "") {
+        document.body.setAttribute(SE_SJ_RAIL_BODY_ATTR, "");
+      }
+    } else if (document.body.getAttribute(SE_SJ_RAIL_BODY_ATTR) !== null) {
+      document.body.removeAttribute(SE_SJ_RAIL_BODY_ATTR);
     }
 
     seScrollJumpBindList(list);
@@ -3293,6 +3453,1541 @@ function syncScrollJump() {
     seScrollJumpReposition();
     seScrollJumpRefresh();
   } catch (e) {}
+}
+/* ---- 群聊 Focus 浮层（focus-float）· v1-rev2 --------------------------------
+ * 1) 仅在群聊（kind === "room"）右键菜单新增「提取到 Focus 浮层 / 从 Focus 浮层移回」；
+ * 2) 浮层挂 document.body（position:fixed; z-index:28; top:50% translateY(-50%)），
+ *    left = .bt-leftcol rect.right + 10（data-leaving 窗口及侧栏 hidden 态锁 10px）；
+ * 3) 绝不物理搬移宿主 React 节点：原行打 data-se-ff-extracted="true" + display:none，
+ *    syncPills 同步过滤；
+ * 4) 侧栏 hidden 态保活：直接无参调用父级包装 fiber 的 entry.inject() 绕过
+ *    renderer 的 runInject/bindInjectSources，取 hooks.roster.getSnapshot() 与 actions。
+ */
+var SE_FOCUS_FLOAT_ENABLED_KEY = "dsh-sidebar-enhance:focus-float-enabled";
+var SE_FOCUS_FLOAT_ROOMS_KEY = "dsh-sidebar-enhance:focus-float-rooms";
+/* 两个设置项（用户 2026-11-30 23:18）：
+ * - Y 坐标：浮层期望中心的视口高度百分比，10%~90%；
+ * - 最大高度：浮层高度上限的视口高度百分比，10%~90%（不是常驻高度）。
+ * 实际高度跟随条目数量自然增长，少群组时不出现空洞；二者合体后展示框必须整体
+ * 落在 [10%, 90%] 视口带内：h = min(内容高, maxH, 0.8H)，top = clamp(y*H - h/2, 0.1H, 0.9H - h)。
+ */
+var SE_FOCUS_FLOAT_HEIGHT_KEY = "dsh-sidebar-enhance:focus-float-height";
+var SE_FOCUS_FLOAT_HEIGHT_DEFAULT = 70;
+var SE_FOCUS_FLOAT_HEIGHT_MIN = 10;
+var SE_FOCUS_FLOAT_HEIGHT_MAX = 90;
+var SE_FOCUS_FLOAT_Y_KEY = "dsh-sidebar-enhance:focus-float-y";
+var SE_FOCUS_FLOAT_Y_DEFAULT = 50;
+var SE_FOCUS_FLOAT_Y_MIN = 10;
+var SE_FOCUS_FLOAT_Y_MAX = 90;
+var SE_FF_BAND_MIN = 10;
+var SE_FF_BAND_MAX = 90;
+var SE_FOCUS_FLOAT_EVENT = "dsh-sidebar-enhance:focus-float-change";
+var SE_FF_ROOM_ITEM_ATTR = "data-se-room-item";
+var SE_FF_ROW_ATTR = "data-se-ff-row";
+var SE_FF_GAP = 10;
+
+var seFfCachedRoomsRaw = null;
+var seFfCachedRooms = [];
+var seFfEl = null;
+var seFfLeftCol = null;
+var seFfResizeObs = null;
+var seFfResizeBound = false;
+var seFfSlideRaf = 0;
+var seFfLastLeft = null;
+var seFfMetaCache = Object.create(null);
+var seFfHostCache = {
+  entry: null,
+  rosterSource: null,
+  actions: null,
+  unsub: null,
+  debuggedMiss: false
+};
+
+function seFocusFloatReadEnabled() {
+  try {
+    if (typeof localStorage === "undefined") return true;
+    var raw = localStorage.getItem(SE_FOCUS_FLOAT_ENABLED_KEY);
+    return raw === null ? true : raw !== "0";
+  } catch (e) {
+    return true;
+  }
+}
+
+function seFocusFloatWriteEnabled(on) {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SE_FOCUS_FLOAT_ENABLED_KEY, on ? "1" : "0");
+    }
+  } catch (e) {}
+  try {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { enabled: !!on } }));
+    }
+  } catch (e2) {}
+}
+
+function seFocusFloatClampHeight(raw) {
+  var n = Number(raw);
+  if (!isFinite(n)) return SE_FOCUS_FLOAT_HEIGHT_DEFAULT;
+  var r = Math.round(n);
+  if (r < SE_FOCUS_FLOAT_HEIGHT_MIN) return SE_FOCUS_FLOAT_HEIGHT_MIN;
+  if (r > SE_FOCUS_FLOAT_HEIGHT_MAX) return SE_FOCUS_FLOAT_HEIGHT_MAX;
+  return r;
+}
+
+function seFocusFloatReadHeight() {
+  try {
+    if (typeof localStorage === "undefined") return SE_FOCUS_FLOAT_HEIGHT_DEFAULT;
+    var raw = localStorage.getItem(SE_FOCUS_FLOAT_HEIGHT_KEY);
+    if (raw === null || raw === "") {
+      localStorage.setItem(SE_FOCUS_FLOAT_HEIGHT_KEY, String(SE_FOCUS_FLOAT_HEIGHT_DEFAULT));
+      return SE_FOCUS_FLOAT_HEIGHT_DEFAULT;
+    }
+    return seFocusFloatClampHeight(raw);
+  } catch (e) {
+    return SE_FOCUS_FLOAT_HEIGHT_DEFAULT;
+  }
+}
+
+function seFocusFloatClampY(raw) {
+  var n = Number(raw);
+  if (!isFinite(n)) return SE_FOCUS_FLOAT_Y_DEFAULT;
+  var r = Math.round(n);
+  if (r < SE_FOCUS_FLOAT_Y_MIN) return SE_FOCUS_FLOAT_Y_MIN;
+  if (r > SE_FOCUS_FLOAT_Y_MAX) return SE_FOCUS_FLOAT_Y_MAX;
+  return r;
+}
+
+function seFocusFloatReadY() {
+  try {
+    if (typeof localStorage === "undefined") return SE_FOCUS_FLOAT_Y_DEFAULT;
+    var raw = localStorage.getItem(SE_FOCUS_FLOAT_Y_KEY);
+    if (raw === null || raw === "") {
+      localStorage.setItem(SE_FOCUS_FLOAT_Y_KEY, String(SE_FOCUS_FLOAT_Y_DEFAULT));
+      return SE_FOCUS_FLOAT_Y_DEFAULT;
+    }
+    return seFocusFloatClampY(raw);
+  } catch (e) {
+    return SE_FOCUS_FLOAT_Y_DEFAULT;
+  }
+}
+
+function seFocusFloatWriteY(pct) {
+  var val = seFocusFloatClampY(pct);
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SE_FOCUS_FLOAT_Y_KEY, String(val));
+    }
+  } catch (e) {}
+  try {
+    seFfLayout();
+    seFfPlacePills();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(function () { seFfPlacePills(); });
+    }
+  } catch (e1) {}
+  try {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { yPct: val } }));
+    }
+  } catch (e2) {}
+  return val;
+}
+
+function seFfApplyHeight(layer) {
+  var target = layer || seFfEl;
+  if (!target) return SE_FOCUS_FLOAT_HEIGHT_DEFAULT;
+  var pct = seFocusFloatReadHeight();
+  var yPct = seFocusFloatReadY();
+  try {
+    if (target.style.getPropertyValue("--se-ff-height-pct") !== String(pct)) {
+      target.style.setProperty("--se-ff-height-pct", String(pct));
+    }
+    target.setAttribute("data-se-ff-height-pct", String(pct));
+    target.setAttribute("data-se-ff-y-pct", String(yPct));
+  } catch (e) {}
+  try { seFfLayout(); } catch (eL) {}
+  return pct;
+}
+
+function seFocusFloatWriteHeight(pct) {
+  var val = seFocusFloatClampHeight(pct);
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SE_FOCUS_FLOAT_HEIGHT_KEY, String(val));
+    }
+  } catch (e) {}
+  try {
+    seFfApplyHeight(seFfEl);
+    seFfPlacePills();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(function () { seFfPlacePills(); });
+    }
+  } catch (e1) {}
+  try {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { heightPct: val } }));
+    }
+  } catch (e2) {}
+  return val;
+}
+
+function seFocusFloatNormalizeIds(raw) {
+  var arr = raw;
+  if (typeof raw === "string") {
+    try { arr = JSON.parse(raw); } catch (e) { arr = []; }
+  }
+  if (!Array.isArray(arr)) return [];
+  var out = [];
+  var seen = Object.create(null);
+  for (var i = 0; i < arr.length; i++) {
+    var id = arr[i] == null ? "" : String(arr[i]).trim();
+    if (!id || seen[id]) continue;
+    seen[id] = true;
+    out.push(id);
+  }
+  return out;
+}
+
+function seFocusFloatReadRooms() {
+  try {
+    if (typeof localStorage === "undefined") return [];
+    var raw = localStorage.getItem(SE_FOCUS_FLOAT_ROOMS_KEY);
+    if (raw === seFfCachedRoomsRaw) return seFfCachedRooms.slice();
+    var parsed = seFocusFloatNormalizeIds(raw);
+    seFfCachedRoomsRaw = raw;
+    seFfCachedRooms = parsed;
+    return parsed.slice();
+  } catch (e) {
+    return [];
+  }
+}
+
+function seFocusFloatWriteRooms(ids) {
+  var norm = seFocusFloatNormalizeIds(ids);
+  var raw = JSON.stringify(norm);
+  seFfCachedRoomsRaw = raw;
+  seFfCachedRooms = norm.slice();
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SE_FOCUS_FLOAT_ROOMS_KEY, raw);
+    }
+  } catch (e) {}
+  try {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { rooms: norm.slice() } }));
+    }
+  } catch (e2) {}
+  return norm;
+}
+
+function seFocusFloatHas(roomId) {
+  if (!roomId) return false;
+  var id = String(roomId);
+  var list = seFocusFloatReadRooms();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] === id) return true;
+  }
+  return false;
+}
+
+function seFocusFloatExtract(roomId) {
+  if (!roomId) return false;
+  var id = String(roomId).trim();
+  if (!id) return false;
+  var list = seFocusFloatReadRooms();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] === id) return false;
+  }
+  list.push(id);
+  seFocusFloatWriteRooms(list);
+  return true;
+}
+
+function seFocusFloatRestore(roomId) {
+  if (!roomId) return false;
+  var id = String(roomId).trim();
+  var list = seFocusFloatReadRooms();
+  var next = [];
+  var changed = false;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] === id) { changed = true; continue; }
+    next.push(list[i]);
+  }
+  if (changed) seFocusFloatWriteRooms(next);
+  return changed;
+}
+
+function seFocusFloatRestoreAll() {
+  var list = seFocusFloatReadRooms();
+  if (!list.length) return false;
+  seFocusFloatWriteRooms([]);
+  return true;
+}
+
+/* ---- 宿主 actions 与 hooks.roster 解析（k3 ①② 约束）----------------------- */
+function seFfUnsubRoster() {
+  try {
+    if (typeof seFfHostCache.unsub === "function") seFfHostCache.unsub();
+  } catch (e) {}
+  seFfHostCache.unsub = null;
+}
+
+function seFfValidRosterSnap(r) {
+  return !!(r && typeof r === "object" && (r.roomsById || Array.isArray(r.rooms)));
+}
+
+function seFfResolveHost() {
+  try {
+    if (seFfHostCache.rosterSource && typeof seFfHostCache.rosterSource.getSnapshot === "function") {
+      var cachedSnap = seFfHostCache.rosterSource.getSnapshot();
+      if (seFfValidRosterSnap(cachedSnap) && seFfHostCache.actions) {
+        return { actions: seFfHostCache.actions, roster: cachedSnap };
+      }
+    }
+  } catch (eCache) {
+    seFfHostCache.rosterSource = null;
+    seFfUnsubRoster();
+  }
+
+  var anchors = [];
+  try {
+    var toggle = document.querySelector(".bt-title-toggle");
+    if (toggle) anchors.push(toggle);
+    var head = document.querySelector(".bt-head, .bt-pill");
+    if (head) anchors.push(head);
+    var row = document.querySelector(".bt-leftcol .bt-row");
+    if (row) anchors.push(row);
+  } catch (eQ) {}
+
+  var foundActions = seFfHostCache.actions || null;
+  for (var ai = 0; ai < anchors.length; ai++) {
+    var f = typeof seMenuFiberOf === "function" ? seMenuFiberOf(anchors[ai]) : null;
+    var depth = 0;
+    while (f && depth++ < 80) {
+      try {
+        var p = f.memoizedProps;
+        if (p) {
+          if (!foundActions && p.actions && typeof p.actions.openSession === "function") {
+            foundActions = p.actions;
+          }
+          /* k3 ②：锚点只认 memoizedProps?.entry?.inject 形状，不认组件名；
+           * k3 ①：直接无参调用 entry.inject() 绕过 runInject/bindInjectSources，
+           * 否则 hooks.roster 会被剥成 useRoster Hook。 */
+          if (p.entry && typeof p.entry.inject === "function") {
+            var inj = null;
+            try { inj = p.entry.inject(); } catch (eInj) { inj = null; }
+            if (inj) {
+              if (!foundActions && inj.actions && typeof inj.actions.openSession === "function") {
+                foundActions = inj.actions;
+              }
+              var rs = inj.hooks && inj.hooks.roster;
+              if (rs && typeof rs.getSnapshot === "function") {
+                var snap = rs.getSnapshot();
+                if (seFfValidRosterSnap(snap)) {
+                  seFfHostCache.entry = p.entry;
+                  seFfHostCache.rosterSource = rs;
+                  seFfHostCache.actions = foundActions;
+                  seFfHostCache.debuggedMiss = false;
+                  seFfUnsubRoster();
+                  if (typeof rs.subscribe === "function") {
+                    try {
+                      seFfHostCache.unsub = rs.subscribe(function () {
+                        try { syncFocusFloat(); } catch (eSub) {}
+                      });
+                    } catch (eSubReg) {}
+                  }
+                  return { actions: foundActions, roster: snap };
+                }
+              }
+            }
+          }
+        }
+      } catch (eWalk) {}
+      try { f = f.return; } catch (eRet) { break; }
+    }
+  }
+
+  /* 第二方案（降级兜底）：扫描主聊天区会话流节点 fiber 的 p.roster 或 memoizedState。 */
+  try {
+    var streamAnchors = document.querySelectorAll(".bt-chat-rows, .bt-main, [data-msg-id]");
+    for (var si = 0; si < streamAnchors.length && si < 6; si++) {
+      var sf = typeof seMenuFiberOf === "function" ? seMenuFiberOf(streamAnchors[si]) : null;
+      var sd = 0;
+      while (sf && sd++ < 60) {
+        try {
+          var sp = sf.memoizedProps;
+          if (sp) {
+            if (!foundActions && sp.actions && typeof sp.actions.openSession === "function") {
+              foundActions = sp.actions;
+            }
+            if (seFfValidRosterSnap(sp.roster)) {
+              seFfHostCache.actions = foundActions;
+              return { actions: foundActions, roster: sp.roster };
+            }
+          }
+          var ms = sf.memoizedState;
+          var mc = 0;
+          while (ms && mc++ < 16) {
+            var val = ms.memoizedState;
+            if (val && typeof val === "object" && seFfValidRosterSnap(val.current || val)) {
+              seFfHostCache.actions = foundActions;
+              return { actions: foundActions, roster: val.current || val };
+            }
+            ms = ms.next;
+          }
+        } catch (eS) {}
+        try { sf = sf.return; } catch (eSr) { break; }
+      }
+    }
+  } catch (eStream) {}
+
+  if (foundActions) seFfHostCache.actions = foundActions;
+  if (!seFfHostCache.debuggedMiss) {
+    seFfHostCache.debuggedMiss = true;
+    try {
+      console.debug("[sidebar-enhance] focus-float: unable to resolve entry.inject().hooks.roster");
+    } catch (eLog) {}
+  }
+  return null;
+}
+
+/* ---- 群聊元数据提取与兜底缓存 -------------------------------------------- */
+function seFfFindRoomInRoster(roster, roomId) {
+  if (!roster || !roomId) return null;
+  if (roster.roomsById && roster.roomsById[roomId]) return roster.roomsById[roomId];
+  if (Array.isArray(roster.rooms)) {
+    for (var i = 0; i < roster.rooms.length; i++) {
+      var r = roster.rooms[i];
+      if (r && r.id === roomId) return r;
+    }
+  }
+  return null;
+}
+
+function seFfHasRoomTruth(roster) {
+  if (!roster) return false;
+  if (roster.roomsById && typeof roster.roomsById === "object") return true;
+  if (Array.isArray(roster.rooms)) return true;
+  return false;
+}
+
+var seFfCollapsedSecs = Object.create(null);
+var seFfStructKey = "";
+var seFfRowMap = new Map();
+var seFfListEl = null;
+var seFfScrollBound = null;
+var seFfMaskSeq = 0;
+
+function seFfFallbackSeats(count, frame) {
+  if (count <= 1) return [[0, 0, frame]];
+  if (count === 2) return [[0, 0, frame * 2 / 3], [frame / 3, frame / 3, frame * 2 / 3]];
+  if (count === 3) {
+    var sz = frame * 5 / 9;
+    var rest = frame - sz;
+    return [[rest / 2, 0, sz], [0, rest, sz], [rest, rest, sz]];
+  }
+  var half = frame / 2;
+  return [[0, 0, half], [half, 0, half], [0, half, half], [half, half, half]];
+}
+
+function seFfSectionColorCss(sec) {
+  if (!sec || !sec.id) return "";
+  try {
+    var snap = typeof seColorReadSnap === "function" ? seColorReadSnap() : null;
+    if (snap && snap[sec.id]) return snap[sec.id];
+  } catch (e0) {}
+  var c = sec.color || "";
+  if (!c) return "";
+  if (/^#[0-9a-f]{3,8}$/i.test(c)) return c;
+  if (/^[a-z0-9-]+$/i.test(c)) return "var(--bt-ink-" + c + ")";
+  return "";
+}
+
+function seFfScalePxAttr(style, prop, ratio) {
+  var raw = style[prop];
+  if (!raw || raw.indexOf("px") === -1) return;
+  var n = parseFloat(raw);
+  if (isFinite(n) && n > 0) {
+    style[prop] = (Math.round(n * ratio * 100) / 100) + "px";
+  }
+}
+
+function seFfRewriteMaskIds(root, roomId) {
+  try {
+    var masks = root.querySelectorAll("mask[id]");
+    if (!masks.length) return;
+    var prefix = "se-ff-" + String(roomId).replace(/[^a-zA-Z0-9_-]/g, "") + "-";
+    for (var i = 0; i < masks.length; i++) {
+      var oldId = masks[i].getAttribute("id");
+      if (!oldId) continue;
+      var newId = prefix + i;
+      masks[i].setAttribute("id", newId);
+      var refs = root.querySelectorAll('[mask="url(#' + oldId.replace(/"/g, '\\"') + ')"]');
+      for (var j = 0; j < refs.length; j++) {
+        refs[j].setAttribute("mask", "url(#" + newId + ")");
+      }
+    }
+  } catch (e) {}
+}
+
+function seFfCloneLiveAvatarHtml(liveRow, roomId) {
+  try {
+    if (!liveRow) return "";
+    var src = liveRow.querySelector(":scope > .bt-cluster") || liveRow.querySelector(":scope > .bt-mark");
+    if (!src) return "";
+    var clone = src.cloneNode(true);
+    var curW = parseFloat(clone.style && clone.style.width) || 0;
+    if (!curW && liveRow.closest && liveRow.closest(".bt-side:not(.bt-rail)")) curW = 36;
+    if (curW > 0 && Math.abs(curW - 44) > 0.5) {
+      var ratio = 44 / curW;
+      clone.style.width = "44px";
+      clone.style.height = "44px";
+      if (clone.style.getPropertyValue && clone.style.getPropertyValue("--bt-size")) {
+        clone.style.setProperty("--bt-size", "44px");
+      }
+      var marks = clone.classList && clone.classList.contains("bt-cluster")
+        ? clone.querySelectorAll(".bt-mark")
+        : [];
+      for (var i = 0; i < marks.length; i++) {
+        var m = marks[i];
+        seFfScalePxAttr(m.style, "left", ratio);
+        seFfScalePxAttr(m.style, "top", ratio);
+        seFfScalePxAttr(m.style, "width", ratio);
+        seFfScalePxAttr(m.style, "height", ratio);
+        if (m.style.getPropertyValue && m.style.getPropertyValue("--bt-size")) {
+          var bs = parseFloat(m.style.getPropertyValue("--bt-size"));
+          if (isFinite(bs) && bs > 0) m.style.setProperty("--bt-size", (Math.round(bs * ratio * 100) / 100) + "px");
+        }
+      }
+    }
+    if (clone.tagName) {
+      clone.removeAttribute("data-live");
+      clone.removeAttribute("data-poke");
+    }
+    var innerMarks = clone.querySelectorAll("[data-live], [data-poke]");
+    for (var k = 0; k < innerMarks.length; k++) {
+      innerMarks[k].removeAttribute("data-live");
+      innerMarks[k].removeAttribute("data-poke");
+    }
+    seFfRewriteMaskIds(clone, roomId);
+    return clone.outerHTML || "";
+  } catch (e) {
+    return "";
+  }
+}
+
+function seFfCaptureMetaFromDom(roomId) {
+  try {
+    var row = document.querySelector('.bt-leftcol .bt-row[data-room-id="' + roomId.replace(/"/g, '\\"') + '"]');
+    if (!row) return null;
+    var titleEl = row.querySelector(".bt-row-title");
+    var name = row.getAttribute("title") || (titleEl && titleEl.textContent) || "";
+    var aria = row.getAttribute("aria-label") || "";
+    if (!name && aria) name = aria.split(", ")[0] || "";
+    var img = row.querySelector("img.bt-mark-img");
+    var avatarSrc = img ? (img.getAttribute("src") || "") : "";
+    var avatarHtml = seFfCloneLiveAvatarHtml(row, roomId);
+    var pinned = !!row.querySelector(".bt-pin");
+    var working = typeof isWorkingRow === "function" ? isWorkingRow(row) : !!row.querySelector(".bt-badge-working");
+    var waitKind = row.querySelector(".bt-unread-wait, .bt-dot-wait") ? "wait" : "";
+    var unread = !!(row.querySelector(".bt-unread:not(.bt-unread-wait)") ||
+                    (row.querySelector(".bt-dot") && !row.querySelector(".bt-dot-wait")));
+    if (!unread && typeof hasUnreadLabel === "function" && hasUnreadLabel(row)) unread = true;
+    var ask = typeof askStatus === "function" ? askStatus(row) : { state: "none", label: "" };
+    var active = row.getAttribute("aria-current") === "page";
+    var prev = seFfMetaCache[roomId];
+    var meta = {
+      id: roomId,
+      name: name || (prev && prev.name) || roomId,
+      ariaLabel: aria || (prev && prev.ariaLabel) || name || roomId,
+      avatarSrc: avatarSrc || (prev && prev.avatarSrc) || "",
+      avatarHtml: avatarHtml || (prev && prev.avatarHtml) || "",
+      pinned: pinned,
+      unread: unread,
+      waitKind: waitKind,
+      working: working,
+      ask: ask,
+      active: active,
+      sectionId: (prev && prev.sectionId) || null,
+      sectionName: (prev && prev.sectionName) || "",
+      sectionInk: (prev && prev.sectionInk) || "",
+      sectionOrder: (prev && typeof prev.sectionOrder === "number") ? prev.sectionOrder : 9999,
+      members: (prev && prev.members) || []
+    };
+    seFfMetaCache[roomId] = meta;
+    return meta;
+  } catch (e) {
+    return null;
+  }
+}
+
+function seFfBuildRoomMeta(roomId, host) {
+  var domMeta = seFfCaptureMetaFromDom(roomId);
+  var cached = seFfMetaCache[roomId];
+  var roster = host && host.roster;
+  var room = seFfFindRoomInRoster(roster, roomId);
+  if (room) {
+    var active = false;
+    try {
+      var activeId = roster.activeId || roster.currentId || roster.selectedId || roster.activeRoomId || "";
+      var activeSess = roster.activeSessionId || roster.currentSessionId || "";
+      active = !!(
+        room.active ||
+        (activeId && activeId === roomId) ||
+        (activeSess && room.sessionId && activeSess === room.sessionId) ||
+        (domMeta && domMeta.active)
+      );
+    } catch (eA) {}
+    var unread = !!(room.unread || room.hasUnread || (room.unreadCount > 0));
+    if (!unread && roster.unreadById && roster.unreadById[roomId]) unread = true;
+    try {
+      var uMarks = typeof readUnreadMarksSnap === "function" ? readUnreadMarksSnap() : null;
+      if (!unread && uMarks && (uMarks.has(room.sessionId || roomId) || uMarks.has(roomId))) unread = true;
+    } catch (eUm) {}
+    var waitKind = "";
+    if (room.waiting || room.needsApproval || room.hasQuestion) waitKind = "wait";
+    if (!waitKind && domMeta && domMeta.waitKind) waitKind = domMeta.waitKind;
+    var secId = room.sectionId || null;
+    var secName = "";
+    var secInk = "";
+    var secOrder = 9999;
+    if (secId && Array.isArray(roster.sections)) {
+      for (var si = 0; si < roster.sections.length; si++) {
+        var sec = roster.sections[si];
+        if (sec && sec.id === secId) {
+          secName = sec.name || "";
+          secInk = seFfSectionColorCss(sec);
+          secOrder = si;
+          break;
+        }
+      }
+    }
+    var avatarSrc = room.avatarUrl || (room.avatar && room.avatar.image) || room.iconUrl ||
+      (domMeta ? domMeta.avatarSrc : (cached ? cached.avatarSrc : "")) || "";
+    var meta = {
+      id: roomId,
+      name: room.name || room.title || (domMeta && domMeta.name) || (cached && cached.name) || roomId,
+      ariaLabel: (domMeta && domMeta.ariaLabel) || room.name || roomId,
+      avatarSrc: avatarSrc,
+      avatarHtml: (domMeta && domMeta.avatarHtml) || (cached && cached.avatarHtml) || "",
+      pinned: !!(room.pinned || (domMeta && domMeta.pinned)),
+      unread: unread || (domMeta ? domMeta.unread : false),
+      waitKind: waitKind,
+      working: domMeta ? domMeta.working : !!(cached && cached.working),
+      ask: (domMeta && domMeta.ask) || (cached && cached.ask) || { state: "none", label: "" },
+      active: active,
+      sectionId: secId,
+      sectionName: secName,
+      sectionInk: secInk,
+      sectionOrder: secOrder,
+      members: Array.isArray(room.members) ? room.members.slice() : ((cached && cached.members) || [])
+    };
+    seFfMetaCache[roomId] = meta;
+    return meta;
+  }
+  if (domMeta) return domMeta;
+  if (cached) return cached;
+  return {
+    id: roomId,
+    name: roomId,
+    ariaLabel: roomId,
+    avatarSrc: "",
+    avatarHtml: "",
+    pinned: false,
+    unread: false,
+    waitKind: "",
+    working: false,
+    ask: { state: "none", label: "" },
+    active: false,
+    sectionId: null,
+    sectionName: "",
+    sectionInk: "",
+    sectionOrder: 9999,
+    members: []
+  };
+}
+
+/* ---- 浮层图标与 DOM 构造 -------------------------------------------------- */
+function seFfFloatIconSvg() {
+  var NS = "http://www.w3.org/2000/svg";
+  var svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  var rect1 = document.createElementNS(NS, "rect");
+  rect1.setAttribute("x", "2");
+  rect1.setAttribute("y", "2.5");
+  rect1.setAttribute("width", "12");
+  rect1.setAttribute("height", "11");
+  rect1.setAttribute("rx", "2");
+  rect1.setAttribute("stroke", "currentColor");
+  rect1.setAttribute("stroke-width", "1.3");
+  svg.appendChild(rect1);
+  var rect2 = document.createElementNS(NS, "rect");
+  rect2.setAttribute("x", "8");
+  rect2.setAttribute("y", "5");
+  rect2.setAttribute("width", "4.5");
+  rect2.setAttribute("height", "6");
+  rect2.setAttribute("rx", "1");
+  rect2.setAttribute("fill", "currentColor");
+  svg.appendChild(rect2);
+  return svg;
+}
+
+function seFfReturnIconSvg() {
+  var NS = "http://www.w3.org/2000/svg";
+  var svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  var p = document.createElementNS(NS, "path");
+  p.setAttribute("d", "M6.5 4L2.5 8l4 4M3 8h7.5a3 3 0 0 1 0 6H9");
+  p.setAttribute("stroke", "currentColor");
+  p.setAttribute("stroke-width", "1.5");
+  p.setAttribute("stroke-linecap", "round");
+  p.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(p);
+  return svg;
+}
+
+function seFfMakeAvatar(meta, host) {
+  if (meta.avatarHtml) {
+    var box = document.createElement("div");
+    box.innerHTML = meta.avatarHtml;
+    var cloned = box.firstElementChild;
+    if (cloned) return cloned;
+  }
+  var members = meta.members || [];
+  var byId = host && host.roster && host.roster.byId ? host.roster.byId : {};
+  if (members.length > 0) {
+    var shown = members.slice(0, 4);
+    var cluster = document.createElement("span");
+    cluster.className = "bt-cluster";
+    cluster.style.width = "44px";
+    cluster.style.height = "44px";
+    var seats = seFfFallbackSeats(shown.length, 44);
+    for (var i = 0; i < shown.length; i++) {
+      var bid = shown[i];
+      var bot = byId[bid];
+      var seat = seats[i] || [0, 0, 44];
+      var m = document.createElement("span");
+      m.className = "bt-mark se-ff-fallback-mark";
+      m.style.left = seat[0] + "px";
+      m.style.top = seat[1] + "px";
+      m.style.width = seat[2] + "px";
+      m.style.height = seat[2] + "px";
+      m.style.fontSize = Math.max(9, Math.round(seat[2] * 0.44)) + "px";
+      var imgUrl = bot && bot.avatar && bot.avatar.image;
+      if (imgUrl) {
+        var bimg = document.createElement("img");
+        bimg.className = "bt-mark-img";
+        bimg.src = imgUrl;
+        bimg.alt = "";
+        m.appendChild(bimg);
+      } else {
+        var bColor = (bot && bot.avatar && bot.avatar.color) || (bot && bot.color) || "";
+        if (bColor && /^#[0-9a-f]{3,8}$/i.test(bColor)) m.style.background = bColor;
+        else if (bColor && /^[a-z0-9-]+$/i.test(bColor)) m.style.background = "var(--bt-ink-" + bColor + ", var(--bt-accent))";
+        m.textContent = ((bot && bot.name) || bid || "?").trim().slice(0, 1).toUpperCase();
+      }
+      cluster.appendChild(m);
+    }
+    return cluster;
+  }
+  var mark = document.createElement("span");
+  mark.className = "bt-mark se-ff-fallback-mark";
+  mark.style.width = "44px";
+  mark.style.height = "44px";
+  if (meta.avatarSrc) {
+    var img = document.createElement("img");
+    img.className = "bt-mark-img";
+    img.src = meta.avatarSrc;
+    img.alt = "";
+    mark.appendChild(img);
+    return mark;
+  }
+  mark.textContent = (meta.name || "?").trim().slice(0, 1).toUpperCase();
+  return mark;
+}
+
+/* ---- 浮层定位与 ResizeObserver（k3 ③④ 约束）------------------------------ */
+function seFfCancelSlideRaf() {
+  if (seFfSlideRaf && typeof cancelAnimationFrame === "function") {
+    try { cancelAnimationFrame(seFfSlideRaf); } catch (e) {}
+  }
+  seFfSlideRaf = 0;
+}
+
+function seFfAttachLeftColObserver(col) {
+  if (col === seFfLeftCol) return;
+  try {
+    if (seFfResizeObs) seFfResizeObs.disconnect();
+  } catch (e) {}
+  seFfResizeObs = null;
+  seFfLeftCol = col || null;
+  if (!col || typeof ResizeObserver !== "function") return;
+  try {
+    seFfResizeObs = new ResizeObserver(function () {
+      seFfPosition();
+    });
+    seFfResizeObs.observe(col);
+  } catch (e2) {
+    seFfResizeObs = null;
+  }
+}
+
+function seFfPosition() {
+  if (!seFfEl || !seFfEl.isConnected) return;
+  var col = null;
+  try { col = document.querySelector(".bt-leftcol"); } catch (e) {}
+  seFfAttachLeftColObserver(col);
+  var isLeaving = !!(col && col.hasAttribute("data-leaving"));
+  var anchorRight = 0;
+  /* k3 ④：data-leaving 窗口及侧栏卸载后 left 锁 10px，不跟随负的 rect.right。 */
+  if (col && col.isConnected && !isLeaving) {
+    try {
+      var rect = col.getBoundingClientRect();
+      anchorRight = Math.max(0, rect.right);
+    } catch (eR) {
+      anchorRight = 0;
+    }
+  }
+  var leftPx = Math.round(anchorRight + SE_FF_GAP) + "px";
+  if (seFfLastLeft !== leftPx) {
+    seFfEl.style.left = leftPx;
+    try { seFfEl.style.setProperty("--se-ff-left", leftPx); } catch (eV) {}
+    seFfLastLeft = leftPx;
+  }
+  if (col && col.isConnected && col.hasAttribute("data-sliding") && !isLeaving) {
+    if (!seFfSlideRaf && typeof requestAnimationFrame === "function") {
+      seFfSlideRaf = requestAnimationFrame(function () {
+        seFfSlideRaf = 0;
+        seFfPosition();
+      });
+    }
+  } else {
+    seFfCancelSlideRaf();
+  }
+  seFfLayout();
+}
+
+var seFfRailObs = null;
+var seFfRailObsTarget = null;
+
+/* 内容高度变化（增删群组、组头折叠）后重算 top，保证展示框始终在 10%~90% 带内。 */
+function seFfObserveRail(rail) {
+  if (!rail || typeof ResizeObserver !== "function") return;
+  if (seFfRailObsTarget === rail && seFfRailObs) return;
+  try { if (seFfRailObs) seFfRailObs.disconnect(); } catch (e) {}
+  seFfRailObs = null;
+  seFfRailObsTarget = rail;
+  try {
+    seFfRailObs = new ResizeObserver(function () {
+      seFfLayout();
+    });
+    seFfRailObs.observe(rail);
+  } catch (e2) {
+    seFfRailObs = null;
+  }
+}
+
+function seFfReleaseRailObserver() {
+  try { if (seFfRailObs) seFfRailObs.disconnect(); } catch (e) {}
+  seFfRailObs = null;
+  seFfRailObsTarget = null;
+}
+
+/**
+ * 竖向布局：Y 坐标（期望中心）+ 最大高度（上限）合体约束。
+ * 1) 可用带 band = [10%, 90%] × 视口高，bandH = 0.8H；
+ * 2) 高度上限 maxH = min(最大高度% × H, bandH)，交给 CSS max-height；
+ * 3) 实际高度 h 由内容决定（不设死高度，少群组时不出空洞），超出则内部滚动；
+ * 4) top = clamp(Y% × H − h/2, bandTop, bandBottom − h)，因此框整体落在带内。
+ */
+function seFfLayout() {
+  var el = seFfEl;
+  if (!el || !el.isConnected) return;
+  var vh = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 0;
+  if (!(vh > 0)) return;
+  var rail = null;
+  try { rail = el.querySelector(".se-ff-rail"); } catch (eQ) {}
+  var yPct = seFocusFloatReadY();
+  var maxPct = seFocusFloatReadHeight();
+  var bandTop = Math.round((vh * SE_FF_BAND_MIN) / 100);
+  var bandBottom = Math.round((vh * SE_FF_BAND_MAX) / 100);
+  var bandH = Math.max(0, bandBottom - bandTop);
+  var maxH = Math.min(Math.round((vh * maxPct) / 100), bandH);
+  if (rail) {
+    seFfObserveRail(rail);
+    var maxCss = maxH + "px";
+    if (rail.style.maxHeight !== maxCss) rail.style.maxHeight = maxCss;
+  }
+  var h = 0;
+  try {
+    h = Math.round((rail || el).getBoundingClientRect().height);
+  } catch (eR) {
+    h = 0;
+  }
+  if (!(h > 0)) h = Math.min(maxH, Math.round(vh / 2));
+  if (h > bandH) h = bandH;
+  var top = Math.round((vh * yPct) / 100 - h / 2);
+  if (top < bandTop) top = bandTop;
+  if (top + h > bandBottom) top = bandBottom - h;
+  if (top < bandTop) top = bandTop;
+  var topCss = top + "px";
+  if (el.style.top !== topCss) el.style.top = topCss;
+  if (el.style.transform !== "none") el.style.transform = "none";
+  /* data-se-ff-top/-maxh/-h/-y-pct/-height-pct 是给外部探针（qa-gate / 判形脚本）
+   * 读的观测契约：仓库内没有别的消费者，改动这些名字要同步探针。 */
+  try {
+    el.setAttribute("data-se-ff-top", String(top));
+    el.setAttribute("data-se-ff-maxh", String(maxH));
+    el.setAttribute("data-se-ff-h", String(h));
+  } catch (eA) {}
+}
+
+function seFfBindResize() {
+  if (seFfResizeBound || typeof window === "undefined") return;
+  try {
+    window.addEventListener("resize", seFfPosition, { passive: true });
+    seFfResizeBound = true;
+  } catch (e) {}
+}
+
+function seFfUnbindResize() {
+  if (!seFfResizeBound || typeof window === "undefined") return;
+  try {
+    window.removeEventListener("resize", seFfPosition);
+  } catch (e) {}
+  seFfResizeBound = false;
+}
+
+/* ---- 浮层渲染与主同步 ---------------------------------------------------- */
+function seFfEnsureLayer() {
+  if (seFfEl && seFfEl.isConnected && seFfEl.__seFfFibre === FIBRE) return seFfEl;
+  var old = null;
+  try { old = document.querySelector("body > [" + SE_FOCUS_FLOAT_ATTR + "]"); } catch (e) {}
+  if (old) {
+    try { old.remove(); } catch (e2) {}
+  }
+  var wrap = document.createElement("div");
+  wrap.className = "se-focus-float";
+  wrap.setAttribute(SE_FOCUS_FLOAT_ATTR, "true");
+  wrap.setAttribute("role", "region");
+  var zh = (document.documentElement.lang || "").indexOf("zh") === 0;
+  wrap.setAttribute("aria-label", zh ? "Focus 浮层" : "Focus Float");
+  wrap.__seFfFibre = FIBRE;
+  var list = document.createElement("div");
+  list.className = "se-ff-list";
+  wrap.appendChild(list);
+  if (document.body) document.body.appendChild(wrap);
+  seFfEl = wrap;
+  seFfLastLeft = null;
+  seFfBindResize();
+  return wrap;
+}
+
+function seFfClearExtractedAttrs() {
+  try {
+    var nodes = document.querySelectorAll("[" + SE_FF_EXTRACTED_ATTR + "]");
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].removeAttribute(SE_FF_EXTRACTED_ATTR);
+    }
+  } catch (e) {}
+}
+
+var seFfFallbackMenuEl = null;
+
+function seFfCloseFallbackMenu() {
+  if (seFfFallbackMenuEl) {
+    try { seFfFallbackMenuEl.remove(); } catch (e) {}
+    seFfFallbackMenuEl = null;
+  }
+}
+
+function seFfOpenFallbackMenu(roomId, x, y) {
+  seFfCloseFallbackMenu();
+  var zh = (document.documentElement.lang || "").indexOf("zh") === 0;
+  var menu = document.createElement("div");
+  menu.className = "bt-menu";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("data-se-ff-menu", roomId);
+  menu.style.position = "fixed";
+  menu.style.zIndex = "9999";
+
+  function addItem(kind, label, iconSvg, onClick) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "bt-menu-item";
+    btn.setAttribute("role", "menuitem");
+    btn.setAttribute(SE_FF_ROOM_ITEM_ATTR, kind);
+    if (iconSvg) btn.appendChild(iconSvg);
+    var sp = document.createElement("span");
+    sp.className = "bt-menu-label";
+    sp.textContent = label;
+    btn.appendChild(sp);
+    btn.addEventListener("pointerdown", function (ev) { try { ev.stopPropagation(); } catch (e0) {} });
+    btn.addEventListener("click", function (ev) {
+      try { ev.preventDefault(); ev.stopPropagation(); } catch (e0) {}
+      seFfCloseFallbackMenu();
+      onClick();
+    });
+    menu.appendChild(btn);
+  }
+
+  addItem("restore", zh ? "从 Focus 浮层移回" : "Return from Focus", seFfReturnIconSvg(), function () {
+    seFocusFloatRestore(roomId);
+    syncFocusFloat();
+    try { if (typeof syncPills === "function") syncPills(); } catch (e1) {}
+  });
+  if (seFocusFloatReadRooms().length > 1) {
+    addItem("restore-all", zh ? "全部放回" : "Return all", seFfReturnIconSvg(), function () {
+      seFocusFloatRestoreAll();
+      syncFocusFloat();
+      try { if (typeof syncPills === "function") syncPills(); } catch (e2) {}
+    });
+  }
+
+  document.body.appendChild(menu);
+  seFfFallbackMenuEl = menu;
+  try {
+    var r = menu.getBoundingClientRect();
+    var vw = window.innerWidth || 800;
+    var vh = window.innerHeight || 600;
+    var left = Math.max(8, Math.min(x, vw - r.width - 8));
+    var top = Math.max(8, Math.min(y, vh - r.height - 8));
+    menu.style.left = Math.round(left) + "px";
+    menu.style.top = Math.round(top) + "px";
+  } catch (ePos) {
+    menu.style.left = Math.round(x) + "px";
+    menu.style.top = Math.round(y) + "px";
+  }
+
+  var dismiss = function (ev) {
+    if (ev && ev.target && menu.contains(ev.target)) return;
+    seFfCloseFallbackMenu();
+    document.removeEventListener("pointerdown", dismiss, true);
+    document.removeEventListener("keydown", onKey, true);
+  };
+  var onKey = function (ev) {
+    if (ev && ev.key === "Escape") dismiss();
+  };
+  setTimeout(function () {
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("keydown", onKey, true);
+  }, 0);
+}
+
+function seFfSyncButtonContent(btn, meta, host) {
+  btn.setAttribute("title", meta.name);
+  btn.setAttribute("aria-label", meta.ariaLabel || meta.name);
+  if (meta.active) btn.setAttribute("aria-current", "page");
+  else btn.removeAttribute("aria-current");
+  if (typeof setAttrOnce === "function") setAttrOnce(btn, ROW_ATTR, "");
+  else if (!btn.hasAttribute(ROW_ATTR)) btn.setAttribute(ROW_ATTR, "");
+
+  var avatarSig = meta.avatarHtml ? ("html:" + meta.avatarHtml.length + ":" + meta.avatarHtml.slice(0, 96)) :
+    ("mem:" + (meta.members || []).join(",") + ":" + (meta.avatarSrc || ""));
+  if (btn.__seFfAvatarSig !== avatarSig) {
+    var oldAva = btn.querySelector(":scope > .bt-cluster, :scope > .bt-mark");
+    var newAva = seFfMakeAvatar(meta, host);
+    if (oldAva) btn.replaceChild(newAva, oldAva);
+    else btn.insertBefore(newAva, btn.firstChild);
+    btn.__seFfAvatarSig = avatarSig;
+  }
+
+  var oldPin = btn.querySelector(":scope > .bt-pin");
+  if (meta.pinned && !oldPin) {
+    var pin = document.createElement("span");
+    pin.className = "bt-pin";
+    pin.setAttribute("aria-hidden", "true");
+    btn.appendChild(pin);
+  } else if (!meta.pinned && oldPin) {
+    oldPin.remove();
+  }
+
+  var oldDot = btn.querySelector(":scope > .bt-dot");
+  var wantWait = !!meta.waitKind;
+  var wantUnread = !wantWait && !!meta.unread;
+  if (wantWait || wantUnread) {
+    if (!oldDot) {
+      oldDot = document.createElement("span");
+      oldDot.setAttribute("aria-hidden", "true");
+      btn.appendChild(oldDot);
+    }
+    var wantCls = wantWait ? "bt-dot bt-dot-wait" : "bt-dot";
+    if (oldDot.className !== wantCls) oldDot.className = wantCls;
+  } else if (oldDot) {
+    oldDot.remove();
+  }
+}
+
+function seFfSyncRowPill(btn, pill, meta) {
+  var nameEl = pill.querySelector(".bt-pill-name");
+  if (nameEl && nameEl.textContent !== meta.name) nameEl.textContent = meta.name;
+
+  var ask = meta.ask || { state: "none", label: "" };
+  var hasPin = !!meta.pinned;
+  var hasDot = !!meta.unread;
+  var hasAsk = ask.state !== "none";
+  var working = !!meta.working;
+
+  var group = pill.querySelector(":scope > .status-btn-group");
+  var askPlaced = false;
+  if (hasPin || hasDot || hasAsk) {
+    if (!group) {
+      group = document.createElement("span");
+      group.className = "status-btn-group";
+      var ecg = pill.querySelector(":scope > .bt-pill-ecg-container");
+      pill.insertBefore(group, ecg || pill.querySelector(".bt-pill-name"));
+    }
+    if (typeof keepChild === "function") {
+      keepChild(pill, group, "bt-pill-pin", hasPin, buildPinBadge);
+      keepChild(pill, group, "bt-unread-btn", hasDot, buildUnreadBadge);
+      var askBtn = keepChild(pill, group, "bt-ask-btn", hasAsk, buildAskBadge);
+      askPlaced = !!askBtn;
+      if (askBtn) {
+        var approval = ask.state === "approval";
+        if (askBtn.dataset.askState !== ask.state) askBtn.dataset.askState = ask.state;
+        askBtn.classList.toggle("bt-approval-btn", approval);
+        if (askBtn.getAttribute("aria-label") !== ask.label) askBtn.setAttribute("aria-label", ask.label);
+        if (askBtn.getAttribute("title") !== ask.label) askBtn.setAttribute("title", ask.label);
+        if (typeof seAskIconPaint === "function") seAskIconPaint(askBtn, ask.state);
+      }
+    }
+  } else if (group) {
+    group.remove();
+  }
+  btn.toggleAttribute(ASK_PLACED_ATTR, askPlaced);
+  if (typeof keepChild === "function" && typeof buildEcg === "function") {
+    keepChild(pill, pill, "bt-pill-ecg-container", working, buildEcg);
+  }
+  pill.classList.toggle("tp-working", working);
+  pill.classList.toggle("has-pin", hasPin);
+}
+
+function seFfBuildItem(meta, host) {
+  var btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "bt-row se-ff-row";
+  btn.setAttribute("data-room-id", meta.id);
+  btn.setAttribute(SE_FF_ROW_ATTR, meta.id);
+  seFfSyncButtonContent(btn, meta, host);
+
+  btn.addEventListener("click", function (e) {
+    try { e.preventDefault(); e.stopPropagation(); } catch (e1) {}
+    seFfCloseFallbackMenu();
+    var h = seFfResolveHost() || host;
+    var act = (h && h.actions) || seFfHostCache.actions;
+    if (act && typeof act.openSession === "function") {
+      try { act.openSession(meta.id); } catch (eOpen) {}
+    } else {
+      var realRow = document.querySelector('.bt-leftcol .bt-row[data-room-id="' + meta.id.replace(/"/g, '\\"') + '"]');
+      if (realRow && typeof realRow.click === "function") {
+        try { realRow.click(); } catch (eClick) {}
+      }
+    }
+    try {
+      if (seFfEl) {
+        var btns = seFfEl.querySelectorAll("button.bt-row[data-se-ff-row]");
+        for (var bi = 0; bi < btns.length; bi++) {
+          if (btns[bi] === btn) btns[bi].setAttribute("aria-current", "page");
+          else btns[bi].removeAttribute("aria-current");
+        }
+      }
+    } catch (eCur) {}
+  });
+
+  var lpTimer = 0;
+  var lpFired = false;
+  btn.addEventListener("pointerdown", function (e) {
+    lpFired = false;
+    if (e.pointerType !== "touch") return;
+    clearTimeout(lpTimer);
+    var cx = e.clientX;
+    var cy = e.clientY;
+    lpTimer = setTimeout(function () {
+      lpFired = true;
+      seFfOpenRowMenu(meta.id, cx, cy, host);
+    }, 520);
+  });
+  var cancelLp = function () { clearTimeout(lpTimer); };
+  btn.addEventListener("pointerup", cancelLp);
+  btn.addEventListener("pointercancel", cancelLp);
+  btn.addEventListener("pointermove", function (e) {
+    if (e.pointerType === "touch") clearTimeout(lpTimer);
+  });
+
+  btn.addEventListener("contextmenu", function (e) {
+    try { e.preventDefault(); e.stopPropagation(); } catch (e1) {}
+    if (lpFired) { lpFired = false; return; }
+    seFfOpenRowMenu(meta.id, e.clientX, e.clientY, host);
+  });
+
+  return btn;
+}
+
+function seFfOpenRowMenu(roomId, x, y, host) {
+  var h = seFfResolveHost() || host;
+  var act = (h && h.actions) || seFfHostCache.actions;
+  if (act && typeof act.openMenu === "function") {
+    try {
+      act.openMenu({ kind: "room", id: roomId, x: x, y: y });
+      if (typeof seMenuHookMark === "function") seMenuHookMark({ target: null });
+      if (typeof seMenuHookSchedule === "function") seMenuHookSchedule(8);
+      setTimeout(function () {
+        var liveMenu = typeof seMenuVisibleEl === "function" ? seMenuVisibleEl() : document.querySelector(".bt-menu");
+        if (!liveMenu || !liveMenu.isConnected) {
+          seFfOpenFallbackMenu(roomId, x, y);
+        }
+      }, 60);
+      return;
+    } catch (eMenu) {}
+  }
+  seFfOpenFallbackMenu(roomId, x, y);
+}
+
+function seFfGroupMetas(metas) {
+  var zh = (document.documentElement.lang || "").indexOf("zh") === 0;
+  var byKey = Object.create(null);
+  var groups = [];
+  for (var i = 0; i < metas.length; i++) {
+    var m = metas[i];
+    var key = m.sectionId ? ("sec:" + m.sectionId) : "__ungrouped__";
+    if (!byKey[key]) {
+      byKey[key] = {
+        key: key,
+        secId: m.sectionId || null,
+        name: m.sectionId ? (m.sectionName || m.sectionId) : (zh ? "未分组" : "Ungrouped"),
+        ink: m.sectionInk || "",
+        order: m.sectionId ? m.sectionOrder : 999999,
+        items: []
+      };
+      groups.push(byKey[key]);
+    }
+    if (!byKey[key].ink && m.sectionInk) byKey[key].ink = m.sectionInk;
+    byKey[key].items.push(m);
+  }
+  groups.sort(function (a, b) { return a.order - b.order; });
+  return groups;
+}
+
+function seFfBuildSecHead(grp) {
+  var div = document.createElement("div");
+  div.className = "bt-rail-sec-div";
+  div.setAttribute("title", grp.name);
+  if (grp.secId) div.setAttribute("data-sec-id", grp.secId);
+  else div.setAttribute("data-se-ff-ungrouped", "true");
+  var pill = document.createElement("span");
+  pill.className = "bt-rail-sec-pill";
+  pill.setAttribute(SE_PILL_ATTR, "true");
+  if (grp.secId && grp.ink) {
+    pill.style.setProperty("box-shadow", "0 0 0 2.5px " + grp.ink, "important");
+  }
+  var label = document.createElement("span");
+  label.className = "se-pill-label";
+  label.textContent = grp.name;
+  pill.appendChild(label);
+  div.appendChild(pill);
+  div.addEventListener("click", function (e) {
+    try { e.preventDefault(); e.stopPropagation(); } catch (e0) {}
+    seFfCollapsedSecs[grp.key] = !seFfCollapsedSecs[grp.key];
+    syncFocusFloat();
+  });
+  return div;
+}
+
+function seFfPlacePills() {
+  if (!seFfEl || !seFfListEl) return;
+  var overlay = seFfEl.querySelector("[" + "data-se-ff-overlay" + "]");
+  if (!overlay) return;
+  var ov = overlay.getBoundingClientRect();
+  var lr = seFfListEl.getBoundingClientRect();
+  var plans = [];
+  seFfRowMap.forEach(function (entry) {
+    var btn = entry.btn;
+    var pill = entry.pill;
+    if (!btn.isConnected || btn.offsetParent === null) {
+      plans.push({ pill: pill, visible: false, left: "", top: "" });
+      return;
+    }
+    var r = btn.getBoundingClientRect();
+    var visible = r.bottom > lr.top && r.top < lr.bottom;
+    var avatar = btn.firstElementChild;
+    var ar = avatar && avatar.getBoundingClientRect ? avatar.getBoundingClientRect() : r;
+    var box = ar.width > 0 ? ar : r;
+    plans.push({
+      pill: pill,
+      visible: visible,
+      left: Math.round(box.left - ov.left + 26) + "px",
+      top: Math.round(box.top - ov.top - 6) + "px"
+    });
+  });
+  for (var i = 0; i < plans.length; i++) {
+    var p = plans[i];
+    var want = p.visible ? "" : "hidden";
+    if (p.pill.style.visibility !== want) p.pill.style.visibility = want;
+    if (!p.visible) continue;
+    if (p.pill.style.left !== p.left) p.pill.style.left = p.left;
+    if (p.pill.style.top !== p.top) p.pill.style.top = p.top;
+  }
+}
+
+function syncFocusFloat() {
+  seFocusFloatReadHeight();
+  var enabled = seFocusFloatReadEnabled();
+  var rooms = seFocusFloatReadRooms();
+  var host = null;
+  if (enabled && rooms.length > 0) {
+    host = seFfResolveHost();
+    /* 失效 ID 自愈：仅当成功拿到 roster 真值时剔除已不存在的群。 */
+    if (host && seFfHasRoomTruth(host.roster)) {
+      var alive = [];
+      var pruned = false;
+      for (var ri = 0; ri < rooms.length; ri++) {
+        if (seFfFindRoomInRoster(host.roster, rooms[ri])) {
+          alive.push(rooms[ri]);
+        } else {
+          pruned = true;
+        }
+      }
+      if (pruned) {
+        rooms = seFocusFloatWriteRooms(alive);
+      }
+    }
+  }
+
+  /* k3 ⑤：每 pass 幂等重打 data-se-ff-extracted；关闭或清空时剥除。 */
+  var extractedSet = Object.create(null);
+  if (enabled && rooms.length > 0) {
+    for (var ei = 0; ei < rooms.length; ei++) extractedSet[rooms[ei]] = true;
+  }
+  try {
+    var hostRows = document.querySelectorAll(".bt-leftcol .bt-row[data-room-id]");
+    for (var hi = 0; hi < hostRows.length; hi++) {
+      var hr = hostRows[hi];
+      var rid = hr.getAttribute("data-room-id") || "";
+      if (extractedSet[rid]) {
+        if (typeof setAttrOnce === "function") setAttrOnce(hr, SE_FF_EXTRACTED_ATTR, "true");
+        else if (hr.getAttribute(SE_FF_EXTRACTED_ATTR) !== "true") hr.setAttribute(SE_FF_EXTRACTED_ATTR, "true");
+      } else if (hr.hasAttribute(SE_FF_EXTRACTED_ATTR)) {
+        hr.removeAttribute(SE_FF_EXTRACTED_ATTR);
+      }
+    }
+  } catch (eDom) {}
+
+  if (!enabled || rooms.length === 0) {
+    seFfCloseFallbackMenu();
+    if (seFfScrollBound && seFfListEl) {
+      try { seFfListEl.removeEventListener("scroll", seFfPlacePills); } catch (eScr) {}
+      seFfScrollBound = null;
+    }
+    seFfRowMap.clear();
+    seFfStructKey = "";
+    seFfListEl = null;
+    if (seFfEl) {
+      try { seFfEl.remove(); } catch (eRem) {}
+      seFfEl = null;
+    }
+    seFfLastLeft = null;
+    seFfCancelSlideRaf();
+    seFfAttachLeftColObserver(null);
+    seFfReleaseRailObserver();
+    return;
+  }
+
+  var layer = seFfEnsureLayer();
+  seFfApplyHeight(layer);
+  var rail = layer.querySelector(".se-ff-rail");
+  if (!rail) {
+    while (layer.firstChild) layer.removeChild(layer.firstChild);
+    rail = document.createElement("aside");
+    rail.className = "se-ff-rail";
+    rail.setAttribute("aria-label", "Focus");
+    layer.appendChild(rail);
+    seFfStructKey = "";
+    seFfRowMap.clear();
+  }
+  var listEl = rail.querySelector(".se-ff-list");
+  if (!listEl) {
+    listEl = document.createElement("div");
+    listEl.className = "se-ff-list";
+    rail.appendChild(listEl);
+    seFfStructKey = "";
+  }
+  seFfListEl = listEl;
+  if (seFfScrollBound !== listEl) {
+    if (seFfScrollBound) {
+      try { seFfScrollBound.removeEventListener("scroll", seFfPlacePills); } catch (eS1) {}
+    }
+    listEl.addEventListener("scroll", seFfPlacePills, { passive: true });
+    seFfScrollBound = listEl;
+  }
+
+  var overlay = rail.querySelector("[data-se-ff-overlay]");
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.className = "se-ff-overlay";
+    overlay.setAttribute("data-se-ff-overlay", "true");
+    rail.appendChild(overlay);
+    seFfStructKey = "";
+  }
+
+  var metas = [];
+  var metaById = Object.create(null);
+  for (var i = 0; i < rooms.length; i++) {
+    var m = seFfBuildRoomMeta(rooms[i], host);
+    metas.push(m);
+    metaById[m.id] = m;
+  }
+  var groups = seFfGroupMetas(metas);
+  var keyParts = [];
+  for (var gi = 0; gi < groups.length; gi++) {
+    var g = groups[gi];
+    var collapsed = !!seFfCollapsedSecs[g.key];
+    var rIds = [];
+    for (var ii = 0; ii < g.items.length; ii++) rIds.push(g.items[ii].id);
+    keyParts.push(g.key + (collapsed ? "!" : ":") + rIds.join(",") + ":" + g.name + ":" + g.ink);
+  }
+  var nextKey = keyParts.join("|");
+
+  if (nextKey !== seFfStructKey) {
+    seFfStructKey = nextKey;
+    while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+    while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
+    seFfRowMap.clear();
+    for (var gj = 0; gj < groups.length; gj++) {
+      var grp = groups[gj];
+      var isCol = !!seFfCollapsedSecs[grp.key];
+      var secEl = document.createElement("div");
+      secEl.className = isCol ? "bt-rail-sec se-ff-sec" : "se-ff-sec";
+      secEl.setAttribute("data-se-ff-sec", grp.key);
+      if (grp.secId) secEl.setAttribute("data-sec-id", grp.secId);
+      secEl.appendChild(seFfBuildSecHead(grp));
+      if (!isCol) {
+        for (var ik = 0; ik < grp.items.length; ik++) {
+          var itemMeta = grp.items[ik];
+          var btn = seFfBuildItem(itemMeta, host);
+          secEl.appendChild(btn);
+          var pill = typeof buildPill === "function" ? buildPill(btn) : document.createElement("span");
+          seFfSyncRowPill(btn, pill, itemMeta);
+          overlay.appendChild(pill);
+          seFfRowMap.set(itemMeta.id, { btn: btn, pill: pill });
+        }
+      }
+      listEl.appendChild(secEl);
+    }
+  } else {
+    seFfRowMap.forEach(function (entry, rId) {
+      var m2 = metaById[rId];
+      if (!m2) return;
+      seFfSyncButtonContent(entry.btn, m2, host);
+      seFfSyncRowPill(entry.btn, entry.pill, m2);
+    });
+  }
+
+  seFfPosition();
+  seFfPlacePills();
+}
+
+function seFocusFloatDispose() {
+  seFfCloseFallbackMenu();
+  if (seFfScrollBound) {
+    try { seFfScrollBound.removeEventListener("scroll", seFfPlacePills); } catch (eS2) {}
+    seFfScrollBound = null;
+  }
+  seFfRowMap.clear();
+  seFfStructKey = "";
+  seFfListEl = null;
+  seFfCancelSlideRaf();
+  seFfUnbindResize();
+  seFfAttachLeftColObserver(null);
+  seFfReleaseRailObserver();
+  seFfUnsubRoster();
+  seFfHostCache = {
+    entry: null,
+    rosterSource: null,
+    actions: null,
+    unsub: null,
+    debuggedMiss: false
+  };
+  seFfClearExtractedAttrs();
+  try {
+    var layers = document.querySelectorAll("body > [" + SE_FOCUS_FLOAT_ATTR + "]");
+    for (var i = 0; i < layers.length; i++) {
+      if (layers[i].__seFfFibre === FIBRE || (typeof liveFibres === "function" && liveFibres() === 0)) {
+        layers[i].remove();
+      }
+    }
+  } catch (e) {}
+  seFfEl = null;
+  seFfLastLeft = null;
+}
+
+/* ---- 群聊右键菜单注入（复用 seMenuSecTruth 通路）-------------------------- */
+function seMenuAppendRoomItems(menu) {
+  try {
+    if (!menu || !menu.isConnected) return 2;
+    var clearStale = function () {
+      var old = menu.querySelectorAll("[" + SE_FF_ROOM_ITEM_ATTR + "]");
+      for (var i = 0; i < old.length; i++) {
+        try { old[i].remove(); } catch (e0) {}
+      }
+      return old.length > 0;
+    };
+    if (!seFocusFloatReadEnabled()) {
+      return clearStale() ? 1 : 2;
+    }
+    var truth = typeof seMenuSecTruth === "function" ? seMenuSecTruth(menu) : null;
+    if (!truth || !truth.kind) return 0;
+    if (truth.kind !== "room" || !truth.id) {
+      return clearStale() ? 1 : 3;
+    }
+    var roomId = String(truth.id);
+    var extracted = seFocusFloatHas(roomId);
+    var wantAction = extracted ? "restore" : "extract";
+    var mine = menu.querySelectorAll("[" + SE_FF_ROOM_ITEM_ATTR + "]");
+    if (mine.length === 1 && mine[0].getAttribute(SE_FF_ROOM_ITEM_ATTR) === wantAction) {
+      return 2;
+    }
+    clearStale();
+    var zh = (document.documentElement.lang || "").indexOf("zh") === 0;
+    var label = extracted
+      ? (zh ? "从 Focus 浮层移回" : "Return from Focus")
+      : (zh ? "提取到 Focus 浮层" : "Float in Focus");
+    var item = document.createElement("button");
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.className = "bt-menu-item";
+    item.setAttribute(SE_FF_ROOM_ITEM_ATTR, wantAction);
+    item.appendChild(seFfFloatIconSvg());
+    var span = document.createElement("span");
+    span.className = "bt-menu-label";
+    span.textContent = label;
+    item.appendChild(span);
+    item.addEventListener("pointerdown", function (e) {
+      try { e.stopPropagation(); } catch (e1) {}
+    });
+    item.addEventListener("click", function (e) {
+      try { e.preventDefault(); e.stopPropagation(); } catch (e1) {}
+      if (typeof seMenuDismiss === "function") seMenuDismiss(menu, truth.actions);
+      if (extracted) seFocusFloatRestore(roomId);
+      else seFocusFloatExtract(roomId);
+      syncFocusFloat();
+      try { if (typeof syncPills === "function") syncPills(); } catch (e2) {}
+    });
+    var sep = menu.querySelector(".bt-menu-sep");
+    if (sep && sep.parentNode === menu) menu.insertBefore(item, sep);
+    else menu.appendChild(item);
+    return 1;
+  } catch (e) {
+    return 0;
+  }
 }
 /* Expose section creation, search, and new conversation actions from the rail.
  * A fixed body-mounted flyout avoids the host left column's containing block
@@ -5778,7 +7473,7 @@ function syncPills() {
   if (!overlay) return;
   let rows;
   try {
-    rows = [...document.querySelectorAll(ROW_SELECTOR)].filter((r) => !seFocusRowIsHidden(r));
+    rows = [...document.querySelectorAll(ROW_SELECTOR)].filter((r) => !seFocusRowIsHidden(r) && !r.hasAttribute(SE_FF_EXTRACTED_ATTR));
   } catch {
     return;
   }
@@ -5986,21 +7681,27 @@ const BASE_CSS = [
   ".bt-leftcol{--tp-divider:#000}",
   "body[data-ds-dark-theme] .bt-leftcol{--tp-divider:#fff}",
   ".bt-leftcol [" + SE_UNG_HEAD_ATTR + "]{pointer-events:none}",
-  /* ---- scroll-jump v3：两形态常驻（rail 叠半 / wide foot 行内） -------------
-   * 权威规格：.trellis/spec/sidebar-enhance/scroll-jump-plan-v3.md（k3 定案）。
+  /* ---- scroll-jump v5：四角贴「控制钮带」的四角，两形态常驻 --------------
+   * 权威规格：.trellis/spec/sidebar-enhance/scroll-jump-plan-v5.md（v5-rev1，
+   * 锚点修正增量）+ 63-scroll-jump 段头。用户 11-30 令：左上 scroll-bt-list-top、
+   * 左下 scroll-bt-list-bottom、右上 scroll-previous-group、右下 scroll-next-group；
+   * 21:02 贴图纠偏：四角锚的是控制钮列（chevron / gear / plug 竖排三圆钮）那个
+   * 方框的四个角，不是 bt-list 下方的 44px 横条。
    *
-   * 【形态，不是视口】所有规则的门槛都是 side 上的 data-se-sj-form 属性
+   * 【形态，不是视口】所有规则的门槛都是形态属性 data-se-sj-form
    * （由 63-scroll-jump 段按「foot 是否竖排」写入 rail|wide），不是媒体查询。
-   * 用户在 11-28 明令 se-scroll-jump 是常驻 feature，1280 也必须出钮。
    *
-   * 【rail 叠半账本（§3.1）】三条同时成立才叫叠半：
-   *   foot padding-top 24（原 8）→ 首钮下移，给条底留 2px 净空
-   *   list margin-block-end 16（= 22 − side.gap 6）→ list 底让出条的上半 22px
-   *   条 top = list.bottom（JS 写）
-   * 结果：bar.bottom − foot.top = 22（叠一半）、list +56px、foot −28px。
+   * 【rail 几何（v5 §2.2）】层 = foot 矩形横向扩成 88 宽整条带：
+   *   上排 36×22 落 l=0 / l=52（竖槽 x 36..52 恒空，槽心 44 ≈ 钮心 43.5）
+   *   下排 24×22 落 l=0 / l=64（中间 x 24..64 恒空，让开 plug 圆钮）
+   *   上排落在 foot 的 padding-top 24 空带里，与首钮零重叠。
+   * 【list 让位】v5 §2.4 已删除（原 SE_SJ_LIST_RESERVE = −9）：层整体落在 foot
+   * 矩形内，与 list 无竖向交叠，故只吃 6px 行 gap（SE_SJ_LIST_MBE = −6）、
+   * 不变量 list.bottom === foot.top、listH = 577±1（真机 584）。
    *
-   * 【wide 行内（§2.3）】条是 foot 的绝对定位子层，宽度/位置由 JS 按
-   * 「foot 右缘 − 最后一枚原生钮右缘」写入；list 零损失、foot 零改动。 */
+   * 【wide 行内（v5 §2.3 = v4 §2.3）】层是 body 级 fixed，几何对齐
+   * 「最后一枚原生钮右缘 + 2 → foot 右缘」的空带（JS 写）；list 零损失、
+   * foot 零改动、每格 86×22。 */
 
   /* rail foot 的 36px 紧凑规格（宿主窄屏会放大到 56px）。
    * 门槛是形态属性，不是断点——条款 14：不许回退 36px、不许删这条覆盖。
@@ -6014,10 +7715,12 @@ const BASE_CSS = [
     "padding:0;margin:0;box-sizing:border-box}" +
   ".bt-leftcol .bt-leftcol-foot.bt-leftcol-foot-rail[" + SE_SCROLLJUMP_HOST_ATTR + "]" +
     ">:is(.bt-round,.bt-account)>svg{width:20px;height:20px}",
-  /* rail：foot 顶部内边距 24（原 8），给叠半的条底留 2px 净空；
-   * 钮间距显式写回宿主原值 8（本轮不动，不是杠杆）。 */
+  /* rail：foot 顶部内边距 24（原 8）——v5 起它是「上排两格」的落位空带
+   * （上排 y = foot.top..foot.top+22，宿主首钮从 +24 起），不是让位杠杆；
+   * 钮间距显式写回宿主原值 8（本轮不动，不是杠杆）。
+   * list 不再为横条让位（v5 §2.4）：只吃 .bt-side 的 6px 行 gap（SE_SJ_LIST_MBE）。 */
   ".bt-side[" + SE_SCROLLJUMP_SCOPE_ATTR + "][data-se-sj-form=rail]>.bt-list{" +
-    "margin-block-end:" + SE_SJ_LIST_RESERVE + "px}",
+    "margin-block-end:" + SE_SJ_LIST_MBE + "px}",
   ".bt-side[" + SE_SCROLLJUMP_SCOPE_ATTR + "][data-se-sj-form=rail]>.bt-leftcol-foot," +
   ".bt-leftcol .bt-leftcol-foot.bt-leftcol-foot-rail[" + SE_SCROLLJUMP_HOST_ATTR + "]" +
     "[data-se-sj-form=rail]{" +
@@ -6028,31 +7731,60 @@ const BASE_CSS = [
     "margin-block-end:0px}",
   ".bt-leftcol .bt-leftcol-foot[" + SE_SCROLLJUMP_HOST_ATTR + "][data-se-sj-form=wide]{" +
     "position:relative}",
-  /* 【条：body 级 fixed layer】脱离 .bt-side 的 flex 与 React 托管子树；
+  /* 【层：body 级 fixed layer】脱离 .bt-side 的 flex 与 React 托管子树；
    * pointer-events:none 让空白区不挡宿主；z-index:26 高于 .bt-leftcol z25、
-   * 低于 .sidebar-func-float z30。left/top/width 全部由 JS 按形态写入。
-   * height 这里只给 wide 的默认 44（命中盒下限）；rail 28 由 JS 写 inline 覆盖。 */
+   * 低于 .sidebar-func-float z30。left/top/width/height 全由 JS 按形态写入
+   * （rail = foot 矩形横向扩成 88 宽整条带、height = foot.height 实测 148；
+   *  wide = 空带、height = 44）。这里的 88×44 只是首帧兜底值。 */
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "]{" +
     "position:fixed;left:0;top:0;width:88px;height:" + SE_SJ_BAR_HEIGHT + "px;" +
     "pointer-events:none;z-index:26;display:block}",
-  /* 【两枚命中盒】各占条宽一半。宽达标：rail 44×28、wide 87×44。
-   * 高由 JS 按形态写 inline；这里给 wide 的 44 作默认。 */
+  /* 【四枚命中盒 · 2×2】每格 22 高。wide 用百分比（层宽由空带算，四枚各 50%）；
+   * rail 用显式 px（v5 §2.2：上排 36×22 落 l=0 / l=52、下排 24×22 落 l=0 / l=64），
+   * 因为上下两排宽度不同，百分比表达不了。上下排都用 top/bottom 贴边，
+   * 层高变化（foot.height 148）时自然落到底部两格。 */
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]{" +
-    "position:absolute;top:0;width:50%;height:" + SE_SJ_BAR_HEIGHT + "px;box-sizing:border-box;" +
+    "position:absolute;box-sizing:border-box;overflow:visible;" +
     "padding:0;margin:0;border:0;background:transparent;cursor:pointer;" +
     "color:var(--bt-ink,CanvasText);pointer-events:auto;opacity:.78;" +
     "display:block}",
-  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom]{left:0}",
-  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top]{right:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top]{" +
+    "left:0;top:0;width:50%;height:50%}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=prev]{" +
+    "right:0;top:0;width:50%;height:50%}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom]{" +
+    "left:0;bottom:0;width:50%;height:50%}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=next]{" +
+    "right:0;bottom:0;width:50%;height:50%}",
+  /* rail 四格显式几何：上排 36×22 贴外角（落在 foot padding-top 24 空带里，
+   * 与首钮零重叠）；下排 24×22 缩到 plug 圆钮外侧净空（左格 x 0..24、
+   * 右格 x 64..88，中间 x 24..64 恒空）。命中区严格这些矩形，不随 glyph 变。 */
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "][" + SE_SCROLLJUMP_FORM_ATTR + "=rail]" +
+    " .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top]{" +
+    "left:0;top:0;width:36px;height:22px}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "][" + SE_SCROLLJUMP_FORM_ATTR + "=rail]" +
+    " .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=prev]{" +
+    "right:0;top:0;width:36px;height:22px}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "][" + SE_SCROLLJUMP_FORM_ATTR + "=rail]" +
+    " .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom]{" +
+    "left:0;bottom:0;width:24px;height:22px}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "][" + SE_SCROLLJUMP_FORM_ATTR + "=rail]" +
+    " .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=next]{" +
+    "right:0;bottom:0;width:24px;height:22px}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "][hidden]{display:none}",
-  /* 【视觉三角 = SVG stroke path】不用 border+clip-path：clip-path 只裁已有
-   * 边框像素，不沿斜边生成描边（11-28 实证斜边零像素）。svg 28×28 贴条上半
-   * top:0，跨过 foot 顶线 6px 形成「叠一半」的视觉暗示。 */
+  /* 【视觉角标 = SVG stroke path】28×28 贴各自命中格的**外角**：
+   *   左上 left+top、右上 right+top、左下 left+bottom、右下 right+bottom。
+   * 只画构成该角的两条边（等边三角去斜边，2026-11-30 用户令）；常态 2.5px
+   * var(--bt-accent)，focus-visible 加粗到 3.5。下排钮只有 ≈24.6 宽，svg 28
+   * 宽会越出格 ≈3.4px——overflow:visible + pointer-events:none，纯视觉、
+   * 不影响命中。 */
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > svg{" +
-    "position:absolute;top:0;width:" + SE_SJ_TRIANGLE_SIZE + "px;height:" + SE_SJ_TRIANGLE_SIZE + "px;" +
+    "position:absolute;width:" + SE_SJ_TRIANGLE_SIZE + "px;height:" + SE_SJ_TRIANGLE_SIZE + "px;" +
     "pointer-events:none;color:inherit}",
-  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom] > svg{left:0}",
-  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top] > svg{right:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top] > svg{left:0;top:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=prev] > svg{right:0;top:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom] > svg{left:0;bottom:0}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=next] > svg{right:0;bottom:0}",
   /* hover / focus：抬 opacity（无 transition）；focus-visible 把轮廓 stroke
    * 加粗到 3.5（键盘可见性）。2026-11-29 用户令：斜边不渲染，垂直边
    * 常态 2.5px 且用 var(--bt-accent) 强调色；focus 在此之上再 +1px。 */
@@ -6331,6 +8063,20 @@ const BASE_CSS = [
    * 触发钮自己的点击。 */
   "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge::after{" +
     "content:\"\";position:absolute;top:-8px;right:-8px;bottom:0;left:2px}",
+  /* 【升级 badge 与右上格的重叠（v5 §3.1 实测改写，2026-11-30 二版）】
+   * rail 态四角层 = foot 矩形，右上格（scroll-previous-group）占 y foot.top..+22。
+   * badge 锚在触发钮右上角（用户 11-29 定的锚位，不动），3097 实测视觉
+   * y 746..764、与右上格只叠 4px；但命中区向上扩 8px（top:-8px）后到 738，
+   * 正好盖住 prev 中心 739 —— 实测 prev 中心被 se-update-badge 命中。
+   * 处置：badge 位置一律不动，只把 rail 态命中区的向上扩张收掉（top:0），
+   * prev 中心即回位。曾试整枚上移 38px，实测证伪：badge 会被推进 list 末行
+   * （badge 700..726 vs list.bottom 728），与「badge 不遮末行右缘」冲突。
+   * 代价：prev 格底部 4px 仍被 badge 视觉压住、点不到，可接受（中心可用）。
+   * 选择器用 body[data-se-sj-rail]（63 段按形态写入、dispose 摘除），
+   * **不用 :has()**——不支持的宿主会整条规则丢弃，badge 又压回右上格。
+   * wide 态无此重叠（层在 foot 行内右侧空带），规则只挂 rail。 */
+  "body[" + SE_SJ_RAIL_BODY_ATTR + "]" +
+    " > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge::after{top:0}",
   "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge:hover{" +
     "filter:brightness(1.1)}",
   "body > [" + SE_UPD_LAYER_ATTR + "] .se-update-badge:focus-visible{" +
@@ -6388,7 +8134,97 @@ const BASE_CSS = [
   ".se-hidden-pop-all:hover,.se-hidden-pop-restore:hover{background:rgba(128,128,128,.12)}",
   ".se-hidden-pop-list{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto}",
   ".se-hidden-pop-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 4px}",
-  ".se-hidden-pop-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}"
+  ".se-hidden-pop-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}",
+  /* ---- Focus Float (64-focus-float) ------------------------------------- */
+  ".bt-leftcol .bt-row[" + SE_FF_EXTRACTED_ATTR + '="true"]{display:none!important}',
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "]{" +
+    "position:fixed;top:50%;transform:translateY(-50%);z-index:28;" +
+    "overflow:visible;pointer-events:none;color:var(--bt-ink,CanvasText);font:inherit}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-rail{" +
+    "position:relative;width:88px;" +
+    "height:auto;max-height:calc(var(--se-ff-height-pct,70) * 1dvh);" +
+    "display:flex;flex-direction:column;align-items:center;" +
+    "border-radius:20px;padding:6px 0;box-sizing:border-box;pointer-events:auto;" +
+    "background:var(--bt-glass-bg,var(--bt-card,Canvas));" +
+    "-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);" +
+    "border:.5px solid var(--bt-glass-rim,var(--bt-line-2,rgba(128,128,128,.35)));" +
+    "box-shadow:var(--bt-glass-shadow,0 8px 24px rgba(0,0,0,.22))}",
+  "body:is([data-bt-effects=reduced],[data-bt-effects=off],[data-bt-os=windows]) > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-rail{" +
+    "background:var(--bt-card,Canvas);-webkit-backdrop-filter:none;backdrop-filter:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-list{" +
+    "width:100%;flex:0 1 auto;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;" +
+    "border-radius:19px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:2px 0;scrollbar-width:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-list::-webkit-scrollbar{display:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec-div{" +
+    "display:flex;justify-content:center;width:100%;padding:5px 0 2px;cursor:pointer;box-sizing:border-box}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec-div .bt-rail-sec-pill," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec-div.bt-rail-sec-div:hover .bt-rail-sec-pill," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec[data-sec-id] .bt-rail-sec-div .bt-rail-sec-pill," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec[data-sec-id] .bt-rail-sec-div:hover .bt-rail-sec-pill{" +
+    "width:76px;transform:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec-div .bt-rail-sec-pill .se-pill-label{" +
+    "padding:0 6px}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-rail-sec-div[data-se-ff-ungrouped] .bt-rail-sec-pill{" +
+    "box-shadow:0 0 0 2.5px var(--bt-ink)!important}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-sec{" +
+    "display:flex;flex-direction:column;align-items:center;gap:4px;width:100%}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-row{" +
+    "justify-content:center;width:56px;height:56px;min-height:56px;padding:0;border-radius:16px}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-overlay{" +
+    "position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:5}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-row[" + ROW_ATTR + "] .bt-pin," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-row[" + ROW_ATTR + "] .bt-dot," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-row[" + ROW_ATTR + "] .bt-badge-working{display:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .bt-row[" + ROW_ATTR + "][" + ASK_PLACED_ATTR + "] .bt-badge-alert{display:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-fallback-mark{" +
+    "position:absolute;display:inline-flex;align-items:center;justify-content:center;" +
+    "border-radius:50%;corner-shape:round;background:var(--bt-accent,#5865f2);color:#fff;" +
+    "font-weight:600;line-height:1;overflow:hidden;box-shadow:0 0 0 1px rgba(0,0,0,.08)}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "]{" +
+    "position:absolute;left:0;top:0;z-index:0;" +
+    "display:inline-flex;align-items:center;width:fit-content;height:20px;" +
+    "max-width:none;padding:0 6px;border-radius:999px;" +
+    "background:var(--bt-card,Canvas);border:1px solid var(--bt-line-2,rgba(128,128,128,.35));" +
+    "-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none;" +
+    "color:var(--bt-ink,CanvasText);font:inherit;font-size:11px;line-height:1;cursor:default;" +
+    "pointer-events:none;box-sizing:border-box;isolation:isolate;" +
+    "transition:border-color .2s ease,box-shadow .2s ease}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-name{" +
+    "position:relative;z-index:40;display:inline-block;max-width:4.4em;padding-bottom:1px;" +
+    "vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" +
+    "font-weight:500;letter-spacing:0;line-height:1.35}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .status-btn-group{" +
+    "position:absolute;top:-7px;left:-7px;z-index:300;display:inline-flex;align-items:center;gap:3px;pointer-events:auto}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-pin{" +
+    "width:15px;height:15px;flex-shrink:0;order:-1;display:flex;align-items:center;justify-content:center;" +
+    "color:inherit;pointer-events:none;z-index:50;transform:none!important;margin-left:0!important}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-pin svg{" +
+    "width:12px;height:12px;display:block;transform:scaleX(-1);fill:currentColor}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .status-btn-group > :not(.bt-pill-pin){margin-left:-3px;transform:rotate(-15deg)}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .status-btn-group > .bt-ask-btn{margin-left:-3px;transform:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-ask-btn{pointer-events:auto;z-index:60}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "].tp-working{" +
+    "border-bottom:none;border-radius:6px 6px 0 0;padding-bottom:1px;box-shadow:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-ecg-container{" +
+    "position:absolute;left:0;right:0;bottom:-6px;height:14px;z-index:30;overflow:hidden;pointer-events:none;opacity:.7}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-ecg-track{" +
+    "display:flex;width:200%;height:100%;animation:ecgMarqueeFlow 1.6s linear infinite}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-ecg-track svg{width:50%;height:100%;flex-shrink:0;display:block}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .ecg-line{" +
+    "fill:none;stroke:var(--tp-ecg,#598c74);stroke-width:1.6px;stroke-linecap:round;stroke-linejoin:round;filter:none}",
+  "@media (prefers-reduced-motion:reduce){" +
+    "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-ecg-track{animation:none}" +
+    "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .status-btn-group > .bt-ask-btn{transform:rotate(-15deg)}}",
+  // dsbot-addons settings page: one tab per plugin, this build ships sidebar-enhance only.
+  ".se-addon-tabs{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb);padding-bottom:0;margin-bottom:2px}",
+  ".se-addon-tab{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#6b7280);" +
+    "font:inherit;font-size:13px;line-height:1.4;padding:7px 12px 9px;border-radius:8px 8px 0 0;cursor:pointer;" +
+    "position:relative;white-space:nowrap;transition:color 120ms ease,background 120ms ease}",
+  ".se-addon-tab:hover{color:var(--dsw-alias-label-primary,#111827);background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.08))}",
+  ".se-addon-tab-on{color:var(--dsw-alias-label-primary,#111827);font-weight:600}",
+  ".se-addon-tab-on::after{content:\"\";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:2px;" +
+    "background:var(--dsw-alias-brand-primary,#e6e8eb)}",
+  ".se-addon-tab:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#e6e8eb);outline-offset:-2px}"
 ].join("\n");
 
 /**
@@ -6926,42 +8762,77 @@ function startRanking() {
   };
 }
 
+
+/**
+ * Apply the plugin. One observer covers both mount points: the settings card
+ * and the roster appear and disappear as the user navigates, and a rename
+ * rewrites a row's `title` attribute.
+ *
+ * Returns a disposer. Cordis calls it when this fibre stops, and dsh-hmr stops
+ * and restarts the fibre on every hot update — without one, each update would
+ * leave an observer and a window listener behind.
+ */
+
 // >>> RANK-UI  (settings-page switch; React comes from the platform seed table)
-var RANK_ZH = {
-  section: "\u6309\u72b6\u6001\u8c03\u5e8f\u4fa7\u680f",
-  title: "\u6309\u72b6\u6001\u8c03\u5e8f\u4fa7\u680f",
+var SE_SETTINGS_ZH = {
+  section: "\u4fa7\u8fb9\u680f\u589e\u5f3a",
+  title: "\u4fa7\u8fb9\u680f\u589e\u5f3a",
   subtitle:
-    "\u7f6e\u9876 \u203a \u5df2\u5b8c\u6210\u672a\u8bfb \u203a \u5f85\u56de\u7b54/\u5f85\u6279\u51c6 \u203a \u8fdb\u884c\u4e2d\uff1b\u540c\u5c42\u6309\u5b8c\u6210\u65f6\u95f4\u5012\u5e8f\uff0c\u65e0\u72b6\u6001\u7684\u4e0d\u52a8\u3002",
-  switchLabel: "\u542f\u7528\u8c03\u5e8f",
+    "\u7ba1\u7406\u4fa7\u8fb9\u680f\u72b6\u6001\u6392\u5e8f\u4e0e\u5206\u7ec4\u805a\u7126\u3002",
+  rankLabel: "\u6309\u72b6\u6001\u8c03\u5e8f\u4fa7\u680f",
+  rankHint: "置顶 › 未读 › 等你处理 › 进行中",
+  supLabel: "\u6298\u53e0/\u9690\u85cf\u7ec4\u6291\u5236\u672a\u8bfb\u89d2\u6807",
+  ffTitle: "\u7fa4\u804a Focus \u6d6e\u5c42",
+  ffSubtitle:
+    "\u5c06\u5e38\u7528\u7fa4\u804a\u63d0\u53d6\u5230\u72ec\u7acb\u60ac\u6d6e\u680f\uff1b\u4fa7\u680f\u6536\u8d77\u65f6\u4ecd\u5e38\u9a7b\uff0c\u5e76\u53ef\u81ea\u5b9a\u4e49\u9ad8\u5ea6\u3002",
+  ffLabel: "\u542f\u7528\u7fa4\u804a Focus \u6d6e\u5c42",
+  ffGroupTitle: "Focus \u6d6e\u5c42",
+  ffGroupHint: "\u628a\u5e38\u7528\u7fa4\u804a\u63d0\u53d6\u5230\u4fa7\u680f\u5916\u7684\u60ac\u6d6e\u680f\uff0c\u4fa7\u680f\u6536\u8d77\u65f6\u4ecd\u5e38\u9a7b\u3002",
+  ffYLabel: "Y \u5750\u6807",
+  ffYHint: "浮层在屏幕上的上下位置，10%~90%。",
+  ffMaxLabel: "\u6700\u5927\u9ad8\u5ea6",
+  ffMaxHint: "浮层最高到多高，10%~90%；群少时自动变矮。"
 };
-var RANK_EN = {
-  section: "Sidebar status order",
-  title: "Sidebar status order",
+var SE_SETTINGS_EN = {
+  section: "Sidebar Enhance",
+  title: "Sidebar Enhance",
   subtitle:
-    "Pinned \u203a completed & unread \u203a waiting for you \u203a working; within a tier rows keep the host's newest-first order, rows with no status keep their place.",
-  switchLabel: "Enable reordering",
+    "Manage sidebar status ordering and section focus.",
+  rankLabel: "Sidebar status order",
+  rankHint: "Pinned \u203a unread \u203a waiting on you \u203a working",
+  supLabel: "Suppress unread badges in collapsed/hidden sections",
+  ffTitle: "Group Focus Float",
+  ffSubtitle:
+    "Pin group chats to a floating rail that stays visible when the sidebar collapses.",
+  ffLabel: "Enable group Focus Float",
+  ffGroupTitle: "Focus Float",
+  ffGroupHint: "Extract frequent group chats into a floating rail outside the sidebar; it stays when the sidebar collapses.",
+  ffYLabel: "Y position",
+  ffYHint: "Where the float sits vertically, 10%\u201390%.",
+  ffMaxLabel: "Max height",
+  ffMaxHint: "Tallest the float may get, 10%\u201390%; it shrinks when there are few groups."
 };
 
 /** Same language source as copy(): dsh-client-locale points <html lang> at the
  *  active locale, so reading it here needs no dependency on the locale service. */
-function rankCopy() {
+function seSettingsCopy() {
   const lang = (document.documentElement.lang || "en").toLowerCase();
-  return lang.startsWith("zh") ? RANK_ZH : RANK_EN;
+  return lang.startsWith("zh") ? SE_SETTINGS_ZH : SE_SETTINGS_EN;
 }
 
-var rankCardStyle = {
+var seSettingsCardStyle = {
   background: "var(--dsw-alias-bg-layer-1,#fff)",
   border: "1px solid var(--dsw-alias-border-l2,#e5e7eb)",
   borderRadius: 12,
   padding: "16px 20px",
-  maxWidth: 480,
+  boxSizing: "border-box",
 };
-var rankMutedStyle = {
+var seSettingsMutedStyle = {
   color: "var(--dsw-alias-label-tertiary,#8b93a1)",
   fontSize: 12,
   lineHeight: 1.5,
 };
-var rankRowStyle = {
+var seSettingsRowStyle = {
   display: "flex",
   alignItems: "center",
   justifyContent: "space-between",
@@ -6970,35 +8841,62 @@ var rankRowStyle = {
   marginTop: 16,
   paddingTop: 16,
 };
+var seSettingsStackStyle = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 16,
+};
+var seSettingsNumberStyle = {
+  width: 52,
+  padding: "3px 6px",
+  borderRadius: 6,
+  border: "1px solid var(--dsw-alias-border-l3, #3a3f46)",
+  background: "transparent",
+  color: "inherit",
+  font: "inherit",
+  fontSize: 12,
+  textAlign: "right",
+};
+var seSettingsBtnStyle = {
+  padding: "4px 10px",
+  borderRadius: 6,
+  border: "1px solid var(--dsw-alias-border-l3, #3a3f46)",
+  background: "transparent",
+  color: "inherit",
+  cursor: "pointer",
+  font: "inherit",
+  fontSize: 12,
+};
 
 /** The switch, in dsh-pocket's shape so it looks like the rest of the settings. */
-function RankSwitch(React, on, onClick, label) {
+function SeSettingsSwitch(React, on, onClick, label, extraAttr) {
+  var props = {
+    type: "button",
+    role: "switch",
+    "aria-checked": !!on,
+    "aria-label": label,
+    style: {
+      boxSizing: "border-box",
+      flexShrink: 0,
+      width: 36,
+      height: 20,
+      padding: 2,
+      border: 0,
+      borderRadius: 999,
+      position: "relative",
+      cursor: "pointer",
+      font: "inherit",
+      background: on
+        ? "var(--dsw-alias-brand-primary, #e6e8eb)"
+        : "var(--dsw-alias-border-l3, #3a3f46)",
+      transition: "background 120ms ease",
+    },
+    onClick: onClick,
+  };
+  if (extraAttr) props[extraAttr] = "";
   return React.createElement(
     "button",
-    {
-      type: "button",
-      role: "switch",
-      "aria-checked": !!on,
-      "aria-label": label,
-      "data-ranking-switch": "",
-      style: {
-        boxSizing: "border-box",
-        flexShrink: 0,
-        width: 36,
-        height: 20,
-        padding: 2,
-        border: 0,
-        borderRadius: 999,
-        position: "relative",
-        cursor: "pointer",
-        font: "inherit",
-        background: on
-          ? "var(--dsw-alias-brand-primary, #e6e8eb)"
-          : "var(--dsw-alias-border-l3, #3a3f46)",
-        transition: "background 120ms ease",
-      },
-      onClick: onClick,
-    },
+    props,
     React.createElement("span", {
       style: {
         display: "block",
@@ -7015,18 +8913,115 @@ function RankSwitch(React, on, onClick, label) {
   );
 }
 
-/** One settings page: the switch that turns sidebar reordering on and off. */
-function SidebarRankSection(props) {
+/** Settings tabs: one page ("dsbot-addons") hosts one tab per plugin of the
+ *  monorepo. This build ships the sidebar-enhance tab; the other two plugins
+ *  can add theirs later through window.__dsbotAddonsRegisterTab without this
+ *  file's layout changing. */
+var SE_ADDON_TAB_KEY = "dsh-sidebar-enhance:settings-tab";
+var seAddonTabList = [];
+
+function seAddonRegisterTab(tab) {
+  if (!tab || !tab.id) return;
+  for (var i = 0; i < seAddonTabList.length; i += 1) {
+    if (seAddonTabList[i].id === tab.id) {
+      seAddonTabList[i] = tab;
+      return;
+    }
+  }
+  seAddonTabList.push(tab);
+}
+
+function seAddonTabs() {
+  if (!seAddonTabList.length) {
+    seAddonRegisterTab({
+      id: "sidebar-enhance",
+      label: function () {
+        return seSettingsCopy().section;
+      },
+      render: SidebarEnhanceSection,
+    });
+  }
+  return seAddonTabList;
+}
+
+function seAddonActiveTabId() {
+  var list = seAddonTabs();
+  try {
+    var saved = window.localStorage.getItem(SE_ADDON_TAB_KEY);
+    for (var i = 0; i < list.length; i += 1) {
+      if (list[i].id === saved) return saved;
+    }
+  } catch {
+    // A blocked localStorage just means the first tab wins.
+  }
+  return list[0].id;
+}
+
+function seAddonWriteTab(id) {
+  try {
+    window.localStorage.setItem(SE_ADDON_TAB_KEY, id);
+  } catch {
+    // Persisting the active tab is a convenience.
+  }
+}
+
+/** The one settings page: a tab strip over the active plugin's panel. */
+function AddonsSettingsPage(props) {
   const React = require("react");
-  const t = props && typeof props.t === "function" ? props.t : rankCopy;
-  const c = t() || rankCopy();
+  const list = seAddonTabs();
+  const state = React.useState(seAddonActiveTabId);
+  const activeId = state[0];
+  const setActiveId = state[1];
+  const pick = function (id) {
+    if (id === activeId) return;
+    seAddonWriteTab(id);
+    setActiveId(id);
+  };
+  const tabs = list.map(function (tab) {
+    const on = tab.id === activeId;
+    return React.createElement(
+      "button",
+      {
+        key: tab.id,
+        type: "button",
+        role: "tab",
+        "aria-selected": on ? "true" : "false",
+        "data-se-addon-tab": tab.id,
+        className: "se-addon-tab" + (on ? " se-addon-tab-on" : ""),
+        onClick: function () {
+          pick(tab.id);
+        },
+      },
+      typeof tab.label === "function" ? tab.label() : String(tab.label || tab.id)
+    );
+  });
+  let panel = null;
+  for (var i = 0; i < list.length; i += 1) {
+    if (list[i].id === activeId) panel = list[i];
+  }
+  return React.createElement(
+    "div",
+    { style: seSettingsStackStyle, "data-se-addon-page": "dsbot-addons" },
+    React.createElement("div", { className: "se-addon-tabs", role: "tablist" }, tabs),
+    panel && panel.render ? React.createElement(panel.render, props) : null
+  );
+}
+
+/** Unified settings page for sidebar-enhance. */
+function SidebarEnhanceSection(props) {
+  const React = require("react");
+  const t = props && typeof props.t === "function" ? props.t : seSettingsCopy;
+  const c = t() || seSettingsCopy();
   const zh = (typeof document !== "undefined" && (document.documentElement.lang || "").indexOf("zh") === 0);
+
   const state = React.useState(rankReadEnabled);
   const enabled = state[0];
   const setEnabled = state[1];
+
   const supState = React.useState(seFocusReadSuppressUnread);
   const suppressUnread = supState[0];
   const setSuppressUnread = supState[1];
+
   const hidState = React.useState(function () { return seFocusReadHiddenIds().length; });
   const hiddenCount = hidState[0];
   const setHiddenCount = hidState[1];
@@ -7066,31 +9061,39 @@ function SidebarRankSection(props) {
     seFocusShowAllSections();
     setHiddenCount(0);
   };
-  const supLabel = zh ? "折叠/隐藏组抑制未读角标" : "Suppress unread badges in collapsed/hidden sections";
+
   return React.createElement(
     "div",
-    { style: rankCardStyle },
+    { style: seSettingsStackStyle },
     React.createElement(
       "div",
-      null,
-      React.createElement("strong", null, c.title),
-      React.createElement("div", { style: rankMutedStyle }, c.subtitle)
+      { style: seSettingsCardStyle },
+      React.createElement(
+        "div",
+        null,
+        React.createElement("strong", null, c.title),
+      React.createElement("div", { style: seSettingsMutedStyle }, c.subtitle)
     ),
     React.createElement(
       "div",
-      { style: rankRowStyle },
-      React.createElement("span", { style: { fontSize: 13 } }, c.switchLabel),
-      RankSwitch(React, enabled, toggle, c.switchLabel)
+      { style: seSettingsRowStyle },
+      React.createElement(
+        "div",
+        { style: { paddingRight: 8 } },
+        React.createElement("div", { style: { fontSize: 13 } }, c.rankLabel),
+        React.createElement("div", { style: seSettingsMutedStyle }, c.rankHint)
+      ),
+      SeSettingsSwitch(React, enabled, toggle, c.rankLabel, "data-ranking-switch")
     ),
     React.createElement(
       "div",
-      { style: rankRowStyle },
-      React.createElement("span", { style: { fontSize: 13 } }, supLabel),
-      RankSwitch(React, suppressUnread, toggleSuppress, supLabel)
+      { style: seSettingsRowStyle },
+      React.createElement("span", { style: { fontSize: 13 } }, c.supLabel),
+      SeSettingsSwitch(React, suppressUnread, toggleSuppress, c.supLabel, null)
     ),
     hiddenCount > 0 ? React.createElement(
       "div",
-      { style: rankRowStyle },
+      { style: seSettingsRowStyle },
       React.createElement(
         "span",
         { style: { fontSize: 13 } },
@@ -7098,29 +9101,238 @@ function SidebarRankSection(props) {
       ),
       React.createElement(
         "button",
-        {
-          type: "button",
-          onClick: restoreHidden,
-          style: {
-            padding: "4px 10px",
-            borderRadius: 6,
-            border: "1px solid var(--dsw-alias-border-l3, #3a3f46)",
-            background: "transparent",
-            color: "inherit",
-            cursor: "pointer",
-            font: "inherit",
-            fontSize: 12,
-          },
-        },
+        { type: "button", onClick: restoreHidden, style: seSettingsBtnStyle },
         zh ? "全部显示" : "Show all"
+      )
+    ) : null,
+    ),
+    React.createElement(FocusFloatGroup, { t: t })
+  );
+}
+
+/** Focus Float group: lives inside the same plugin settings page as one more group. */
+function FocusFloatGroup(props) {
+  const React = require("react");
+  const t = props && typeof props.t === "function" ? props.t : seSettingsCopy;
+  const c = t() || seSettingsCopy();
+  const zh = (typeof document !== "undefined" && (document.documentElement.lang || "").indexOf("zh") === 0);
+
+  const ffEnState = React.useState(seFocusFloatReadEnabled);
+  const ffEnabled = ffEnState[0];
+  const setFfEnabled = ffEnState[1];
+
+  const ffCountState = React.useState(function () { return seFocusFloatReadRooms().length; });
+  const ffCount = ffCountState[0];
+  const setFfCount = ffCountState[1];
+
+  const ffYState = React.useState(seFocusFloatReadY);
+  const ffY = ffYState[0];
+  const setFfY = ffYState[1];
+  const ffYInputState = React.useState(function () { return String(seFocusFloatReadY()); });
+  const ffYInput = ffYInputState[0];
+  const setFfYInput = ffYInputState[1];
+
+  const ffMaxState = React.useState(seFocusFloatReadHeight);
+  const ffMax = ffMaxState[0];
+  const setFfMax = ffMaxState[1];
+  const ffMaxInputState = React.useState(function () { return String(seFocusFloatReadHeight()); });
+  const ffMaxInput = ffMaxInputState[0];
+  const setFfMaxInput = ffMaxInputState[1];
+
+  React.useEffect(function () {
+    const syncFfCard = function () {
+      var y = seFocusFloatReadY();
+      var h = seFocusFloatReadHeight();
+      setFfEnabled(seFocusFloatReadEnabled());
+      setFfCount(seFocusFloatReadRooms().length);
+      setFfY(y);
+      setFfYInput(String(y));
+      setFfMax(h);
+      setFfMaxInput(String(h));
+    };
+    try {
+      window.addEventListener(SE_FOCUS_FLOAT_EVENT, syncFfCard);
+    } catch (e) {}
+    return function () {
+      try {
+        window.removeEventListener(SE_FOCUS_FLOAT_EVENT, syncFfCard);
+      } catch (e2) {}
+    };
+  }, []);
+
+  const toggleFocusFloat = function () {
+    var next = !ffEnabled;
+    seFocusFloatWriteEnabled(next);
+    setFfEnabled(next);
+    try { syncFocusFloat(); } catch (e) {}
+    try { if (typeof syncPills === "function") syncPills(); } catch (e2) {}
+  };
+  const applyY = function (raw) {
+    var clamped = seFocusFloatWriteY(raw);
+    setFfY(clamped);
+    setFfYInput(String(clamped));
+  };
+  const applyMax = function (raw) {
+    var clamped = seFocusFloatWriteHeight(raw);
+    setFfMax(clamped);
+    setFfMaxInput(String(clamped));
+  };
+  const numberHandlers = function (apply, setInput, current) {
+    return {
+      onRangeChange: function (e) {
+        apply(e && e.target ? e.target.value : current);
+      },
+      onNumberChange: function (e) {
+        var txt = e && e.target ? String(e.target.value) : "";
+        setInput(txt);
+        var parsed = parseInt(txt, 10);
+        if (isFinite(parsed) && parsed >= 10 && parsed <= 90) apply(parsed);
+      },
+      onNumberBlur: function (txt) {
+        var parsed = parseInt(txt, 10);
+        apply(isFinite(parsed) ? parsed : current);
+      },
+      onNumberKeyDown: function (e, txt) {
+        if (e && e.key === "Enter") {
+          var parsed = parseInt(txt, 10);
+          apply(isFinite(parsed) ? parsed : current);
+        }
+      },
+    };
+  };
+  const yH = numberHandlers(applyY, setFfYInput, ffY);
+  const maxH = numberHandlers(applyMax, setFfMaxInput, ffMax);
+  const restoreAllFocusFloat = function () {
+    seFocusFloatRestoreAll();
+    setFfCount(0);
+    try { syncFocusFloat(); } catch (e) {}
+    try { if (typeof syncPills === "function") syncPills(); } catch (e2) {}
+  };
+
+  const pctRow = function (label, hint, value, input, attrs, handlers) {
+    return React.createElement(
+      "div",
+      { style: seSettingsRowStyle },
+      React.createElement(
+        "div",
+        { style: { paddingRight: 8, minWidth: 0, flex: "1 1 auto" } },
+        React.createElement("div", { style: { fontSize: 13 } }, label),
+        React.createElement("div", { style: seSettingsMutedStyle }, hint)
+      ),
+      React.createElement(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: 8, flexShrink: 0 } },
+        React.createElement("input", {
+          type: "range",
+          min: 10,
+          max: 90,
+          step: 1,
+          value: value,
+          "aria-label": label,
+          "data-focus-float-range": attrs,
+          onChange: handlers.onRangeChange,
+          style: { width: 108, cursor: "pointer" }
+        }),
+        React.createElement("input", {
+          type: "number",
+          min: 10,
+          max: 90,
+          step: 1,
+          value: input,
+          "aria-label": label + " (%)",
+          "data-focus-float-number": attrs,
+          onChange: handlers.onNumberChange,
+          onBlur: function () { handlers.onNumberBlur(input); },
+          onKeyDown: function (e) { handlers.onNumberKeyDown(e, input); },
+          style: seSettingsNumberStyle
+        }),
+        React.createElement(
+          "span",
+          {
+            "data-focus-float-value": attrs,
+            style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b93a1)", minWidth: 16 }
+          },
+          "%"
+        )
+      )
+    );
+  };
+
+  return React.createElement(
+    "div",
+    { style: seSettingsCardStyle, "data-se-focus-float-group": "1" },
+    React.createElement(
+      "div",
+      null,
+      React.createElement("strong", null, c.ffGroupTitle),
+      React.createElement("div", { style: seSettingsMutedStyle }, c.ffGroupHint)
+    ),
+    React.createElement(
+      "div",
+      { style: seSettingsRowStyle },
+      React.createElement("span", { style: { fontSize: 13 } }, c.ffLabel),
+      SeSettingsSwitch(React, ffEnabled, toggleFocusFloat, c.ffLabel, "data-focus-float-switch")
+    ),
+    pctRow(c.ffYLabel, c.ffYHint, ffY, ffYInput, "y", yH),
+    pctRow(c.ffMaxLabel, c.ffMaxHint, ffMax, ffMaxInput, "maxh", maxH),
+    ffCount > 0 ? React.createElement(
+      "div",
+      { style: seSettingsRowStyle },
+      React.createElement(
+        "span",
+        { style: { fontSize: 13 } },
+        zh ? ("已提取 " + ffCount + " 个群聊到 Focus 浮层") : (ffCount + " groups in Focus Float")
+      ),
+      React.createElement(
+        "button",
+        { type: "button", onClick: restoreAllFocusFloat, style: seSettingsBtnStyle },
+        zh ? "全部放回" : "Return all"
       )
     ) : null
   );
 }
 
-/** Register the settings section when the slots service is reachable. A missing
- *  slot must never break the pill layer, so every step is guarded. */
-function registerRankSection(ctx) {
+function SidebarEnhanceIcon() {
+  const React = require("react");
+  return React.createElement(
+    "svg",
+    {
+      width: 16,
+      height: 16,
+      viewBox: "0 0 16 16",
+      fill: "none",
+      "aria-hidden": "true",
+    },
+    React.createElement("rect", {
+      x: 2,
+      y: 2.5,
+      width: 12,
+      height: 11,
+      rx: 2,
+      stroke: "currentColor",
+      strokeWidth: 1.3,
+    }),
+    React.createElement("line", {
+      x1: 6.5,
+      y1: 2.5,
+      x2: 6.5,
+      y2: 13.5,
+      stroke: "currentColor",
+      strokeWidth: 1.3,
+    }),
+    React.createElement("rect", {
+      x: 8.5,
+      y: 5,
+      width: 3.5,
+      height: 6,
+      rx: 1,
+      fill: "currentColor",
+    })
+  );
+}
+
+/** Register the settings section and its icon when the slots service is reachable. */
+function registerSettingsSection(ctx) {
   try {
     if (!ctx || !ctx.slots) return;
     if (typeof ctx.slots.inject !== "function" || typeof ctx.slots.register !== "function") return;
@@ -7128,34 +9340,37 @@ function registerRankSection(ctx) {
       return ctx.slots.register(
         {
           name: "settings.section",
-          id: "title-pill-ranking",
+          id: "dsbot-addons",
           order: 60,
           label: function () {
-            return rankCopy().section;
+            return "dsbot-addons";
           },
           inject: function () {
-            return { t: rankCopy };
+            return { t: seSettingsCopy };
           },
         },
-        SidebarRankSection
+        AddonsSettingsPage
       );
     });
+    ctx.slots.inject("settings.section.icon", function () {
+      return ctx.slots.register(
+        {
+          name: "settings.section.icon",
+          id: "dsbot-addons",
+        },
+        SidebarEnhanceIcon
+      );
+    });
+    try {
+      window.__dsbotAddonsRegisterTab = seAddonRegisterTab;
+    } catch {
+      // The registry hook is only for sibling plugins.
+    }
   } catch {
-    // The settings row is a convenience; the ranking pass stands on its own.
+    // The settings row is a convenience; the plugin layers stand on their own.
   }
 }
 // <<< RANK-UI
-
-/**
- * Apply the plugin. One observer covers both mount points: the settings card
- * and the roster appear and disappear as the user navigates, and a rename
- * rewrites a row's `title` attribute.
- *
- * Returns a disposer. Cordis calls it when this fibre stops, and dsh-hmr stops
- * and restarts the fibre on every hot update — without one, each update would
- * leave an observer and a window listener behind.
- */
-
 /* Ordered setup registry. Each layer owns its resources and returns a disposer
  * (or null). One failing setup does not prevent the others from mounting.
  * Order is significant: the first pass runs between menu observation and input
@@ -7165,6 +9380,7 @@ var SE_REGISTRARS = [
   ["wsco", seSetupWsCo],
   ["styles", seSetupStyles],
   ["ranking", seSetupRanking],
+  ["settings", seSetupSettings],
   ["menuHook", seSetupMenuHook],
   ["storage", seSetupStorage],
   ["firstPass", seSetupFirstPass],
@@ -7328,6 +9544,11 @@ function seNewPassCore() {
     } catch {
       /* A missing host update button must not affect other layers. */
     }
+    try {
+      syncFocusFloat();
+    } catch {
+      /* Focus float must not affect other layers. */
+    }
     seUnreadSnapshotEnd();
     seColorSnapshotEnd();
   };
@@ -7394,13 +9615,17 @@ function seSetupRanking(ctx, core) {
   } catch {
     stopRanking = null;
   }
-  registerRankSection(ctx);
   return function disposeRanking() {
     if (stopRanking) {
       stopRanking();
       stopRanking = null;
     }
   };
+}
+
+function seSetupSettings(ctx, core) {
+  registerSettingsSection(ctx);
+  return null;
 }
 
 /* Coalesce commands/change frames across HMR generations with __wsCoGen. */
@@ -7433,7 +9658,10 @@ function seSetupStorage(ctx, core) {
     if (e && e.key &&
         e.key !== UNREAD_STORE_KEY &&
         e.key !== SE_HIDDEN_SECS_KEY &&
-        e.key !== SE_SUPPRESS_UNREAD_KEY) return;
+        e.key !== SE_SUPPRESS_UNREAD_KEY &&
+        e.key !== SE_FOCUS_FLOAT_ENABLED_KEY &&
+        e.key !== SE_FOCUS_FLOAT_ROOMS_KEY &&
+        e.key !== SE_FOCUS_FLOAT_HEIGHT_KEY) return;
     core.runNow();
   };
   const onFocusSignal = () => {
@@ -7443,6 +9671,7 @@ function seSetupStorage(ctx, core) {
     if (typeof window.addEventListener === "function") {
       window.addEventListener("storage", onUnreadSignal);
       window.addEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
+      window.addEventListener(SE_FOCUS_FLOAT_EVENT, onFocusSignal);
     }
   } catch {
     // A frozen window must not break boot; the observer still covers DOM.
@@ -7452,6 +9681,7 @@ function seSetupStorage(ctx, core) {
       if (typeof window.removeEventListener === "function") {
         window.removeEventListener("storage", onUnreadSignal);
         window.removeEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
+        window.removeEventListener(SE_FOCUS_FLOAT_EVENT, onFocusSignal);
       }
     } catch (e) {
       /* Listener cleanup is best-effort during host teardown. */
@@ -7717,6 +9947,8 @@ function seTeardownDom(core) {
   try { seScrollJumpDispose(); } catch (eSj) {}
   /* 升级提示 pill 清理（layer/pill/模块态）。 */
   try { seUpdDispose(); } catch (eUpd) {}
+  /* Focus Float 浮层清理（layer/RO/rAF/模块态）。 */
+  try { seFocusFloatDispose(); } catch (eFf) {}
   if (window.__SE_SPRING_ACTIVE__) delete window.__SE_SPRING_ACTIVE__;
   if (window.__SE_SPRING_PENDING__) delete window.__SE_SPRING_PENDING__;
   /* Cancel optimistic animations; their map entries do not cross generations. */
@@ -8167,6 +10399,14 @@ module.exports = {
   seFocusWriteSuppressUnread,
   SE_HIDDEN_SECS_KEY,
   SE_SUPPRESS_UNREAD_KEY,
+  seFocusFloatReadEnabled,
+  seFocusFloatReadRooms,
+  seFocusFloatReadHeight,
+  seFocusFloatWriteHeight,
+  seFocusFloatRestoreAll,
+  SE_FOCUS_FLOAT_ENABLED_KEY,
+  SE_FOCUS_FLOAT_ROOMS_KEY,
+  SE_FOCUS_FLOAT_HEIGHT_KEY,
 };
 
 		return module.exports;
