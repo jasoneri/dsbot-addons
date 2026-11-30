@@ -168,6 +168,7 @@
         resumeTargetCache.clear();
         roomStateCache = null;
         roomStateAt = 0;
+        clearToast();
         if (liveFibres === 0 && window.__DSH_TODOLIST_STATE__ === snapshot) {
           delete window.__DSH_TODOLIST_STATE__;
         }

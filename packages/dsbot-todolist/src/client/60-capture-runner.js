@@ -100,7 +100,7 @@
           render();
           expandPanelToFirstAdded([data.addedItem.id]);
           setPanelFeedback("ok", captureOutcomeMessage(data), { autoHideMs: 4000 });
-          if (!open) showNotice(captureOutcomeMessage(data), "✓");
+          if (!open) showNotice(captureOutcomeMessage(data), "✓", "查看待办", () => openPanel());
         } else if (data.status === "no-progress" || data.status === "skipped") {
           render();
           const msg = captureOutcomeMessage(data);

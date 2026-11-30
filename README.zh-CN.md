@@ -46,7 +46,7 @@
   <img src="./docs/images/todolist/todolist-flyout.gif" alt="顶栏旁按会话隔离的待办飞出面板" width="640" loading="lazy">
 </p>
 
-在按会话隔离的飞出面板中记录、完成待办并撤销删除，也可发起单飞的本群进展总结，最长等待回复 180 秒。
+按会话隔离的飞出面板记录、完成待办并撤销删除，还能静默提炼群聊断点快照、一键恢复推进。
 
 [功能与安装](./packages/dsbot-todolist/README.zh-CN.md)
 

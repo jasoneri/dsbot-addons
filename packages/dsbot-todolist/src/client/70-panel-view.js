@@ -44,7 +44,7 @@
       scopeLabel.className = "tdl-scope";
       const headCapture = document.createElement("button");
       headCapture.type = "button";
-      headCapture.className = "tdl-head-capture";
+      headCapture.className = "bt-soft bt-soft-sm bt-with-icon tdl-head-capture";
       headCapture.setAttribute("title", CAPTURE_TOOLTIP);
       headCapture.hidden = true;
       const headCapIco = document.createElement("span");
@@ -63,13 +63,14 @@
       head.append(title, scopeLabel, headCapture);
 
       const banner = document.createElement("div");
-      banner.className = "tdl-banner";
+      banner.className = "bt-plg-banner tdl-banner";
       banner.setAttribute("role", "status");
       banner.setAttribute("aria-live", "polite");
       banner.hidden = true;
 
       const err = document.createElement("div");
-      err.className = "bt-note bt-danger tdl-error";
+      err.className = "bt-plg-banner tdl-error";
+      err.setAttribute("data-tone", "error");
       err.hidden = true;
 
       const composer = document.createElement("div");
@@ -210,21 +211,23 @@
         msg.className = "tdl-banner-text";
         msg.textContent = fb.text;
         banner.append(ico, msg);
+        const actions = document.createElement("span");
+        actions.className = "bt-plg-banner-actions";
         if (fb.retry && store.scopeKind === "room") {
           const retryBtn = document.createElement("button");
           retryBtn.type = "button";
-          retryBtn.className = "tdl-banner-btn";
+          retryBtn.className = "bt-mini tdl-banner-btn";
           retryBtn.textContent = "重试";
           retryBtn.addEventListener("click", (e) => {
             e.preventDefault();
             e.stopPropagation();
             onCapture(null);
           });
-          banner.appendChild(retryBtn);
+          actions.appendChild(retryBtn);
         }
         const closeBtn = document.createElement("button");
         closeBtn.type = "button";
-        closeBtn.className = "tdl-banner-x";
+        closeBtn.className = "bt-icon-btn tdl-banner-x";
         closeBtn.setAttribute("aria-label", "关闭提示");
         closeBtn.textContent = "×";
         closeBtn.addEventListener("click", (e) => {
@@ -232,7 +235,8 @@
           e.stopPropagation();
           clearPanelFeedback();
         });
-        banner.appendChild(closeBtn);
+        actions.appendChild(closeBtn);
+        banner.appendChild(actions);
         return;
       }
       banner.dataset.mode = "";
@@ -399,7 +403,7 @@
       };
 
       const badge = document.createElement("span");
-      badge.className = "tdl-badge";
+      badge.className = "bt-tag tdl-badge";
 
       const del = document.createElement("button");
       del.className = "bt-icon-btn tdl-del";
@@ -500,7 +504,7 @@
           chips.className = "tdl-ctx-chips";
           for (const artifact of artifacts) {
             const chip = document.createElement("span");
-            chip.className = "tdl-ctx-chip";
+            chip.className = "bt-tag tdl-ctx-chip";
             chip.textContent = String(artifact);
             chip.setAttribute("title", String(artifact));
             chips.appendChild(chip);
@@ -534,7 +538,7 @@
         resumeBar = document.createElement("div");
         resumeBar.className = "tdl-resume-bar";
         resumeTargetEl = document.createElement("span");
-        resumeTargetEl.className = "tdl-resume-target";
+        resumeTargetEl.className = "bt-tag tdl-resume-target";
         resumeTargetEl.textContent = RESUME_TARGET_HINT;
         resumeNote = document.createElement("input");
         resumeNote.type = "text";
@@ -543,12 +547,12 @@
         resumeNote.setAttribute("aria-label", "恢复推进补充说明");
         resumeCopy = document.createElement("button");
         resumeCopy.type = "button";
-        resumeCopy.className = "tdl-resume-copy";
+        resumeCopy.className = "bt-mini tdl-resume-copy";
         resumeCopy.textContent = "复制包";
         resumeCopy.setAttribute("aria-label", "复制恢复推进包");
         resumeSend = document.createElement("button");
         resumeSend.type = "button";
-        resumeSend.className = "tdl-resume-send";
+        resumeSend.className = "bt-fb-primary tdl-resume-send";
         resumeSend.textContent = "发送";
         resumeSend.setAttribute("aria-label", "发送恢复推进");
         resumeBar.append(resumeTargetEl, resumeNote, resumeCopy, resumeSend);
@@ -591,6 +595,8 @@
           } else {
             resumeTargetEl.textContent = text;
           }
+          if (state === "error") resumeTargetEl.setAttribute("data-tone", "error");
+          else resumeTargetEl.removeAttribute("data-tone");
           resumeTargetEl.setAttribute("title", text);
           if (resumeSend) {
             const busy = resumingIds.has(String(cur.id));
@@ -608,9 +614,9 @@
           ensureResumeTarget(cur).then((target) => {
             if (!resumeTargetEl) return;
             if (target) setTargetDisplay("ready", "发给 @" + target.name);
-            else setTargetDisplay("error", "! 未识别到发送对象");
+            else setTargetDisplay("error", "未识别到发送对象");
           }).catch(() => {
-            if (resumeTargetEl) setTargetDisplay("error", "! 读取发送对象失败");
+            if (resumeTargetEl) setTargetDisplay("error", "读取发送对象失败");
           });
         };
 
@@ -773,6 +779,11 @@
         if (badge.getAttribute("data-kind") !== badgeInfo.kind) {
           if (badgeInfo.kind) badge.setAttribute("data-kind", badgeInfo.kind);
           else badge.removeAttribute("data-kind");
+        }
+        const tone = badgeInfo.kind === "pending_decision" ? "warn" : "";
+        if (badge.getAttribute("data-tone") !== tone) {
+          if (tone) badge.setAttribute("data-tone", tone);
+          else badge.removeAttribute("data-tone");
         }
         badge.hidden = !badgeInfo.text;
         const isJustAdded = justAddedId && String(cur.id) === justAddedId;
@@ -1076,8 +1087,8 @@
         }
         if (listLoading) {
           const loadText = resolving ? "正在定位当前会话…" : "正在读取待办…";
-          if (emptyNode.className !== "tdl-loading" || emptyNode.dataset.loadText !== loadText) {
-            emptyNode.className = "tdl-loading";
+          if (emptyNode.className !== "bt-empty tdl-loading" || emptyNode.dataset.loadText !== loadText) {
+            emptyNode.className = "bt-empty tdl-loading";
             emptyNode.dataset.loadText = loadText;
             emptyNode.textContent = "";
             emptyNode.append(makeSpinner("bt-model-spin"), document.createTextNode(loadText));
@@ -1090,8 +1101,8 @@
               : (store.scopeKind === "room"
                 ? "还没有待办。回车新建，或点右上角「记入待办」提炼本群进展。"
                 : "还没有待办，在输入框回车添加。"));
-          if (emptyNode.className !== "tdl-empty" || emptyNode.textContent !== emptyText) {
-            emptyNode.className = "tdl-empty";
+          if (emptyNode.className !== "bt-empty tdl-empty" || emptyNode.textContent !== emptyText) {
+            emptyNode.className = "bt-empty tdl-empty";
             emptyNode.dataset.loadText = "";
             emptyNode.textContent = emptyText;
           }

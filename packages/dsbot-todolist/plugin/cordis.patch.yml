@@ -11,10 +11,9 @@
 # The browser half ships via exports["./client"] and is discovered through
 # package.json's dsh.client declaration.
 #
-# dataPath must be derived from the active profile home. The plugin owns only
-# data/dsbot-todolist/todos.json (the legacy path, read once for migration) and
-# the todos.sqlite file beside it. Host state and shared memory files are never
-# used as fallbacks.
+# dataPath points into the active profile home; the plugin stores its SQLite
+# database at the same location, owning data/dsbot-todolist/ exclusively.
+# Host state and shared memory files are never used as fallbacks.
 - insert:
     - id: dsbot-todolist
       name: dsbot-todolist

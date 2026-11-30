@@ -7,7 +7,7 @@ The project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- **Todolist:** replaced live group-chat summary injection with silent host-side `Capture to To-do` (`记入待办`) via `ctx.llm`, backed by zero-dependency `node:sqlite` (`todos.sqlite`) with structured snapshots, evidence-grounded validation + 1-shot repair, state-aware `done` mapping, and a left-side one-click resume action (`mode: "queue"`).
+- **Todolist:** group-chat summaries no longer pause the live room; instead the plugin silently distills group breakpoints into captured snapshots that can be resumed with one click.
 
 ## [0.1.0] - 2026-11-26
 

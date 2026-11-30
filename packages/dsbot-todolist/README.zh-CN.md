@@ -55,7 +55,7 @@ dsh plugin --profile web add file:./dsbot-todolist/plugin
 
 | 资源 | 规则 |
 | --- | --- |
-| web profile 中的 `data/dsbot-todolist/todos.sqlite` | 单库 WAL SQLite（`scopes`、`todos`、`todo_contexts`），派生自 `config.dataPath` 同目录；已有 `scopes/*.json` 一次性迁移并归档备份。 |
+| web profile 中的 `data/dsbot-todolist/todos.sqlite` | 单库 WAL SQLite（`scopes`、`todos`、`todo_contexts`），存放在插件自有数据目录。 |
 | `GET /api/dsbot-todolist/todos?scope=<key>` | 读取单个 scope 的当前修订号与 8 字段条目；可选 `withContext=1` 在顶层附加 `contexts`。 |
 | `PUT /api/dsbot-todolist/todos?scope=<key>` | 以 `{rev, items}` 替换一个 scope，并携带显式非空的 `X-Dsbot-Todolist-Actor` 头。 |
 | `POST /api/dsbot-todolist/capture?scope=<key>` | 宿主单飞静默提炼当前群聊窗口，原子落盘 0 或 1 条待办、快照与增量水位。 |
@@ -68,7 +68,7 @@ dsh plugin --profile web add file:./dsbot-todolist/plugin
 
 **待办和快照保存在哪里？**
 
-web profile 下的 `data/dsbot-todolist/todos.sqlite`。旧版 `todos.json` 与 `scopes/*.json` 会在首次访问时自动迁移一次并保留带时间戳的备份。
+web profile 下的 `data/dsbot-todolist/todos.sqlite`。
 
 **两个浏览器窗口同时编辑会怎样？**
 

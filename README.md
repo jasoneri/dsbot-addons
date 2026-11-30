@@ -46,7 +46,7 @@ Fork a group into a child room, inspect its ancestry, and merge each layer back 
   <img src="./docs/images/todolist/todolist-flyout.gif" alt="Session-scoped todo flyout beside the top bar" width="640" loading="lazy">
 </p>
 
-Capture and complete todos in a session-isolated flyout, undo deletions, and request a single-flight group progress summary with a reply window of up to 180 seconds.
+Capture and complete todos in a session-isolated flyout, undo deletions, silently distill group-chat breakpoint snapshots, and resume work with one click.
 
 [Features and installation](./packages/dsbot-todolist/README.md)
 

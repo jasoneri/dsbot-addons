@@ -55,7 +55,7 @@ Reload DSH Web and confirm `dsbot-todolist` in the web profile. All scopes and c
 
 | Resource | Rule |
 | --- | --- |
-| `data/dsbot-todolist/todos.sqlite` in the web profile | Single WAL SQLite database (`scopes`, `todos`, `todo_contexts`) derived beside `config.dataPath`; existing `scopes/*.json` files are imported once and archived. |
+| `data/dsbot-todolist/todos.sqlite` in the web profile | Single WAL SQLite database (`scopes`, `todos`, `todo_contexts`) in the plugin data directory. |
 | `GET /api/dsbot-todolist/todos?scope=<key>` | Read the current revision and 8-field items for one scope; optional `withContext=1` adds top-level `contexts`. |
 | `PUT /api/dsbot-todolist/todos?scope=<key>` | Replace a scope with `{rev, items}` and an explicit non-empty `X-Dsbot-Todolist-Actor` header. |
 | `POST /api/dsbot-todolist/capture?scope=<key>` | Run single-flight out-of-band capture on the host and atomically persist 0 or 1 item with its snapshot and watermark. |
@@ -68,7 +68,7 @@ All routes use the authenticated DSH connection service. Writes are serialized i
 
 **Where are todos and snapshots stored?**
 
-In `data/dsbot-todolist/todos.sqlite` inside the web profile. Existing legacy `todos.json` and `scopes/*.json` files are migrated once automatically with timestamped backups.
+In `data/dsbot-todolist/todos.sqlite` inside the web profile.
 
 **What happens when two browser windows edit concurrently?**
 
