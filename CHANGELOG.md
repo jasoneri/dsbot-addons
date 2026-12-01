@@ -10,6 +10,7 @@ The project follows [Semantic Versioning](https://semver.org/).
 - **Sidebar Enhance:** four always-visible scroll corners on the collapsed control column (list top and bottom, previous and next group head), each painted as a two-edge triangle.
 - **Sidebar Enhance:** Float in Focus lifts any session row into a free-floating rail-shaped panel that keeps the host section heads and name pills, survives collapsing the whole sidebar, and follows two settings for vertical position and maximum height.
 - **Sidebar Enhance:** the settings entry is now a single `dsbot-addons` page whose sections render as tabs, so sibling plugins can append their own tab.
+- **Sidebar Enhance:** context menus list at most six sections and scroll the rest; the cap is adjustable between four and ten rows in settings, and the section list scrolls on its own so "Move to new section…" and the actions below keep their place.
 
 ### Changed
 

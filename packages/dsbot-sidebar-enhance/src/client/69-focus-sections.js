@@ -107,6 +107,7 @@ function seFocusWriteHiddenIds(ids) {
     }
   } catch (e) {}
   seFocusNotifyChange();
+  seSettingPush(SE_HIDDEN_SECS_KEY, clean.slice());
   return clean;
 }
 
@@ -150,6 +151,7 @@ function seFocusWriteSuppressUnread(on) {
     }
   } catch (e) {}
   seFocusNotifyChange();
+  seSettingPush(SE_SUPPRESS_UNREAD_KEY, on !== false);
   return on !== false;
 }
 

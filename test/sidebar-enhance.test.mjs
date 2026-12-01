@@ -295,10 +295,12 @@ test('sidebar host: real GET/PUT CAS route uses temporary plugin storage', async
     effect(effect, label) { effects.push({ effect, label }); return effect() },
     connection: { fetch: { register(route) { registrations.push(route); return () => {} } } },
   }
-  apply(ctx, { dataPath })
+  apply(ctx, { dataPath, settingsPath: join(directory, 'nested', 'settings.json') })
   assert.equal(effects.length, 1)
-  assert.equal(registrations.length, 1)
-  assert.equal(registrations[0].path, '/api/dsbot-sidebar-enhance/section-colors')
+  assert.equal(registrations.length, 2)
+  assert.deepEqual(
+    registrations.map(r => r.path),
+    ['/api/dsbot-sidebar-enhance/section-colors', '/api/dsbot-sidebar-enhance/settings'])
   assert.deepEqual(registrations[0].methods, ['GET', 'PUT'])
   const handler = registrations[0].fetch
   const get = async () => handler(new Request('http://dsbot.test/api/dsbot-sidebar-enhance/section-colors'))
@@ -331,4 +333,84 @@ test('sidebar host: real GET/PUT CAS route uses temporary plugin storage', async
   assert.equal(clear.status, 200)
   assert.deepEqual(await clear.json(), { ok: true, rev: 2, colors: {} })
   assert.equal((await (await get()).json()).rev, 2)
+})
+
+test('sidebar host: settings GET/PUT CAS route persists the eight keys', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsbot-sidebar-test-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const dataPath = join(directory, 'nested', 'section-colors.json')
+  const settingsPath = join(directory, 'nested', 'settings.json')
+  const registrations = []
+  const effects = []
+  const ctx = {
+    effect(effect, label) { effects.push({ effect, label }); return effect() },
+    connection: { fetch: { register(route) { registrations.push(route); return () => {} } } },
+  }
+  apply(ctx, { dataPath, settingsPath })
+  const handler = registrations[1].fetch
+  const settingsUrl = 'http://dsbot.test/api/dsbot-sidebar-enhance/settings'
+  const get = async () => handler(new Request(settingsUrl))
+  const put = (body, actor = 'user') => handler(new Request(settingsUrl, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', [ACTOR_HEADER]: actor },
+    body: JSON.stringify(body),
+  }))
+
+  const initial = await get()
+  assert.equal(initial.status, 200)
+  assert.deepEqual(await initial.json(), { ok: true, rev: 0, settings: {} })
+  const merge = await put({
+    rev: 0,
+    settings: {
+      'focus-float-enabled': false,
+      'focus-float-rooms': ['room.1', 'room.2', 'room.1'],
+      'focus-float-y': 50.4,
+      'focus-float-height': 70,
+      'hidden-sections': ['sec.a'],
+      'suppress-collapsed-unread': true,
+      'menu-sec-cap': 8,
+      'rank-enabled': false,
+    },
+  })
+  assert.equal(merge.status, 200)
+  const merged = await merge.json()
+  assert.equal(merged.rev, 1)
+  assert.deepEqual(merged.settings, {
+    'focus-float-enabled': false,
+    'focus-float-rooms': ['room.1', 'room.2'],
+    'focus-float-y': 50,
+    'focus-float-height': 70,
+    'hidden-sections': ['sec.a'],
+    'suppress-collapsed-unread': true,
+    'menu-sec-cap': 8,
+    'rank-enabled': false,
+  })
+  assert.equal(JSON.parse(await readFile(settingsPath, 'utf8')).rev, 1)
+  const stale = await put({ rev: 0, settings: { 'menu-sec-cap': 5 } })
+  assert.equal(stale.status, 409)
+  assert.equal((await stale.json()).error.code, 'dsbot-sidebar-enhance/stale-rev')
+  const partial = await put({ rev: 1, settings: { 'menu-sec-cap': 5 } })
+  assert.equal(partial.status, 200)
+  const afterPartial = await (await get()).json()
+  assert.equal(afterPartial.rev, 2)
+  assert.equal(afterPartial.settings['menu-sec-cap'], 5)
+  assert.equal(afterPartial.settings['focus-float-height'], 70)
+  const unknownKey = await put({ rev: 2, settings: { 'not-a-key': true } })
+  assert.equal(unknownKey.status, 400)
+  assert.equal((await unknownKey.json()).error.code, 'dsbot-sidebar-enhance/settings-invalid')
+  const outOfRange = await put({ rev: 2, settings: { 'focus-float-y': 200 } })
+  assert.equal(outOfRange.status, 400)
+  const badList = await put({ rev: 2, settings: { 'focus-float-rooms': ['bad id!'] } })
+  assert.equal(badList.status, 400)
+  const noActor = await handler(new Request(settingsUrl, {
+    method: 'PUT', body: JSON.stringify({ rev: 2, settings: {} }),
+  }))
+  assert.equal(noActor.status, 400)
+  assert.equal((await noActor.json()).error.code, 'dsbot-sidebar-enhance/actor-required')
+  const removed = await handler(new Request(settingsUrl, { method: 'DELETE' }))
+  assert.equal(removed.status, 404)
+  // colors route untouched by the settings patch and vice versa.
+  const colorsHandler = registrations[0].fetch
+  const colorsGet = await colorsHandler(new Request('http://dsbot.test/api/dsbot-sidebar-enhance/section-colors'))
+  assert.deepEqual(await colorsGet.json(), { ok: true, rev: 0, colors: {} })
 })

@@ -80,6 +80,7 @@ More demonstrations: [aggregate badges](../../docs/images/sidebar-enhance/se-bad
 | --- | --- | --- |
 | **Add-ons entry** | The plugin registers one settings entry named `dsbot-addons` and renders its sections as tabs inside that page. | Sibling plugins can append a tab through `window.__dsbotAddonsRegisterTab`; the entry stays a single settings section. |
 | **In-page groups** | Ranking, the focus float, and its two sliders are separate cards in the same page. | Cards inherit the host page width and never set their own maximum. |
+| **Section rows in menus** | Context menus list at most six sections (adjustable 4–10) and scroll the rest; only the section list scrolls, so "Move to new section…" and the actions below keep their place. | Applies to every session and agent menu; menus with fewer sections than the cap stay exactly as the host draws them. |
 
 ## Data and API boundary
 

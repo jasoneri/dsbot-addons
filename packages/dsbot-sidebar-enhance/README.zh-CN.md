@@ -80,6 +80,7 @@ dsh plugin --profile web add file:./dsbot-sidebar-enhance/plugin
 | --- | --- | --- |
 | **dsbot-addons 入口** | 插件注册唯一一个名为 `dsbot-addons` 的设置入口，各分区以 tab 形式渲染在同一页内。 | 兄弟插件可通过 `window.__dsbotAddonsRegisterTab` 追加 tab；入口始终只有一个 settings section。 |
 | **页内分组** | 排序、Focus 浮层及其两个滑块是同一页内的独立卡片。 | 卡片继承宿主页面宽度，不自设最大宽度。 |
+| **分组菜单上限** | 右键菜单最多列 6 个分组（可在 4–10 之间调），其余滚动；只有分组列表滚动，「移至新分组…」和其下的动作位置不变。 | 会话与 Agent 菜单都生效；分组数不超过上限时与宿主原样一致。 |
 
 ## 数据与接口边界
 

@@ -155,6 +155,7 @@ function rankWriteEnabled(on) {
   } catch {
     // storage unavailable: the in-memory state still drives this session
   }
+  seSettingPush(RANK_ENABLED_KEY, !!on);
 }
 
 /** Ranking is rail-only; the expanded sidebar retains native host order. */

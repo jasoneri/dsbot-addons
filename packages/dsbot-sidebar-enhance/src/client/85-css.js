@@ -151,6 +151,20 @@ const BASE_CSS = [
   ".bt-side:not(.bt-rail) .bt-sec-dot[data-se-hex]{" +
     "display:inline-block;width:6px;height:6px;min-width:6px;border-radius:50%;" +
     "margin:0 6px 0 0;flex:none;vertical-align:middle}",
+  /* The host section list scrolls inside the menu instead of stretching it.
+   * Height comes from the user's cap; the wrapper never holds non-section
+   * actions, so "Move to new section…" stays outside the scroller. */
+  ".bt-menu>[" + SE_MENU_SEC_LIST_ATTR + "]{" +
+    "display:flex;flex-direction:column;gap:" + SE_MENU_SEC_GAP + "px;" +
+    "overflow-y:auto;overscroll-behavior:contain;min-height:0}",
+  /* Fade the cut edge while rows remain below; the scroll handler clears it
+   * at the end so the last row is never washed out. */
+  ".bt-menu>[" + SE_MENU_SEC_LIST_ATTR + "]:not([data-se-sec-end]){" +
+    "-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 8px),transparent 100%);" +
+    "mask-image:linear-gradient(to bottom,#000 calc(100% - 8px),transparent 100%)}",
+  ".bt-menu>[" + SE_MENU_SEC_LIST_ATTR + "]::-webkit-scrollbar{width:6px}",
+  ".bt-menu>[" + SE_MENU_SEC_LIST_ATTR + "]::-webkit-scrollbar-thumb{" +
+    "background:var(--bt-line-2,currentColor);border-radius:3px;opacity:.5}",
   /* Real group titles start after a chevron and gap. Margin, rather than
    * padding, aligns the synthetic head's title box to the same boundary. */
   ".bt-sec-head-wrap[" + SE_UNG_HEAD_ATTR + "] .bt-sec-title{margin-left:20px}",

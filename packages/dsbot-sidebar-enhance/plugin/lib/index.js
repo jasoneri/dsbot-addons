@@ -1,9 +1,11 @@
 /**
- * Host-side storage for synchronized sidebar section colors.
+ * Host-side storage for synchronized sidebar section colors and plugin
+ * settings.
  *
  * The host section.color field accepts only its five named colors. This plugin
- * therefore owns a versioned JSON store for its extended palette; the browser
- * keeps a local cache and synchronizes it through one authenticated route.
+ * therefore owns versioned JSON stores for its extended palette and for its
+ * synchronized settings (the eight keys the browser keeps as first-frame
+ * caches); both synchronize through authenticated routes.
  *
  *   GET /api/dsbot-sidebar-enhance/section-colors
  *     Returns {ok:true, rev, colors}; a missing file starts at revision zero.
@@ -11,12 +13,17 @@
  *     Requires a non-empty actor header and {op:"set"|"clear", id, hex?, rev}.
  *     A stale revision returns 409. Successful writes atomically replace the
  *     file before returning the incremented revision and complete color map.
+ *   GET /api/dsbot-sidebar-enhance/settings
+ *     Returns {ok:true, rev, settings} from data/dsbot-sidebar-enhance/settings.json.
+ *   PUT /api/dsbot-sidebar-enhance/settings
+ *     Requires a non-empty actor header and {rev, settings}; the patch merges
+ *     only the keys it carries, unknown keys or invalid values return 400.
  *
  * Registration through ctx.connection.fetch.register and ctx.effect preserves
  * the host's admit() cookie authentication and disposer lifecycle. A bare
  * webServer route would bypass that trust boundary and is not used.
  *
- * cordis.patch.yml derives dataPath from profileContext.home. Invalid or
+ * cordis.patch.yml derives both dataPaths from profileContext.home. Invalid or
  * missing configuration is reported per request rather than silently falling
  * back to another location. The filesystem is first touched by a request.
  *
@@ -32,10 +39,41 @@ export const name = 'dsbot-sidebar-enhance'
 /** Cordis waits only for the connection service before apply(). */
 export const inject = ['connection']
 
-/** The single exact Fetch route this plugin exposes. */
-export const ROUTES = Object.freeze(['/api/dsbot-sidebar-enhance/section-colors'])
+/** The exact Fetch routes this plugin exposes. */
+export const ROUTES = Object.freeze([
+  '/api/dsbot-sidebar-enhance/section-colors',
+  '/api/dsbot-sidebar-enhance/settings',
+])
 
-/** Methods served on that route (host answers others with 404). */
+/** Settings route identity (the other route keeps its own constants). */
+export const SETTINGS_ROUTE = '/api/dsbot-sidebar-enhance/settings'
+
+/**
+ * The eight synchronized keys and their value shapes. Booleans are true/false;
+ * numbers are clamped integers inside their range; id lists are arrays of at
+ * most 64 section/room ids matching SECTION_ID_RE. Unknown keys are rejected
+ * so the file stays auditable.
+ */
+export const SETTING_KEYS = Object.freeze([
+  'focus-float-enabled',
+  'focus-float-y',
+  'focus-float-height',
+  'focus-float-rooms',
+  'hidden-sections',
+  'suppress-collapsed-unread',
+  'menu-sec-cap',
+  'rank-enabled',
+])
+
+export const SETTING_LIMITS = Object.freeze({
+  percentMin: 10,
+  percentMax: 90,
+  capMin: 4,
+  capMax: 10,
+  maxListItems: 64,
+})
+
+/** Methods served on the routes (host answers others with 404). */
 export const METHODS = Object.freeze(['GET', 'PUT'])
 
 /**
@@ -75,6 +113,21 @@ export function resolveDataPath(config) {
     throw new Error('dataPath 未注入：需要宿主 profileContext.home 派生的绝对路径（/data/dsbot-sidebar-enhance/section-colors.json）')
   }
   return dataPath
+}
+
+/** settingsPath resolves like dataPath but may default beside the colors file
+ * when the patch predates the settings store; empty file paths are loud. */
+export function resolveSettingsPath(config) {
+  const raw = config == null ? undefined : config.settingsPath
+  if (raw === undefined || raw === null || raw === '') {
+    // Older cordis.patch.yml installs injected only dataPath; keep the two
+    // stores side by side instead of refusing them all.
+    return path.join(path.dirname(resolveDataPath(config)), 'settings.json')
+  }
+  if (typeof raw !== 'string' || raw.trim() === '' || !path.isAbsolute(raw)) {
+    throw new Error('settingsPath 非法：需要宿主 profileContext.home 派生的绝对路径（/data/dsbot-sidebar-enhance/settings.json）')
+  }
+  return raw
 }
 
 /**
@@ -146,6 +199,113 @@ export class ColorStore {
   }
 }
 
+/** Validate one settings value against its declared shape. Returns the
+ * normalized value, or null when the value is invalid. */
+export function normalizeSettingValue(key, value) {
+  if (key === 'focus-float-enabled' || key === 'suppress-collapsed-unread' || key === 'rank-enabled') {
+    if (typeof value === 'boolean') return value
+    return null
+  }
+  if (key === 'focus-float-y' || key === 'focus-float-height') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null
+    const n = Math.round(value)
+    if (n < SETTING_LIMITS.percentMin || n > SETTING_LIMITS.percentMax) return null
+    return n
+  }
+  if (key === 'menu-sec-cap') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null
+    const n = Math.round(value)
+    if (n < SETTING_LIMITS.capMin || n > SETTING_LIMITS.capMax) return null
+    return n
+  }
+  // focus-float-rooms / hidden-sections: deduplicated id lists.
+  if (!Array.isArray(value) || value.length > SETTING_LIMITS.maxListItems) return null
+  const out = []
+  const seen = new Set()
+  for (const item of value) {
+    if (typeof item !== 'string' || !SECTION_ID_RE.test(item)) return null
+    if (seen.has(item)) continue
+    seen.add(item)
+    out.push(item)
+  }
+  return out
+}
+
+/** Normalize a whole settings object; unknown keys make the payload invalid. */
+export function normalizeSettings(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out = {}
+  for (const key of Object.keys(raw)) {
+    if (!SETTING_KEYS.includes(key)) return null
+    const value = normalizeSettingValue(key, raw[key])
+    if (value === null) return null
+    out[key] = value
+  }
+  return out
+}
+
+/**
+ * Plugin-owned JSON store for the synchronized settings map, same serial CAS
+ * skeleton as ColorStore but keyed by a settings object.
+ */
+export class SettingsStore {
+  constructor(dataPath) {
+    this.dataPath = dataPath
+    this.state = null
+    this.chain = Promise.resolve()
+  }
+
+  async load() {
+    if (this.state !== null) return this.state
+    let raw
+    try {
+      raw = await fsp.readFile(this.dataPath, 'utf8')
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        this.state = { rev: 0, settings: {} }
+        return this.state
+      }
+      throw error
+    }
+    let parsed
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      throw new Error('settings 文件不是合法 JSON：' + this.dataPath)
+    }
+    const revRaw = parsed == null ? undefined : parsed.rev
+    const rev = typeof revRaw === 'number' && Number.isFinite(revRaw) && revRaw >= 0 ? Math.floor(revRaw) : 0
+    const settings = normalizeSettings(parsed == null ? undefined : parsed.settings)
+    this.state = { rev, settings: settings ?? {} }
+    return this.state
+  }
+
+  async writeAtomic(state) {
+    await fsp.mkdir(path.dirname(this.dataPath), { recursive: true })
+    const tmp = path.join(
+      path.dirname(this.dataPath),
+      '.' + path.basename(this.dataPath) + '.tmp')
+    await fsp.writeFile(tmp, JSON.stringify(state, null, 2) + '\n', 'utf8')
+    await fsp.rename(tmp, this.dataPath)
+  }
+
+  /** Serialized CAS mutation: fn(rev, settingsClone) → {rev, settings} | null. */
+  mutate(fn) {
+    const run = async () => {
+      const cur = await this.load()
+      const next = fn(cur.rev, { ...cur.settings })
+      if (next === null) return { applied: false, rev: cur.rev, settings: cur.settings }
+      const state = { rev: next.rev, settings: next.settings }
+      await this.writeAtomic(state)
+      this.state = state
+      return { applied: true, rev: state.rev, settings: state.settings }
+    }
+    const p = this.chain.then(run, run)
+    this.chain = p.then(() => {}, () => {})
+    return p
+  }
+}
+
 /** PUT: single-intent envelope + CAS + actor gate. */
 async function handlePut(store, request) {
   // Validate the actor before reading the body. The identity is not persisted.
@@ -207,16 +367,58 @@ async function handlePut(store, request) {
   return json({ ok: true, rev: result.rev, colors: result.colors })
 }
 
-const makeHandler = config => {
-  /* Lazy boot: the constructor itself never throws (it only stores the path);
-   * resolveDataPath's loud error surfaces here, on the first request, as 500
-   * data-path-required. `catch(() => {})` keeps that first rejection from
-   * becoming an unhandled rejection between requests; handlers re-await it
-   * and surface it per-request. */
+/** PUT /settings: {rev, settings} merge envelope + CAS + actor gate. A merge
+ * carries only the keys being written; omitted keys keep their server value. */
+async function handleSettingsPut(store, request) {
+  const actor = validateActorValue(request.headers.get(ACTOR_HEADER))
+  if (actor === null) {
+    return fail(400, 'dsbot-sidebar-enhance/actor-required',
+      `PUT 必须携带非空 ${ACTOR_HEADER} 头（身份必须显式声明，无默认值）`)
+  }
+  let raw
+  try {
+    raw = await request.text()
+  } catch {
+    return fail(400, 'dsbot-sidebar-enhance/body-invalid', 'PUT body 不可读')
+  }
+  if (Buffer.byteLength(raw, 'utf8') > MAX_BODY_BYTES) {
+    return fail(413, 'dsbot-sidebar-enhance/body-too-large', `PUT body 超过 ${MAX_BODY_BYTES} 字节上限`)
+  }
+  let body
+  try {
+    body = JSON.parse(raw)
+  } catch {
+    return fail(400, 'dsbot-sidebar-enhance/body-invalid', 'PUT body 必须是合法 JSON')
+  }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return fail(400, 'dsbot-sidebar-enhance/body-invalid', 'PUT body 必须是 {rev, settings} 对象')
+  }
+  const { rev } = body
+  if (typeof rev !== 'number' || !Number.isFinite(rev) || rev < 0) {
+    return fail(400, 'dsbot-sidebar-enhance/rev-invalid', 'rev 必须是非负数字')
+  }
+  const patch = normalizeSettings(body.settings)
+  if (patch === null) {
+    return fail(400, 'dsbot-sidebar-enhance/settings-invalid',
+      'settings 含未知键或非法值（布尔/10-90 整数/4-10 整数/id 数组≤64）')
+  }
+  const result = await store.mutate((curRev, settings) => {
+    if (rev !== curRev) return null
+    return { rev: curRev + 1, settings: { ...settings, ...patch } }
+  })
+  if (!result.applied) {
+    return fail(409, 'dsbot-sidebar-enhance/stale-rev',
+      `客户端 rev ${rev} ≠ 服务端 rev ${result.rev}：请 GET 取最新基底后重放同一意图`)
+  }
+  return json({ ok: true, rev: result.rev, settings: result.settings })
+}
+
+/** Shared route factory: colors and settings stores boot lazily per config. */
+const makeRouteHandler = (config, createStore) => {
   let storePromise = null
   const ensureStore = () => {
     if (storePromise === null) {
-      storePromise = (async () => new ColorStore(resolveDataPath(config)))()
+      storePromise = (async () => createStore(config))()
       storePromise.catch(() => {})
     }
     return storePromise
@@ -231,22 +433,41 @@ const makeHandler = config => {
     try {
       if (request.method === 'GET') {
         const state = await store.load()
-        return json({ ok: true, rev: state.rev, colors: state.colors })
+        return json({ ok: true, rev: state.rev, colors: state.colors, settings: state.settings })
       }
-      if (request.method === 'PUT') return await handlePut(store, request)
+      if (request.method === 'PUT') {
+        return request.url.endsWith('/settings')
+          ? await handleSettingsPut(store, request)
+          : await handlePut(store, request)
+      }
       return fail(404, 'dsbot-sidebar-enhance/method-not-allowed', `仅支持 ${METHODS.join('/')}（宿主对未注册方法本就 404）`)
     } catch (error) {
-      return fail(500, 'dsbot-sidebar-enhance/colors-error', String(error?.message ?? error))
+      return fail(500, 'dsbot-sidebar-enhance/store-error', String(error?.message ?? error))
     }
   }
 }
 
+const makeHandler = config => makeRouteHandler(config, cfg => new ColorStore(resolveDataPath(cfg)))
+
+function makeSettingsHandler(config) {
+  return makeRouteHandler(config, cfg => new SettingsStore(resolveSettingsPath(cfg)))
+}
+
 /** @param {import('@deepseek-ai/cordis').Context} ctx */
 export function apply(ctx, config = {}) {
-  ctx.effect(() => ctx.connection.fetch.register({
-    path: '/api/dsbot-sidebar-enhance/section-colors',
-    methods: [...METHODS],
-    requestBody: 'buffered',
-    fetch: makeHandler(config),
-  }), 'dsbot-sidebar-enhance: /api/dsbot-sidebar-enhance/section-colors route')
+  ctx.effect(() => {
+    const colors = ctx.connection.fetch.register({
+      path: '/api/dsbot-sidebar-enhance/section-colors',
+      methods: [...METHODS],
+      requestBody: 'buffered',
+      fetch: makeHandler(config),
+    })
+    const settings = ctx.connection.fetch.register({
+      path: SETTINGS_ROUTE,
+      methods: [...METHODS],
+      requestBody: 'buffered',
+      fetch: makeSettingsHandler(config),
+    })
+    return () => { colors(); settings() }
+  }, 'dsbot-sidebar-enhance: section-colors + settings routes')
 }

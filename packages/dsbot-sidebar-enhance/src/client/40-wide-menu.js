@@ -89,6 +89,10 @@ function seMenuHookPass(left) {
   try {
     var m = seMenuVisibleEl();
     if (m) {
+      /* Cap the host section list before anything else measures the menu: it
+       * decides the height every later injection and reclamp sees. */
+      var cr = typeof seMenuCapSecMove === "function" ? seMenuCapSecMove(m) : 2;
+      if (cr === 1) { seMenuReclamp(m); }
       // Injection may need another frame for dimensions or fiber props.
       var r = seMenuAppendSecItems(m, null);
       if (r === 1) { seMenuReclamp(m); return; }

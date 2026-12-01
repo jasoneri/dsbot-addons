@@ -69,6 +69,7 @@ function seFocusFloatWriteEnabled(on) {
       window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { enabled: !!on } }));
     }
   } catch (e2) {}
+  seSettingPush(SE_FOCUS_FLOAT_ENABLED_KEY, !!on);
 }
 
 function seFocusFloatClampHeight(raw) {
@@ -136,6 +137,7 @@ function seFocusFloatWriteY(pct) {
       window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { yPct: val } }));
     }
   } catch (e2) {}
+  seSettingPush(SE_FOCUS_FLOAT_Y_KEY, val);
   return val;
 }
 
@@ -174,6 +176,7 @@ function seFocusFloatWriteHeight(pct) {
       window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { heightPct: val } }));
     }
   } catch (e2) {}
+  seSettingPush(SE_FOCUS_FLOAT_HEIGHT_KEY, val);
   return val;
 }
 
@@ -223,6 +226,7 @@ function seFocusFloatWriteRooms(ids) {
       window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { rooms: norm.slice() } }));
     }
   } catch (e2) {}
+  seSettingPush(SE_FOCUS_FLOAT_ROOMS_KEY, norm.slice());
   return norm;
 }
 

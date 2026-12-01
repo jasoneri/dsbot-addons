@@ -1202,6 +1202,10 @@ function seMenuHookPass(left) {
   try {
     var m = seMenuVisibleEl();
     if (m) {
+      /* Cap the host section list before anything else measures the menu: it
+       * decides the height every later injection and reclamp sees. */
+      var cr = typeof seMenuCapSecMove === "function" ? seMenuCapSecMove(m) : 2;
+      if (cr === 1) { seMenuReclamp(m); }
       // Injection may need another frame for dimensions or fiber props.
       var r = seMenuAppendSecItems(m, null);
       if (r === 1) { seMenuReclamp(m); return; }
@@ -3524,6 +3528,7 @@ function seFocusFloatWriteEnabled(on) {
       window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { enabled: !!on } }));
     }
   } catch (e2) {}
+  seSettingPush(SE_FOCUS_FLOAT_ENABLED_KEY, !!on);
 }
 
 function seFocusFloatClampHeight(raw) {
@@ -3591,6 +3596,7 @@ function seFocusFloatWriteY(pct) {
       window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { yPct: val } }));
     }
   } catch (e2) {}
+  seSettingPush(SE_FOCUS_FLOAT_Y_KEY, val);
   return val;
 }
 
@@ -3629,6 +3635,7 @@ function seFocusFloatWriteHeight(pct) {
       window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { heightPct: val } }));
     }
   } catch (e2) {}
+  seSettingPush(SE_FOCUS_FLOAT_HEIGHT_KEY, val);
   return val;
 }
 
@@ -3678,6 +3685,7 @@ function seFocusFloatWriteRooms(ids) {
       window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { rooms: norm.slice() } }));
     }
   } catch (e2) {}
+  seSettingPush(SE_FOCUS_FLOAT_ROOMS_KEY, norm.slice());
   return norm;
 }
 
@@ -6355,6 +6363,7 @@ function seFocusWriteHiddenIds(ids) {
     }
   } catch (e) {}
   seFocusNotifyChange();
+  seSettingPush(SE_HIDDEN_SECS_KEY, clean.slice());
   return clean;
 }
 
@@ -6398,6 +6407,7 @@ function seFocusWriteSuppressUnread(on) {
     }
   } catch (e) {}
   seFocusNotifyChange();
+  seSettingPush(SE_SUPPRESS_UNREAD_KEY, on !== false);
   return on !== false;
 }
 
@@ -7049,6 +7059,265 @@ function seWarmColorRules() {
   } catch (e) {}
 }
 seWarmColorRules();
+/* ---- Server-backed settings synchronization (8 keys) --------------------
+ * The eight user settings and extracted/hidden lists live on the plugin's
+ * server route (data/dsbot-sidebar-enhance/settings.json) so they survive
+ * browser profiles, ports and machines; localStorage keeps only the first-
+ * frame cache that prevents flash-of-default on reload. Reads never wait on
+ * the network; writes update the cache immediately and push through one
+ * serialized CAS queue, mirroring the section-colors sync.
+ *
+ *   GET  /api/dsbot-sidebar-enhance/settings  → {ok, rev, settings}
+ *   PUT  /api/dsbot-sidebar-enhance/settings  → {rev, settings} merge patch;
+ *       stale rev returns 409 and the patch replays on the fresh base.
+ *
+ * Server values win on load; local-only keys (a browser that changed settings
+ * while the server was down) migrate upward once. The legacy boolean keys
+ * stored "1"/"0" strings; the server schema wants real booleans and clamped
+ * integers, so migration normalizes before pushing.
+ */
+var SE_SETTINGS_ROUTE = "/api/dsbot-sidebar-enhance/settings";
+var SE_SETTINGS_ACTOR_HEADER = "X-Dsbot-Sidebar-Enhance-Actor";
+var SE_SETTINGS_HTTP_TIMEOUT_MS = 2500;
+var SE_SETTINGS_RETRY_MS = 800;
+
+/* Key aliases as the eight accessors know them locally, mapped to the server
+ * schema names. Local keys stay unchanged (existing caches keep working). */
+var SE_SETTINGS_KEYS = {
+  "dsh-sidebar-enhance:focus-float-enabled": "focus-float-enabled",
+  "dsh-sidebar-enhance:focus-float-rooms": "focus-float-rooms",
+  "dsh-sidebar-enhance:focus-float-y": "focus-float-y",
+  "dsh-sidebar-enhance:focus-float-height": "focus-float-height",
+  "dsh-sidebar-enhance:hidden-sections": "hidden-sections",
+  "dsh-sidebar-enhance:suppress-collapsed-unread": "suppress-collapsed-unread",
+  "dsh-sidebar-enhance:menu-sec-cap": "menu-sec-cap",
+  "dsh-sidebar-rank:enabled": "rank-enabled"
+};
+
+/* Parse a stored local value into its server-schema form, or null when the
+ * cache holds nothing usable (missing key / unparsable). */
+function seSettingParseLocal(key) {
+  var raw = null;
+  try {
+    raw = window.localStorage.getItem(key);
+  } catch (e) { return null; }
+  if (raw === null || raw === "") return null;
+  var serverKey = SE_SETTINGS_KEYS[key];
+  if (serverKey === "focus-float-enabled" || serverKey === "suppress-collapsed-unread" ||
+      serverKey === "rank-enabled") {
+    return raw !== "0";
+  }
+  if (serverKey === "focus-float-y" || serverKey === "focus-float-height" ||
+      serverKey === "menu-sec-cap") {
+    var n = Math.round(Number(raw));
+    return isFinite(n) ? n : null;
+  }
+  try {
+    var arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : null;
+  } catch (e2) { return null; }
+}
+
+/* Write the first-frame cache in the local format each accessor reads. */
+function seSettingWriteLocal(key, value) {
+  var serverKey = SE_SETTINGS_KEYS[key];
+  var raw;
+  if (serverKey === "focus-float-enabled" || serverKey === "suppress-collapsed-unread" ||
+      serverKey === "rank-enabled") {
+    raw = value ? "1" : "0";
+  } else if (serverKey === "focus-float-y" || serverKey === "focus-float-height" ||
+      serverKey === "menu-sec-cap") {
+    raw = String(Math.round(value));
+  } else {
+    raw = JSON.stringify(Array.isArray(value) ? value : []);
+  }
+  try {
+    window.localStorage.setItem(key, raw);
+  } catch (e) {}
+}
+
+/* Latest successful server revision; the CAS base for the next PUT. */
+var seSettingRev = 0;
+
+/* Serialize writes so concurrent PUTs cannot invalidate each other's revision. */
+var seSettingPushChain = Promise.resolve();
+
+function seSettingFetchJson(method, body) {
+  return new Promise(function (resolve) {
+    try {
+      if (typeof fetch !== "function") { resolve(null); return; }
+      var ctrl = null;
+      try { if (typeof AbortController === "function") ctrl = new AbortController(); } catch (e0) {}
+      var opts = { method: method, credentials: "same-origin", headers: {} };
+      if (body) {
+        opts.headers["content-type"] = "application/json";
+        // The host requires an explicit writer identity on every mutation.
+        opts.headers[SE_SETTINGS_ACTOR_HEADER] = "user";
+        opts.body = JSON.stringify(body);
+      }
+      if (ctrl) opts.signal = ctrl.signal;
+      var settled = false;
+      var done = function (v) {
+        if (settled) return;
+        settled = true;
+        try { clearTimeout(timer); } catch (e1) {}
+        resolve(v);
+      };
+      var timer = setTimeout(function () {
+        try { if (ctrl) ctrl.abort(); } catch (e2) {}
+        done(null);
+      }, SE_SETTINGS_HTTP_TIMEOUT_MS);
+      fetch(SE_SETTINGS_ROUTE, opts).then(function (res) {
+        var st = res && typeof res.status === "number" ? res.status : 0;
+        var jsonP;
+        try { jsonP = res.json(); } catch (e3) { done(null); return; }
+        Promise.resolve(jsonP).then(function (data) { done({ status: st, data: data }); },
+          function () { done({ status: st, data: null }); });
+      }, function () { done(null); });
+    } catch (e4) { resolve(null); }
+  });
+}
+
+function seSettingObjEq(a, b) {
+  /* Primitives must compare directly: Object.keys() on a boolean/number
+   * yields an empty array, which would call `true` equal to `null`. */
+  var ta = typeof a, tb = typeof b;
+  if (ta !== "object" || tb !== "object") return JSON.stringify(a) === JSON.stringify(b);
+  var ka = Object.keys(a || {}), kb = Object.keys(b || {});
+  if (ka.length !== kb.length) return false;
+  for (var i = 0; i < ka.length; i++) {
+    if (JSON.stringify(a[ka[i]]) !== JSON.stringify(b[ka[i]])) return false;
+  }
+  return true;
+}
+
+/* Server values win; adopt them into the first-frame caches. Returns true
+ * when any cache changed (callers may need a re-render). */
+function seSettingServerAdopt(settings) {
+  var changed = false;
+  for (var key in SE_SETTINGS_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(settings, SE_SETTINGS_KEYS[key])) continue;
+    var serverValue = settings[SE_SETTINGS_KEYS[key]];
+    var localValue = seSettingParseLocal(key);
+    if (seSettingObjEq(serverValue, localValue) === false) {
+      seSettingWriteLocal(key, serverValue);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/* Upload local-only keys once (server never saw them); successful writes are
+ * the migration itself, failures keep the cache and retry with the next push. */
+function seSettingMigrateLocal(serverSettings) {
+  for (var key in SE_SETTINGS_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(serverSettings, SE_SETTINGS_KEYS[key])) continue;
+    var localValue = seSettingParseLocal(key);
+    if (localValue === null) continue;
+    seSettingServerPush(key, localValue);
+  }
+}
+
+var seSettingDegradedWarned = false;
+function seSettingDegradedWarn(reason) {
+  if (seSettingDegradedWarned) return;
+  seSettingDegradedWarned = true;
+  try { console.warn("[dsbot-sidebar-enhance] settings GET 降级本地缓存：" + reason); } catch (e) {}
+}
+
+function seSettingServerLoad() {
+  return seSettingFetchJson("GET").then(function (r) {
+    if (!r || r.status !== 200 || !r.data || r.data.ok !== true) {
+      seSettingDegradedWarn(
+        r ? "HTTP " + r.status : (r === null ? "网络失败/超时/无 fetch" : "响应体非法"));
+      return false;
+    }
+    if (typeof r.data.rev === "number" && r.data.rev >= 0) seSettingRev = r.data.rev;
+    var settings = (r.data.settings && typeof r.data.settings === "object") ? r.data.settings : {};
+    if (seSettingServerAdopt(settings)) seSettingReReadAll();
+    seSettingMigrateLocal(settings);
+    return true;
+  });
+}
+
+/* One PUT patch, one CAS replay after a 409, and one delayed network retry. */
+function seSettingPutOnce(patch) {
+  return seSettingFetchJson("PUT", { rev: seSettingRev, settings: patch }).then(function (r) {
+    if (r && r.status === 200 && r.data && r.data.ok === true) {
+      if (typeof r.data.rev === "number") seSettingRev = r.data.rev;
+      return true;
+    }
+    if (r && r.status === 409) {
+      return seSettingFetchJson("GET").then(function (g) {
+        if (!g || g.status !== 200 || !g.data || g.data.ok !== true) return false;
+        if (typeof g.data.rev === "number") seSettingRev = g.data.rev;
+        return seSettingFetchJson("PUT", { rev: seSettingRev, settings: patch }).then(function (r2) {
+          if (r2 && r2.status === 200 && r2.data && r2.data.ok === true) {
+            if (typeof r2.data.rev === "number") seSettingRev = r2.data.rev;
+            return true;
+          }
+          return false;
+        });
+      });
+    }
+    return false;
+  }, function () { return null; }).then(function (ok) {
+    if (ok !== null) return ok;
+    return new Promise(function (resolve) {
+      setTimeout(function () {
+        seSettingFetchJson("PUT", { rev: seSettingRev, settings: patch }).then(function (r3) {
+          if (r3 && r3.status === 200 && r3.data && r3.data.ok === true) {
+            if (typeof r3.data.rev === "number") seSettingRev = r3.data.rev;
+            resolve(true);
+            return;
+          }
+          resolve(false);
+        });
+      }, SE_SETTINGS_RETRY_MS);
+    });
+  });
+}
+
+/* All mutation paths share this queue; failure never discards the local cache. */
+function seSettingServerPush(serverKey, value) {
+  if (!serverKey) return;
+  var patch = {};
+  patch[serverKey] = value;
+  var run = function () { return seSettingPutOnce(patch); };
+  var p = seSettingPushChain.then(run, run);
+  seSettingPushChain = p.then(function () {}, function () {});
+}
+
+/* Public write bridge: called at the tail of every settings write accessor.
+ * key = local localStorage key; value = already-clamped server-schema value. */
+function seSettingPush(key, value) {
+  var serverKey = SE_SETTINGS_KEYS[key];
+  if (!serverKey) return;
+  seSettingServerPush(serverKey, value);
+}
+
+/* Every reader keeps an in-module raw-string cache; after the server adopts
+ * new values those caches must drop so the next read sees the fresh data. */
+function seSettingReReadAll() {
+  try { seFfCachedRoomsRaw = null; } catch (e0) {}
+  try { seFocusCachedIdsRaw = null; } catch (e1) {}
+  try { seFfApplyHeight(seFfEl); } catch (e2) {}
+  try { seFfLayout(); } catch (e2b) {}
+  try { if (typeof syncFocusFloat === "function") syncFocusFloat(); } catch (e3) {}
+  try { if (typeof seFocusNotifyChange === "function") seFocusNotifyChange(); } catch (e4) {}
+  try { if (typeof seMenuKickPass === "function") seMenuKickPass(); } catch (e5) {}
+  try { if (typeof rankSchedule === "function") rankSchedule(); } catch (e6) {}
+  try {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent(SE_FOCUS_FLOAT_EVENT, { detail: { synced: true } }));
+    }
+  } catch (e7) {}
+}
+
+/* Load after module evaluation, letting the loader finish registration first. */
+try {
+  if (typeof setTimeout === "function") setTimeout(function () { seSettingServerLoad(); }, 0);
+} catch (e7) {}
 /* Add section-wide hide/show actions through the host's setFlags API. Resolve
  * membership and actions from the menu's React fiber rather than duplicating
  * roster state. Missing roster/actions disables injection instead of guessing.
@@ -7671,6 +7940,181 @@ function disposePillLayer() {
  * four CJK characters before truncation. The 20px height and 1.35 line-height
  * preserve lowercase descenders.
  */
+/* Cap the section list inside the host context menu. The host renders one
+ * button per section as flat children of .bt-menu, so a workspace with many
+ * sections pushes the menu past the viewport and buries the actions below.
+ * Wrap only that contiguous run of section buttons in a scroll container and
+ * leave every other item where the host put it, so "Move to new section…"
+ * stays outside the scroller and keeps its place.
+ * The cap is user-configurable (4–10, default 6) from the plugin settings;
+ * the value lives in localStorage and the menu pass re-reads it on open. */
+var SE_MENU_SEC_CAP_KEY = "dsh-sidebar-enhance:menu-sec-cap";
+var SE_MENU_SEC_CAP_DEFAULT = 6;
+var SE_MENU_SEC_CAP_MIN = 4;
+var SE_MENU_SEC_CAP_MAX = 10;
+/* Host geometry: .bt-menu gap 2px, every menu button 30px tall. */
+var SE_MENU_SEC_ITEM_H = 30;
+var SE_MENU_SEC_GAP = 2;
+var SE_MENU_SEC_LIST_ATTR = "data-se-menu-sec-list";
+
+function seMenuSecCapClamp(value) {
+  var n = Math.round(Number(value));
+  if (!isFinite(n)) return SE_MENU_SEC_CAP_DEFAULT;
+  if (n < SE_MENU_SEC_CAP_MIN) return SE_MENU_SEC_CAP_MIN;
+  if (n > SE_MENU_SEC_CAP_MAX) return SE_MENU_SEC_CAP_MAX;
+  return n;
+}
+
+function seMenuSecCapRead() {
+  try {
+    var raw = window.localStorage.getItem(SE_MENU_SEC_CAP_KEY);
+    if (raw === null || raw === "") return SE_MENU_SEC_CAP_DEFAULT;
+    return seMenuSecCapClamp(raw);
+  } catch (e) {
+    return SE_MENU_SEC_CAP_DEFAULT;
+  }
+}
+
+function seMenuSecCapWrite(value) {
+  var n = seMenuSecCapClamp(value);
+  try {
+    window.localStorage.setItem(SE_MENU_SEC_CAP_KEY, String(n));
+  } catch (e) {
+    // A blocked localStorage keeps the in-memory default for this session.
+  }
+  try {
+    seMenuKickPass();
+  } catch (e2) {}
+  seSettingPush(SE_MENU_SEC_CAP_KEY, n);
+  return n;
+}
+
+function seMenuSecCapLabelOf(el) {
+  try {
+    var span = el.querySelector ? el.querySelector(".bt-menu-label") : null;
+    var txt = span ? span.textContent : el.textContent;
+    return String(txt == null ? "" : txt).trim();
+  } catch (e) {
+    return "";
+  }
+}
+
+/* Mark the scroller when its last row is already visible. */
+function seMenuSecCapPaintEnd() {
+  try {
+    var box = this;
+    var end = box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
+    if (end) box.setAttribute("data-se-sec-end", "");
+    else box.removeAttribute("data-se-sec-end");
+  } catch (e) {}
+}
+
+/* Detach the scroller without moving the host buttons out of order. */
+function seMenuSecCapUnwrap(menu) {
+  var box = menu.querySelector("[" + SE_MENU_SEC_LIST_ATTR + "]");
+  if (!box) return 2;
+  try {
+    while (box.firstChild) menu.insertBefore(box.firstChild, box);
+    box.remove();
+  } catch (e) {}
+  return 1;
+}
+
+/* Return 1 when the menu geometry changed, otherwise 2. Menus without a
+ * section list, or menus whose fiber exposes no roster, are left untouched. */
+function seMenuCapSecMove(menu) {
+  try {
+    if (!menu || !menu.isConnected) return 2;
+    var truth = typeof seMenuSecTruth === "function" ? seMenuSecTruth(menu) : null;
+    var roster = truth && truth.roster;
+    var sections = roster && roster.sections;
+    if (!sections || !sections.length) return seMenuSecCapUnwrap(menu);
+    var names = {};
+    var si;
+    for (si = 0; si < sections.length; si++) {
+      var nm = sections[si] && sections[si].name;
+      if (nm) names[String(nm).trim()] = 1;
+    }
+    /* Flatten the scroller's own children in place, so a menu that is already
+     * capped keeps detecting the same run instead of flapping on every pass. */
+    var kids = [];
+    var i;
+    var existing = menu.querySelector("[" + SE_MENU_SEC_LIST_ATTR + "]");
+    for (i = 0; i < menu.children.length; i++) {
+      var kid = menu.children[i];
+      if (existing && kid === existing) {
+        var bi;
+        for (bi = 0; bi < existing.children.length; bi++) kids.push(existing.children[bi]);
+      } else {
+        kids.push(kid);
+      }
+    }
+    /* The section group is one contiguous run of buttons; stop at the first
+     * neighbour that is not a section, which is where the host puts the
+     * "Remove from section" and "Move to new section…" actions. */
+    var start = -1;
+    var end = -1;
+    for (i = 0; i < kids.length; i++) {
+      var el = kids[i];
+      var isSec = el.tagName === "BUTTON" && names[seMenuSecCapLabelOf(el)] === 1;
+      if (isSec) {
+        if (start < 0) start = i;
+        end = i;
+      } else if (start >= 0) {
+        break;
+      }
+    }
+    var run = start < 0 ? [] : kids.slice(start, end + 1);
+    var cap = seMenuSecCapRead();
+    if (run.length <= cap) return seMenuSecCapUnwrap(menu);
+    var box = existing;
+    var changed = false;
+    if (!box) {
+      box = document.createElement("div");
+      box.setAttribute(SE_MENU_SEC_LIST_ATTR, "");
+      menu.insertBefore(box, run[0]);
+      changed = true;
+    }
+    /* Re-parent in document order so a host re-render that appended a fresh
+     * section button outside the scroller still ends up in the right slot. */
+    for (i = 0; i < run.length; i++) {
+      if (run[i].parentNode !== box) {
+        box.appendChild(run[i]);
+        changed = true;
+      }
+    }
+    /* Measure instead of trusting the desktop constant: touch hosts and
+     * themes change the row height, and the cap counts rows, not pixels. */
+    var itemH = SE_MENU_SEC_ITEM_H;
+    var gap = SE_MENU_SEC_GAP;
+    try {
+      var q = run[0].getBoundingClientRect();
+      if (q && q.height > 0) itemH = q.height;
+    } catch (e3) {}
+    try {
+      var cs = window.getComputedStyle(box);
+      var g = parseFloat(cs.rowGap || cs.gap);
+      if (isFinite(g)) gap = g;
+    } catch (e4) {}
+    var maxH = Math.round(cap * itemH + (cap - 1) * gap);
+    var want = String(maxH) + "px";
+    if (box.style.maxHeight !== want) {
+      box.style.maxHeight = want;
+      changed = true;
+    }
+    /* Overlay scrollbars stay hidden until the user scrolls, so mark whether
+     * the list is at its end and let CSS fade the cut edge only while more
+     * rows remain below. */
+    if (!box.__seCapScrollBound) {
+      box.__seCapScrollBound = true;
+      box.addEventListener("scroll", seMenuSecCapPaintEnd, { passive: true });
+    }
+    seMenuSecCapPaintEnd.call(box);
+    return changed ? 1 : 2;
+  } catch (e) {
+    return 2;
+  }
+}
 const BASE_CSS = [
   ".bt-leftcol [" + OVERLAY_ATTR + "]{position:absolute;inset:0;overflow:visible;pointer-events:none;z-index:0;--tp-ecg:#598c74;--tp-divider:#000}",
   /* Inherit the host's light/dark custom properties rather than maintaining a
@@ -7823,6 +8267,20 @@ const BASE_CSS = [
   ".bt-side:not(.bt-rail) .bt-sec-dot[data-se-hex]{" +
     "display:inline-block;width:6px;height:6px;min-width:6px;border-radius:50%;" +
     "margin:0 6px 0 0;flex:none;vertical-align:middle}",
+  /* The host section list scrolls inside the menu instead of stretching it.
+   * Height comes from the user's cap; the wrapper never holds non-section
+   * actions, so "Move to new section…" stays outside the scroller. */
+  ".bt-menu>[" + SE_MENU_SEC_LIST_ATTR + "]{" +
+    "display:flex;flex-direction:column;gap:" + SE_MENU_SEC_GAP + "px;" +
+    "overflow-y:auto;overscroll-behavior:contain;min-height:0}",
+  /* Fade the cut edge while rows remain below; the scroll handler clears it
+   * at the end so the last row is never washed out. */
+  ".bt-menu>[" + SE_MENU_SEC_LIST_ATTR + "]:not([data-se-sec-end]){" +
+    "-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 8px),transparent 100%);" +
+    "mask-image:linear-gradient(to bottom,#000 calc(100% - 8px),transparent 100%)}",
+  ".bt-menu>[" + SE_MENU_SEC_LIST_ATTR + "]::-webkit-scrollbar{width:6px}",
+  ".bt-menu>[" + SE_MENU_SEC_LIST_ATTR + "]::-webkit-scrollbar-thumb{" +
+    "background:var(--bt-line-2,currentColor);border-radius:3px;opacity:.5}",
   /* Real group titles start after a chevron and gap. Margin, rather than
    * padding, aligns the synthetic head's title box to the same boundary. */
   ".bt-sec-head-wrap[" + SE_UNG_HEAD_ATTR + "] .bt-sec-title{margin-left:20px}",
@@ -8425,6 +8883,7 @@ function rankWriteEnabled(on) {
   } catch {
     // storage unavailable: the in-memory state still drives this session
   }
+  seSettingPush(RANK_ENABLED_KEY, !!on);
 }
 
 /** Ranking is rail-only; the expanded sidebar retains native host order. */
@@ -8791,7 +9250,9 @@ var SE_SETTINGS_ZH = {
   ffYLabel: "Y \u5750\u6807",
   ffYHint: "浮层在屏幕上的上下位置，10%~90%。",
   ffMaxLabel: "\u6700\u5927\u9ad8\u5ea6",
-  ffMaxHint: "浮层最高到多高，10%~90%；群少时自动变矮。"
+  ffMaxHint: "浮层最高到多高，10%~90%；群少时自动变矮。",
+  menuCapLabel: "\u5206\u7ec4\u83dc\u5355\u4e0a\u9650",
+  menuCapHint: "右键菜单里分组最多显示几行，超出滚动。"
 };
 var SE_SETTINGS_EN = {
   section: "Sidebar Enhance",
@@ -8810,7 +9271,9 @@ var SE_SETTINGS_EN = {
   ffYLabel: "Y position",
   ffYHint: "Where the float sits vertically, 10%\u201390%.",
   ffMaxLabel: "Max height",
-  ffMaxHint: "Tallest the float may get, 10%\u201390%; it shrinks when there are few groups."
+  ffMaxHint: "Tallest the float may get, 10%\u201390%; it shrinks when there are few groups.",
+  menuCapLabel: "Section rows in menus",
+  menuCapHint: "How many sections a context menu lists before it scrolls."
 };
 
 /** Same language source as copy(): dsh-client-locale points <html lang> at the
@@ -9026,6 +9489,10 @@ function SidebarEnhanceSection(props) {
   const hiddenCount = hidState[0];
   const setHiddenCount = hidState[1];
 
+  const capState = React.useState(seMenuSecCapRead);
+  const menuCap = capState[0];
+  const setMenuCap = capState[1];
+
   React.useEffect(function () {
     const syncFocusCard = function () {
       setSuppressUnread(seFocusReadSuppressUnread());
@@ -9090,6 +9557,41 @@ function SidebarEnhanceSection(props) {
       { style: seSettingsRowStyle },
       React.createElement("span", { style: { fontSize: 13 } }, c.supLabel),
       SeSettingsSwitch(React, suppressUnread, toggleSuppress, c.supLabel, null)
+    ),
+    React.createElement(
+      "div",
+      { style: seSettingsRowStyle },
+      React.createElement(
+        "div",
+        { style: { paddingRight: 8, minWidth: 0, flex: "1 1 auto" } },
+        React.createElement("div", { style: { fontSize: 13 } }, c.menuCapLabel),
+        React.createElement("div", { style: seSettingsMutedStyle }, c.menuCapHint)
+      ),
+      React.createElement(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: 8, flexShrink: 0 } },
+        React.createElement("input", {
+          type: "range",
+          min: SE_MENU_SEC_CAP_MIN,
+          max: SE_MENU_SEC_CAP_MAX,
+          step: 1,
+          value: menuCap,
+          "aria-label": c.menuCapLabel,
+          "data-se-menu-cap-range": "1",
+          onChange: function (e) {
+            setMenuCap(seMenuSecCapWrite(e && e.target ? e.target.value : menuCap));
+          },
+          style: { width: 108, cursor: "pointer" }
+        }),
+        React.createElement(
+          "span",
+          {
+            "data-se-menu-cap-value": "1",
+            style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b93a1)", minWidth: 16 }
+          },
+          String(menuCap)
+        )
+      )
     ),
     hiddenCount > 0 ? React.createElement(
       "div",

@@ -17,7 +17,9 @@ var SE_SETTINGS_ZH = {
   ffYLabel: "Y \u5750\u6807",
   ffYHint: "浮层在屏幕上的上下位置，10%~90%。",
   ffMaxLabel: "\u6700\u5927\u9ad8\u5ea6",
-  ffMaxHint: "浮层最高到多高，10%~90%；群少时自动变矮。"
+  ffMaxHint: "浮层最高到多高，10%~90%；群少时自动变矮。",
+  menuCapLabel: "\u5206\u7ec4\u83dc\u5355\u4e0a\u9650",
+  menuCapHint: "右键菜单里分组最多显示几行，超出滚动。"
 };
 var SE_SETTINGS_EN = {
   section: "Sidebar Enhance",
@@ -36,7 +38,9 @@ var SE_SETTINGS_EN = {
   ffYLabel: "Y position",
   ffYHint: "Where the float sits vertically, 10%\u201390%.",
   ffMaxLabel: "Max height",
-  ffMaxHint: "Tallest the float may get, 10%\u201390%; it shrinks when there are few groups."
+  ffMaxHint: "Tallest the float may get, 10%\u201390%; it shrinks when there are few groups.",
+  menuCapLabel: "Section rows in menus",
+  menuCapHint: "How many sections a context menu lists before it scrolls."
 };
 
 /** Same language source as copy(): dsh-client-locale points <html lang> at the
@@ -252,6 +256,10 @@ function SidebarEnhanceSection(props) {
   const hiddenCount = hidState[0];
   const setHiddenCount = hidState[1];
 
+  const capState = React.useState(seMenuSecCapRead);
+  const menuCap = capState[0];
+  const setMenuCap = capState[1];
+
   React.useEffect(function () {
     const syncFocusCard = function () {
       setSuppressUnread(seFocusReadSuppressUnread());
@@ -316,6 +324,41 @@ function SidebarEnhanceSection(props) {
       { style: seSettingsRowStyle },
       React.createElement("span", { style: { fontSize: 13 } }, c.supLabel),
       SeSettingsSwitch(React, suppressUnread, toggleSuppress, c.supLabel, null)
+    ),
+    React.createElement(
+      "div",
+      { style: seSettingsRowStyle },
+      React.createElement(
+        "div",
+        { style: { paddingRight: 8, minWidth: 0, flex: "1 1 auto" } },
+        React.createElement("div", { style: { fontSize: 13 } }, c.menuCapLabel),
+        React.createElement("div", { style: seSettingsMutedStyle }, c.menuCapHint)
+      ),
+      React.createElement(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: 8, flexShrink: 0 } },
+        React.createElement("input", {
+          type: "range",
+          min: SE_MENU_SEC_CAP_MIN,
+          max: SE_MENU_SEC_CAP_MAX,
+          step: 1,
+          value: menuCap,
+          "aria-label": c.menuCapLabel,
+          "data-se-menu-cap-range": "1",
+          onChange: function (e) {
+            setMenuCap(seMenuSecCapWrite(e && e.target ? e.target.value : menuCap));
+          },
+          style: { width: 108, cursor: "pointer" }
+        }),
+        React.createElement(
+          "span",
+          {
+            "data-se-menu-cap-value": "1",
+            style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b93a1)", minWidth: 16 }
+          },
+          String(menuCap)
+        )
+      )
     ),
     hiddenCount > 0 ? React.createElement(
       "div",

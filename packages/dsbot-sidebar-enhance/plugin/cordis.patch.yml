@@ -15,3 +15,4 @@
       name: dsbot-sidebar-enhance
       config:
         dataPath: !!js "ctx.get('profileContext').home + '/data/dsbot-sidebar-enhance/section-colors.json'"
+        settingsPath: !!js "ctx.get('profileContext').home + '/data/dsbot-sidebar-enhance/settings.json'"
