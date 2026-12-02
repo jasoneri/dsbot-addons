@@ -20,8 +20,6 @@
       setBtnExpanded(true);
       placePanel();
       render();
-      const input = panel.querySelector(".tdl-new-input");
-      if (input) setTimeout(() => input.focus(), 0);
     }
     function closePanel(restoreFocus) {
       if (!open) return;
