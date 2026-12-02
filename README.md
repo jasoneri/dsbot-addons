@@ -2,38 +2,27 @@
 
 # dsbot-addons
 
-User-layer plugins for ds-bot on DSH Web: clearer sidebars, connected group rooms, and session-scoped todos.
-
 <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.0-blue?style=flat-square" alt="Version 0.1.0"></a>
 <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="Apache-2.0 license"></a>
-<a href="./package.json"><img src="https://img.shields.io/badge/Node.js-%E2%89%A522-339933?style=flat-square" alt="Node.js 22 or newer"></a>
 
 [Plugins](#plugins) · [Quick start](#quick-start) · [Contributing](./CONTRIBUTING.md) · English · [中文](./README.zh-CN.md)
 
 </div>
 
-Three independently installable plugins extend ds-bot through DSH's user layer, without editing the ds-bot installation.
-
-- **Zero host intrusion.** Each plugin uses its own host modules, browser client, and profile patch; ds-bot remains untouched.
-- **Self-contained delivery.** Every `plugin/` directory contains its ready-to-install ESM host, browser bundle, manifest, and profile patch.
-- **Isolated data.** Plugin data stays in its documented profile-owned location. Development and tests use temporary storage, never a personal profile.
+Based on [DS-Bot](https://github.com/Fei-Craft/DS-Bot)  
 
 ## Plugins
 
 ### dsbot-sidebar-enhance
 
-<p align="center">
-  <img src="./docs/images/sidebar-enhance/se-group-pill-spring.gif" alt="Session pill folds and unfolds beside the collapsed sidebar" width="640">
-</p>
-
-Keep collapsed sessions recognizable with name and group pills, aggregate unread/answer/approval badges, smart ranking, and a 12-color palette synchronized across browser clients.
+https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d547ae
 
 [Features and installation](./packages/dsbot-sidebar-enhance/README.md)
 
 ### dsbot-group-tree
 
 <p align="center">
-  <img src="./docs/images/group-tree/group-tree-lineage.gif" alt="Indented fine-line lineage tree with native group navigation" width="640" loading="lazy">
+  <img src="https://img-cgs.101114105.xyz/file/_else/dsbot-addons/1796231305034_group-tree.webp" alt="Indented fine-line lineage tree with native group navigation"  height="230">
 </p>
 
 Fork a group into a child room, inspect its ancestry, and merge each layer back through a review-first flow. SQLite owns the lineage; native host components own the interface.
@@ -42,8 +31,9 @@ Fork a group into a child room, inspect its ancestry, and merge each layer back 
 
 ### dsbot-todolist
 
-<p align="center">
-  <img src="./docs/images/todolist/todolist-flyout.gif" alt="Session-scoped todo flyout beside the top bar" width="640" loading="lazy">
+<p align="left">
+  <img src="https://img-cgs.101114105.xyz/file/_else/dsbot-addons/1796231100986_todolist-summary-btn.png" alt="Session-scoped todo flyout beside the top bar" loading="lazy" height="230"> 
+  <img src="https://img-cgs.101114105.xyz/file/_else/dsbot-addons/1796231225545_todolist.webp" alt="Session-scoped todo flyout beside the top bar"  height="230" loading="lazy">
 </p>
 
 Capture and complete todos in a session-isolated flyout, undo deletions, silently distill group-chat breakpoint snapshots, and resume work with one click.
@@ -55,6 +45,14 @@ Capture and complete todos in a session-isolated flyout, undo deletions, silentl
 1. Install and open ds-bot with its DSH Web profile.
 2. Choose a plugin above and follow its standalone installation guide. Each uses `dsh plugin --profile web add file:./<package>/plugin` from its package's parent directory.
 3. Reload the web interface and use the plugin's documented entry point.
+
+### Install with an AI agent
+
+Copy this prompt to your coding agent (Claude Code, Codex, Antigravity, or a DSH bot):
+
+```text
+Clone this repository locally (or use the current checkout), confirm Node.js >= 22 and the `dsh` CLI are available, and read the plugin READMEs under `packages/` (`dsbot-sidebar-enhance`, `dsbot-group-tree`, `dsbot-todolist`). Ask which plugins to install if not specified, then `cd packages` and install each chosen plugin into the `web` profile with `dsh plugin --profile web add file:./<package>/plugin` without modifying ds-bot itself. Confirm the plugins are registered in the web profile and tell me how to reload DSH Web.
+```
 
 ## Development and verification
 

@@ -1,0 +1,49 @@
+#!/bin/sh
+# Validate SemVer release tags and English Conventional Commits before push.
+set -eu
+
+hook_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+commit_msg_hook="$hook_dir/commit-msg"
+zero_oid_re='^0+$'
+semver_tag_re='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+
+check_tag_name() {
+  tag_name=$1
+  if ! printf '%s\n' "$tag_name" | LC_ALL=C grep -Eq "$semver_tag_re"; then
+    printf 'pre-push: tag "%s" must use SemVer release format vX.Y.Z (e.g. v0.1.0)\n' "$tag_name" >&2
+    printf '%s\n' '  Do not create or push iteration, stage, or task checkpoint tags.' >&2
+    exit 1
+  fi
+}
+
+while IFS=' ' read -r local_ref local_oid remote_ref remote_oid; do
+  [ -n "${local_ref:-}" ] || continue
+  if printf '%s\n' "$local_oid" | LC_ALL=C grep -Eq "$zero_oid_re"; then
+    continue
+  fi
+
+  case "$local_ref" in
+    refs/tags/*) check_tag_name "${local_ref#refs/tags/}" ;;
+  esac
+  case "$remote_ref" in
+    refs/tags/*) check_tag_name "${remote_ref#refs/tags/}" ;;
+  esac
+
+  if git rev-parse --git-dir >/dev/null 2>&1 && git cat-file -e "${local_oid}^{commit}" 2>/dev/null; then
+    if printf '%s\n' "$remote_oid" | LC_ALL=C grep -Eq "$zero_oid_re" || ! git cat-file -e "${remote_oid}^{commit}" 2>/dev/null; then
+      range=$local_oid
+    else
+      range="${remote_oid}..${local_oid}"
+    fi
+    tmp=$(mktemp)
+    for sha in $(git rev-list --no-merges "$range"); do
+      git log -1 --format=%B "$sha" > "$tmp"
+      if ! sh "$commit_msg_hook" "$tmp"; then
+        rm -f "$tmp"
+        printf 'pre-push: commit %s failed commit-msg validation\n' "$sha" >&2
+        exit 1
+      fi
+    done
+    rm -f "$tmp"
+  fi
+done

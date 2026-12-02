@@ -24,7 +24,6 @@ packages/
     plugin/                可安装清单、profile patch 与运行时文件
 scripts/build-client.mjs   共享零依赖浏览器构建器
 test/                      隔离的 node:test 测试集
-docs/images/               仓库内演示素材
 ```
 
 `plugin/lib/` 中的宿主模块直接维护。浏览器客户端不同：修改 `packages/<包名>/src/client/*.js`，不修改生成的 `plugin/lib/client.js` 或 `client.js.map`。分段按文件名字典序在同一个模块 factory 中执行；每段以 `// @segment: <name>` 开头，只能在顶层边界拆分。
@@ -57,20 +56,21 @@ src/client/*.js -> scripts/build-client.mjs -> plugin/lib/client.js + client.js.
 
 - `README.md` / `README.zh-CN.md` 与 `CONTRIBUTING.md` / `CONTRIBUTING.zh-CN.md` 必须对称维护。两种语言保持章节顺序、命令、链接与事实一致。
 - 包 README 是可独立阅读的插件市场文档，须写明准确的安装工作目录与命令。
-- 演示素材使用 `docs/images/<包名>/` 的仓库相对路径。不内嵌私有主机、外床占位图或含个人数据的截图。图片须有具体 alt 和显式宽度，除首张演示图外均 lazy load。
+- 演示素材托管在外部 HTTPS 地址并从 README 链接。WebM 等视频在 GitHub 上无法内嵌播放，须以可点击徽章链接呈现。不内嵌私有主机或含个人数据的截图。图片须有具体 alt 和显式宽度，除首张演示图外均 lazy load。
 - [CHANGELOG.md](./CHANGELOG.md) 记录用户可感知的结果，不记录内部任务名或实现流水账。
 
 ## 提交
 
-包级改动使用 `<type>(<scope>): <中文 subject>`，仓库级改动使用 `<type>: <中文 subject>`。
+包级改动使用 `<type>(<scope>): <英文 subject>`，仓库级改动使用 `<type>: <英文 subject>`。
 
 - type：`feat`、`fix`、`refactor`、`perf`、`docs`、`style`、`test`、`build`、`ci`、`chore`、`revert`。
 - scope 若存在，使用完整包名（`dsbot-sidebar-enhance`、`dsbot-group-tree`、`dsbot-todolist`）或 `scripts`。
-- subject 简洁、使用中文，最多 72 个 Unicode 码点；技术标识符可保留原拼写。
+- 标题与正文统一使用英文（祈使句，首行仅限可打印 ASCII 且不超过 72 字符，末尾不加句号，禁止中文或 CJK 字符）。
 - 引用其他提交时使用主题，不使用短 hash；提交信息不包含本地工作物料路径。
-- 可选本地 hook 放行 `Merge`、`Revert`、`fixup!` 与 `squash!` 信息。
+- Git tag 严格保留给 SemVer 正式发布（`vX.Y.Z`，附注 `chore(release): vX.Y.Z`），不创建迭代、阶段或检查点 tag。
+- 可选本地 hook 放行 `Merge`、`Revert`、`fixup!`、`squash!` 与 `amend!` 信息。
 
-零依赖 `.githooks/commit-msg` 校验首行。如需在本地启用仓库 hook，可将 Git 的 `core.hooksPath` 指向 `.githooks`；脚本本身不执行安装或配置修改。
+零依赖 `.githooks/commit-msg` 与 `.githooks/pre-push` 校验英文 Conventional Commits 与 SemVer 发布 tag。如需在本地启用 hook 与提交模板，可将 Git 的 `core.hooksPath` 指向 `.githooks`、将 `commit.template` 指向 `.githooks/commit-template`；脚本本身不执行安装或配置修改。
 
 ### 分发身份
 
@@ -92,4 +92,4 @@ git -c user.name=<分配的角色名> -c user.email=<分配的角色邮箱> comm
 - `npm test` 通过，且未访问个人 profile。
 - 两种语言及链接素材已同步更新。
 - 未引入秘密、个人绝对路径、私有端点或内部工作流水账。
-- 提交遵守分发身份与中文 Conventional Commit 规则。
+- 提交遵守分发身份与英文 Conventional Commit 规则。

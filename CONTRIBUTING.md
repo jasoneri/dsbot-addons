@@ -24,7 +24,6 @@ packages/
     plugin/                Installable manifest, profile patch, and runtime files
 scripts/build-client.mjs   Shared zero-dependency browser builder
 test/                      Isolated node:test suites
-docs/images/               Repository-local demonstration assets
 ```
 
 Host modules in `plugin/lib/` are maintained directly. Browser clients are different: edit `packages/<package>/src/client/*.js`, not the generated `plugin/lib/client.js` or `client.js.map`. Segments run in lexicographic filename order within one module factory; each begins with `// @segment: <name>` and must split only at a top-level boundary.
@@ -57,20 +56,21 @@ For installation instructions and package-specific behavior, use each package's 
 
 - Maintain `README.md` / `README.zh-CN.md` and `CONTRIBUTING.md` / `CONTRIBUTING.zh-CN.md` as symmetric pairs. Preserve section order, commands, links, and factual claims across languages.
 - Package READMEs are standalone marketplace documentation. Give an exact installation working directory and command.
-- Use repository-relative demo assets from `docs/images/<package>/`. Do not embed private hosts, externally hosted placeholders, or screenshots containing personal data. Images need meaningful alt text, explicit width, and lazy loading except for the first demonstration.
+- Host demo assets externally over HTTPS and link them from the READMEs. Video demos such as WebM cannot render inline on GitHub, so present them as clickable badges. Do not embed private hosts or screenshots containing personal data. Images need meaningful alt text, explicit width, and lazy loading except for the first demonstration.
 - Update [CHANGELOG.md](./CHANGELOG.md) with user-visible results, not internal task names or implementation chronology.
 
 ## Commits
 
-Use `<type>(<scope>): <中文 subject>` for a package change, or `<type>: <中文 subject>` for repository-wide work.
+Use `<type>(<scope>): <English subject>` for a package change, or `<type>: <English subject>` for repository-wide work.
 
 - Types: `feat`, `fix`, `refactor`, `perf`, `docs`, `style`, `test`, `build`, `ci`, `chore`, `revert`.
 - Scope, when present, is the full package name (`dsbot-sidebar-enhance`, `dsbot-group-tree`, or `dsbot-todolist`) or `scripts`.
-- Keep the subject concise, in Chinese, at most 72 Unicode code points. Technical identifiers may remain in their original spelling.
+- Write both subject and body in English (imperative mood, printable ASCII subject at most 72 characters, no trailing period, and zero Chinese/CJK text).
 - Refer to another commit by subject rather than a short hash. Do not include local working-material paths in commit messages.
-- `Merge`, `Revert`, `fixup!`, and `squash!` messages are accepted by the optional local hook.
+- Reserve Git tags strictly for SemVer releases (`vX.Y.Z`, annotated `chore(release): vX.Y.Z`); do not create iteration, stage, or checkpoint tags.
+- `Merge`, `Revert`, `fixup!`, `squash!`, and `amend!` messages are accepted by the optional local hook.
 
-The zero-dependency `.githooks/commit-msg` script validates the first line. If you choose to enable repository hooks locally, point Git's `core.hooksPath` at `.githooks`; the script itself performs no installation or configuration changes.
+The zero-dependency `.githooks/commit-msg` and `.githooks/pre-push` scripts validate English Conventional Commits and SemVer release tags. To enable hooks and the message template locally, point Git's `core.hooksPath` at `.githooks` and `commit.template` at `.githooks/commit-template`; the scripts themselves perform no installation or configuration changes.
 
 ### Assigned identities
 
@@ -92,4 +92,4 @@ Agent specifications, probes, verification evidence, and other working material 
 - `npm test` passes without accessing a personal profile.
 - Both language versions and any linked assets were updated together.
 - No secrets, personal absolute paths, private endpoints, or internal worklogs were introduced.
-- The commit follows the assigned identity and Chinese Conventional Commit rules.
+- The commit follows the assigned identity and English Conventional Commit rules.

@@ -2,38 +2,27 @@
 
 # dsbot-addons
 
-面向 DSH Web 的 ds-bot 用户层插件：更清晰的侧栏、有血缘的群聊，以及按会话隔离的待办。
-
 <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.0-blue?style=flat-square" alt="版本 0.1.0"></a>
 <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="Apache-2.0 许可证"></a>
-<a href="./package.json"><img src="https://img.shields.io/badge/Node.js-%E2%89%A522-339933?style=flat-square" alt="Node.js 22 或更高版本"></a>
 
 [插件](#插件) · [快速开始](#快速开始) · [贡献指南](./CONTRIBUTING.zh-CN.md) · [English](./README.md) · 中文
 
 </div>
 
-三个可独立安装的插件通过 DSH 用户层扩展 ds-bot，不编辑 ds-bot 安装目录。
-
-- **宿主零侵入。** 每个插件使用自己的宿主模块、浏览器客户端和 profile patch，不改动 ds-bot。
-- **自包含交付。** 每个 `plugin/` 目录均含可直接安装的 ESM 宿主、浏览器产物、清单与 profile patch。
-- **数据隔离。** 插件数据只落在文档注明的 profile 自有位置；开发和测试使用临时存储，不接触个人 profile。
+基于 [DS-Bot](https://github.com/Fei-Craft/DS-Bot)  
 
 ## 插件
 
 ### dsbot-sidebar-enhance
 
-<p align="center">
-  <img src="./docs/images/sidebar-enhance/se-group-pill-spring.gif" alt="折叠侧栏旁的会话胶囊随点击折叠与展开" width="640">
-</p>
-
-用会话名与分组胶囊保留折叠态辨识度，汇聚未读、等你回答、等你批准状态，提供智能排序，以及跨浏览器客户端同步的 12 色分组色板。
+https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d547ae
 
 [功能与安装](./packages/dsbot-sidebar-enhance/README.zh-CN.md)
 
 ### dsbot-group-tree
 
 <p align="center">
-  <img src="./docs/images/group-tree/group-tree-lineage.gif" alt="细线缩进血缘树与原生群聊导航" width="640" loading="lazy">
+  <img src="https://img-cgs.101114105.xyz/file/_else/dsbot-addons/1796231305034_group-tree.webp" alt="细线缩进血缘树与原生群聊导航"  height="230">
 </p>
 
 把群聊切出子群、查看完整祖先链，再通过先预览的流程逐层汇回。SQLite 保存唯一血缘真值，界面沿用宿主原生组件。
@@ -42,8 +31,9 @@
 
 ### dsbot-todolist
 
-<p align="center">
-  <img src="./docs/images/todolist/todolist-flyout.gif" alt="顶栏旁按会话隔离的待办飞出面板" width="640" loading="lazy">
+<p align="left">
+  <img src="https://img-cgs.101114105.xyz/file/_else/dsbot-addons/1796231100986_todolist-summary-btn.png" alt="顶栏旁按会话隔离的待办飞出面板" loading="lazy" height="230"> 
+  <img src="https://img-cgs.101114105.xyz/file/_else/dsbot-addons/1796231225545_todolist.webp" alt="顶栏旁按会话隔离的待办飞出面板"  height="230" loading="lazy">
 </p>
 
 按会话隔离的飞出面板记录、完成待办并撤销删除，还能静默提炼群聊断点快照、一键恢复推进。
@@ -55,6 +45,14 @@
 1. 安装并打开带 DSH Web profile 的 ds-bot。
 2. 在上方选择插件，按可独立阅读的安装指南操作。每条命令均要求进入对应包的父目录，再执行 `dsh plugin --profile web add file:./<包名>/plugin`。
 3. 重载 Web 界面，从插件文档注明的入口开始使用。
+
+### 交给 AI Agent 自动安装
+
+直接把下面这段提示词发给你的 AI 编程代理（Claude Code、Codex、Antigravity 或 DSH Bot）：
+
+```text
+请克隆本仓库到本地（或直接使用当前工作目录），先确认本机已安装 Node.js >= 22 与 `dsh` 命令，再阅读 `packages/` 下各插件的 README（`dsbot-sidebar-enhance`、`dsbot-group-tree`、`dsbot-todolist`）。若未指定要装哪些插件请先询问我；随后进入 `packages/` 目录，按所选插件执行 `dsh plugin --profile web add file:./<包名>/plugin` 安装到 `web` profile，严禁修改 ds-bot 宿主源码。安装后核验 profile 配置已登记这些插件，并告诉我如何重载 DSH Web 生效。
+```
 
 ## 开发与验证
 

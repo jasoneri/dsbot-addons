@@ -11,7 +11,7 @@
 [Install](#install) · [Features](#features) · [FAQ](#faq) · [dsbot-addons](../../README.md) · English · [中文](./README.zh-CN.md)
 
 <p align="center">
-  <img src="../../docs/images/group-tree/group-tree-fork-popup.png" alt="Native group menu opens a fork dialog with a goal for the child room" width="640">
+  <img src="https://img-cgs.101114105.xyz/file/_else/dsbot-addons/1796231305034_group-tree.webp" alt="Fork a ds-bot group into a child room and browse the fine-line lineage tree" height="230">
 </p>
 
 ## Install
@@ -30,7 +30,7 @@ Reload DSH Web and confirm the `dsbot-group-tree` entry in the web profile. The 
 
 | Feature | Behavior | Trigger / boundary |
 | --- | --- | --- |
-| **Native menu action** | Adds Fork sub-group chat immediately before the native Delete action. | Only compatible group menus are extended; existing actions remain. |
+| **Native menu action** | Adds Fork sub-group immediately before the native Delete action; when a parent exists the same row shows paired half-width "Fork" and "Merge" buttons, otherwise it stays a single Fork row. | Only compatible group menus are extended; existing actions remain. |
 | **Goal dialog** | Collects the child room's purpose and submits the parent id and goal. | Empty or invalid requests are rejected before room creation. |
 | **Transactional workflow** | Reads the parent, creates the child through ds-bot, records the edge, writes a human-readable notice, copies selected memory, and drafts the goal. | A later failure rolls back the created room, edge, and owned files. |
 | **Automatic navigation** | Opens the new room and settles the native narrow-screen drawer. | Runs after a successful fork. |
@@ -44,22 +44,14 @@ Reload DSH Web and confirm the `dsbot-group-tree` entry in the web profile. The 
 | **Fine-line tree** | Renders a compact indented hierarchy with thin guide lines and ordinary native text rows. | Uses native UI classes and host theme tokens without parallel custom controls. |
 | **Settings and panel views** | Shows children in native settings cards and an ancestry panel with room deep links. | Childless groups do not receive an empty lineage card. |
 
-<p align="center">
-  <img src="../../docs/images/group-tree/group-tree-lineage.gif" alt="Fine-line indented ancestry rows navigate through native group views" width="640" loading="lazy">
-</p>
-
 ### Merge
 
 | Feature | Behavior | Trigger / boundary |
 | --- | --- | --- |
-| **Parent-aware action** | Shows Merge sub-group back only when SQLite reports a parent. | Root rooms do not receive the action. |
+| **Parent-aware action** | Shows the paired "Merge" half only when SQLite reports a parent, beside the Fork half in the same row. | Root rooms do not receive the action; a lineage query failure keeps the single Fork row. |
 | **Layered preview** | Walks from leaf to root, prechecks each direct-parent merge, and reports progress per layer. | Preview is the default and writes nothing. |
 | **Review before writing** | Add, supersede, and discard decisions are explicit; conflicting changes require a complete signature and configured environment gate. | Missing approvals or a failing gate stop the merge before parent memory changes. |
 | **Protected inherited entries** | Entries inherited during fork are not automatically restored by a merge. | Applying a merge is limited to the child's direct parent. |
-
-<p align="center">
-  <img src="../../docs/images/group-tree/group-tree-merge.gif" alt="Layer-by-layer merge preview and review of child room memory" width="640" loading="lazy">
-</p>
 
 ## Data and API boundary
 

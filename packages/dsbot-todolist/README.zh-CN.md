@@ -11,7 +11,11 @@
 [安装](#安装) · [功能](#功能) · [常见问题](#常见问题) · [dsbot-addons](../../README.zh-CN.md) · [English](./README.md) · 中文
 
 <p align="center">
-  <img src="../../docs/images/todolist/todolist-flyout.gif" alt="顶栏清单按钮打开当前会话的待办飞出面板" width="640">
+  <img src="https://img-cgs.101114105.xyz/file/_else/dsbot-addons/1796231100986_todolist-summary-btn.png" alt="顶栏清单按钮打开当前会话的待办摘要" height="230">
+</p>
+
+<p align="center">
+  <img src="https://img-cgs.101114105.xyz/file/_else/dsbot-addons/1796231225545_todolist.webp" alt="待办飞出面板新增、完成并恢复会话条目" height="230" loading="lazy">
 </p>
 
 ## 安装
@@ -46,10 +50,6 @@ dsh plugin --profile web add file:./dsbot-todolist/plugin
 | **记入待办** | 在输入框菜单加入「记入待办」，在宿主侧经 `ctx.llm` 静默调用群管理员模型。 | 绝不向活群聊发消息；每次点击最多产出 1 条待办。 |
 | **分态优先级** | 优先捕获纯文字待拍板与中途断点（`done: false`），已完整交付闭环则记为 `done: true`。 | 确定性核验原文证据片段，失败时最多定向修复 1 次。 |
 | **一键恢复推进** | 在每条未完成待办左侧提供恢复按钮与 1 行轻确认栏（`Shift+Click` 直接发送）。 | 经 `/api/bot` `send` 以队列模式向 `@管理员` 投递结构化交接包，不触碰 `room.goal`。 |
-
-<p align="center">
-  <img src="../../docs/images/todolist/todolist-composer-undo.gif" alt="输入框回车新增待办，误删后原地撤销" width="640" loading="lazy">
-</p>
 
 ## 数据与写入契约
 

@@ -11,7 +11,11 @@
 [Install](#install) · [Features](#features) · [FAQ](#faq) · [dsbot-addons](../../README.md) · English · [中文](./README.zh-CN.md)
 
 <p align="center">
-  <img src="../../docs/images/todolist/todolist-flyout.gif" alt="Top-bar checklist button opens the current session's todo flyout" width="640">
+  <img src="https://img-cgs.101114105.xyz/file/_else/dsbot-addons/1796231100986_todolist-summary-btn.png" alt="Top-bar checklist button opens the current session's todo summary" height="230">
+</p>
+
+<p align="center">
+  <img src="https://img-cgs.101114105.xyz/file/_else/dsbot-addons/1796231225545_todolist.webp" alt="Todo flyout adds, completes, and resumes session items" height="230" loading="lazy">
 </p>
 
 ## Install
@@ -46,10 +50,6 @@ Reload DSH Web and confirm `dsbot-todolist` in the web profile. All scopes and c
 | **Capture to To-do** | Adds `Capture to To-do` to the composer menu and silently calls the room admin's model via `ctx.llm` on the host. | Never posts into the live group chat; produces at most 1 item per click. |
 | **State-aware priority** | Prioritizes plain-text pending decisions and mid-work breakpoints (`done: false`) over completed deliverables (`done: true`). | Validates grounded evidence quotes with at most 1 bounded repair pass. |
 | **One-click resume** | Adds a left-side resume button on each undone item with a 1-line confirmation bar (`Shift+Click` for direct send). | Queues a typed handoff packet to `@admin` via `/api/bot` `send` without touching `room.goal`. |
-
-<p align="center">
-  <img src="../../docs/images/todolist/todolist-composer-undo.gif" alt="Composer adds a todo with Enter and an accidental deletion is undone in place" width="640" loading="lazy">
-</p>
 
 ## Data and write contract
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Validate the first line of a Conventional Commit message using UTF-8 code points.
+# Validate Conventional Commit format and English-only commit messages.
 set -eu
 
 if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
@@ -7,39 +7,86 @@ if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
   exit 2
 fi
 
-subject=$(LC_ALL=C sed -n '1p' "$1")
+msg_lines=$(LC_ALL=C awk '
+  /^# -+ >8 -+/ { exit }
+  /^#/ { next }
+  { sub(/\r$/, ""); print }
+' "$1")
+
+subject=$(printf '%s\n' "$msg_lines" | LC_ALL=C awk 'NF { print; exit }')
+if [ -z "$subject" ]; then
+  printf '%s\n' 'commit-msg: empty commit subject' >&2
+  exit 1
+fi
+
 case $subject in
-  'Merge '*|'Revert '*|'fixup! '*|'squash! '*) exit 0 ;;
+  'Merge '*|'Revert '*|'fixup! '*|'squash! '*|'amend! '*) exit 0 ;;
 esac
 
 case $subject in
   feat:*|fix:*|refactor:*|perf:*|docs:*|style:*|test:*|build:*|ci:*|chore:*|revert:*|\
   feat\(*|fix\(*|refactor\(*|perf\(*|docs\(*|style\(*|test\(*|build\(*|ci\(*|chore\(*|revert\(*) ;;
   *)
-    printf '%s\n' 'commit-msg: use <type>(<scope>): <subject>' >&2
+    printf '%s\n' 'commit-msg: use <type>(<scope>): <English subject>' >&2
     printf '%s\n' '  types: feat, fix, refactor, perf, docs, style, test, build, ci, chore, revert' >&2
+    printf '%s\n' '  example: feat(dsbot-sidebar-enhance): add vertical drag handle' >&2
     exit 1
     ;;
 esac
 
-if ! printf '%s\n' "$subject" | LC_ALL=C grep -Eq '^(feat|fix|refactor|perf|docs|style|test|build|ci|chore|revert)(\([a-z0-9-]+\))?: .+'; then
-  printf '%s\n' 'commit-msg: scope must be lowercase [a-z0-9-]+ and subject must be non-empty' >&2
+if ! printf '%s\n' "$subject" | LC_ALL=C grep -Eq '^(feat|fix|refactor|perf|docs|style|test|build|ci|chore|revert)(\([a-z0-9-]+\))?: [^ ].*'; then
+  printf '%s\n' 'commit-msg: scope must be lowercase [a-z0-9-]+ and subject must start right after ": "' >&2
+  printf '%s\n' '  example: fix(dsbot-todolist): preserve cursor after inline edit' >&2
   exit 1
 fi
 
-if ! printf '%s\n' "$subject" | grep -Eq '[一-鿿]'; then
-  printf '%s\n' 'commit-msg: subject must contain Chinese text; technical identifiers may remain ASCII' >&2
+if printf '%s\n' "$subject" | LC_ALL=C grep -q '[^ -~]'; then
+  printf '%s\n' 'commit-msg: subject must be English (printable ASCII only; no Chinese/CJK or non-ASCII text)' >&2
+  printf '%s\n' '  example: feat(dsbot-sidebar-enhance): add vertical drag handle' >&2
   exit 1
 fi
 
-length=$(printf '%s' "$subject" | wc -m | tr -d '[:space:]')
-case $length in
-  ''|*[!0-9]*)
-    printf '%s\n' 'commit-msg: subject is not valid text in the current UTF-8 locale' >&2
+desc=${subject#*: }
+if ! printf '%s\n' "$desc" | LC_ALL=C grep -q '[A-Za-z]'; then
+  printf '%s\n' 'commit-msg: subject description must contain English words' >&2
+  printf '%s\n' '  example: test(scripts): cover 72-char English commit boundary' >&2
+  exit 1
+fi
+
+case $subject in
+  *.)
+    printf '%s\n' 'commit-msg: omit trailing period in commit subject' >&2
     exit 1
     ;;
 esac
+
+length=${#subject}
 if [ "$length" -gt 72 ]; then
-  printf 'commit-msg: subject is %s Unicode code points; maximum is 72\n' "$length" >&2
+  printf 'commit-msg: subject is %s characters; maximum is 72\n' "$length" >&2
+  exit 1
+fi
+
+NODE_BIN=""
+for cand in node /opt/homebrew/bin/node /usr/local/bin/node; do
+  if command -v "$cand" >/dev/null 2>&1; then
+    NODE_BIN="$cand"
+    break
+  fi
+done
+
+if [ -n "$NODE_BIN" ]; then
+  if ! printf '%s\n' "$msg_lines" | "$NODE_BIN" -e '
+    const fs = require("fs");
+    const text = fs.readFileSync(0, "utf8");
+    if (/[\u2E80-\u2EFF\u3000-\u30FF\u31C0-\u31EF\u3200-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/.test(text)) {
+      process.exit(1);
+    }
+  '; then
+    printf '%s\n' 'commit-msg: commit body must be English (no Chinese/CJK or full-width text)' >&2
+    printf '%s\n' '  Write commit messages in English; keep Chinese docs in README.zh-CN.md.' >&2
+    exit 1
+  fi
+elif printf '%s\n' "$msg_lines" | LC_ALL=C grep -q '[^ -~]'; then
+  printf '%s\n' 'commit-msg: commit message must be printable ASCII English' >&2
   exit 1
 fi

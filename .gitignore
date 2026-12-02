@@ -8,8 +8,6 @@ __pycache__/
 *.webm
 *.bak-*
 
-# Demo images are release assets, including when a global ignore covers media.
-
 # Local test and validation artifacts are not release sources.
 **/ui-verify/
 **/devui-*

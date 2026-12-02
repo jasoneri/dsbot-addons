@@ -10,9 +10,7 @@
 
 [Install](#install) · [Features](#features) · [FAQ](#faq) · [dsbot-addons](../../README.md) · English · [中文](./README.zh-CN.md)
 
-<p align="center">
-  <img src="../../docs/images/sidebar-enhance/se-group-pill-spring.gif" alt="Session pill uses a damped spring to fold and unfold beside the avatar rail" width="640">
-</p>
+https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d547ae
 
 ## Install
 
@@ -45,12 +43,6 @@ Reload DSH Web. The Cordis entry id is `dsbot-sidebar-enhance`; verify the plugi
 | **Stable outlines and dots** | Restores outlines after host rebuilds and supplies wide-screen dots for added colors. | Uses host theme tokens and existing DOM. |
 | **Hide unpinned** | Adds hide/show actions for unpinned sessions to desktop and narrow-screen section menus. | The host still owns membership state. |
 
-<p align="center">
-  <img src="../../docs/images/sidebar-enhance/se-group-pill-palette12.gif" alt="Section menu shows twelve synchronized colors and the selected outline" width="640" loading="lazy">
-</p>
-
-More demonstrations: [aggregate badges](../../docs/images/sidebar-enhance/se-badge-trio.gif) · [output waveform](../../docs/images/sidebar-enhance/se-pill-ecg-wave.gif) · [color rules](../../docs/images/sidebar-enhance/se-color-rules.png) · [hide unpinned](../../docs/images/sidebar-enhance/se-group-pill-hide-unpinned.gif).
-
 ### Ranking and wide-screen controls
 
 | Feature | Behavior | Trigger / boundary |
@@ -59,10 +51,6 @@ More demonstrations: [aggregate badges](../../docs/images/sidebar-enhance/se-bad
 | **Section layout** | Moves Ungrouped after named sections, gives it a visible head, and draws a pinned divider when needed. | Applies to collapsed and expanded layouts. |
 | **Action flyout** | Opens New group, Search, and New session from the collapsed footer. | Each action calls the host operation. |
 | **Output waveform** | Replaces the ordinary working badge with a flowing line under the active pill. | Runs only while the session is generating. |
-
-<p align="center">
-  <img src="../../docs/images/sidebar-enhance/se-func-float.gif" alt="Collapsed sidebar footer opens native new group, search, and new session actions" width="640" loading="lazy">
-</p>
 
 ### Scroll corners and focus float
 

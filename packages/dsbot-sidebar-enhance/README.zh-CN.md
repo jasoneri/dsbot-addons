@@ -10,9 +10,7 @@
 
 [安装](#安装) · [功能](#功能) · [常见问题](#常见问题) · [dsbot-addons](../../README.zh-CN.md) · [English](./README.md) · 中文
 
-<p align="center">
-  <img src="../../docs/images/sidebar-enhance/se-group-pill-spring.gif" alt="头像栏旁的会话胶囊通过阻尼弹簧折叠与展开" width="640">
-</p>
+https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d547ae
 
 ## 安装
 
@@ -45,12 +43,6 @@ dsh plugin --profile web add file:./dsbot-sidebar-enhance/plugin
 | **稳定描边与圆点** | 宿主重建后恢复描边，并为新增色补上宽屏圆点。 | 使用宿主主题 token 与已有 DOM。 |
 | **隐藏未置顶** | 在桌面和窄屏分组菜单中加入隐藏/显示未置顶会话的操作。 | 成员状态仍由宿主管理。 |
 
-<p align="center">
-  <img src="../../docs/images/sidebar-enhance/se-group-pill-palette12.gif" alt="分组菜单展示十二种同步颜色与当前选中描边" width="640" loading="lazy">
-</p>
-
-更多演示：[聚合徽标](../../docs/images/sidebar-enhance/se-badge-trio.gif) · [输出波形](../../docs/images/sidebar-enhance/se-pill-ecg-wave.gif) · [配色规则](../../docs/images/sidebar-enhance/se-color-rules.png) · [隐藏未置顶](../../docs/images/sidebar-enhance/se-group-pill-hide-unpinned.gif)。
-
 ### 排序与宽屏控件
 
 | 功能 | 行为 | 触发方式 / 边界 |
@@ -59,10 +51,6 @@ dsh plugin --profile web add file:./dsbot-sidebar-enhance/plugin
 | **分组布局** | 将「未分组」移到命名分组之后，提供可见组头，并在需要时绘制置顶分隔线。 | 同时适配折叠与展开布局。 |
 | **功能浮层** | 从折叠态底栏打开新建分组、搜索和新建会话。 | 每项动作调用宿主操作。 |
 | **输出波形** | 将普通 working 徽标替换为活动胶囊下沿的流动细线。 | 仅在会话生成时运行。 |
-
-<p align="center">
-  <img src="../../docs/images/sidebar-enhance/se-func-float.gif" alt="折叠侧栏底栏打开原生新建分组、搜索与新建会话操作" width="640" loading="lazy">
-</p>
 
 ### 滚动四角与 Focus 浮层
 

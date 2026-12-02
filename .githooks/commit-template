@@ -1,0 +1,12 @@
+
+# <type>(<scope>): <imperative English subject>
+# |<----  50 chars recommended ------------------->|  72 chars max --->|
+#
+# Valid types : feat, fix, refactor, perf, docs, style, test, build, ci, chore, revert
+# Valid scopes: dsbot-sidebar-enhance, dsbot-group-tree, dsbot-todolist, scripts (or omit)
+# Rules       : English only (subject and body), printable ASCII subject, no trailing period.
+#
+# Examples:
+#   feat(dsbot-sidebar-enhance): add vertical drag handle to focus float
+#   fix(dsbot-todolist): preserve input focus on live session refresh
+#   docs: require English Conventional Commits across repository
