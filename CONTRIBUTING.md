@@ -50,7 +50,7 @@ Do not hand-edit generated output or resolve a generated-file conflict independe
 
 `npm run check` compares both generated clients and source maps against fresh builds; stale or missing artifacts fail. The test runner uses `node --test test/*.test.mjs`. Tests for persistence use `mkdtemp`, clean up after themselves, and exercise public exports or a minimal mocked Cordis context rather than a real profile.
 
-For installation instructions and package-specific behavior, use each package's paired README. The sidebar package also has [BUILD.md](./packages/dsbot-sidebar-enhance/BUILD.md) with its segment inventory; the root builder remains authoritative for all three packages.
+For installation instructions and component behavior, use the root README. The root builder remains authoritative for the browser bundle.
 
 ## Documentation and demos
 

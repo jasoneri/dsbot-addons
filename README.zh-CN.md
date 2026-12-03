@@ -20,7 +20,7 @@
 
 https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d547ae
 
-[功能与安装](./packages/dsbot-sidebar-enhance/README.zh-CN.md)
+[功能与安装](#dsbot-sidebar-enhance)
 
 ### dsbot-group-tree
 
@@ -30,7 +30,7 @@ https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d5
 
 把群聊切出子群、查看完整祖先链，再通过先预览的流程逐层汇回。SQLite 保存唯一血缘真值，界面沿用宿主原生组件。
 
-[功能与安装](./packages/dsbot-group-tree/README.zh-CN.md)
+[功能与安装](#dsbot-group-tree)
 
 ### dsbot-todolist
 
@@ -41,7 +41,7 @@ https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d5
 
 按会话隔离的飞出面板记录、完成待办并撤销删除，还能静默提炼群聊断点快照、一键恢复推进。
 
-[功能与安装](./packages/dsbot-todolist/README.zh-CN.md)
+[功能与安装](#dsbot-todolist)
 
 ## 快速开始
 
@@ -54,7 +54,7 @@ https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d5
 直接把下面这段提示词发给你的 AI 编程代理（Claude Code、Codex、Antigravity 或 DSH Bot）：
 
 ```text
-请克隆本仓库到本地（或直接使用当前工作目录），先确认本机已安装 Node.js >= 22 与 `dsh` 命令，再阅读 `packages/` 下各插件的 README（`dsbot-sidebar-enhance`、`dsbot-group-tree`、`dsbot-todolist`）。若未指定要装哪些插件请先询问我；随后进入 `packages/` 目录，按所选插件执行 `dsh plugin --profile web add file:./<包名>/plugin` 安装到 `web` profile，严禁修改 ds-bot 宿主源码。安装后核验 profile 配置已登记这些插件，并告诉我如何重载 DSH Web 生效。
+请克隆本仓库到本地（或直接使用当前工作目录），先确认本机已安装 Node.js >= 22 与 `dsh` 命令，再在仓库根目录执行 `dsh plugin --profile web add file:.` 把整包安装到 `web` profile，严禁修改 ds-bot 宿主源码。安装后核验 profile 配置已登记该插件，并告诉我如何重载 DSH Web 生效。
 ```
 
 ## 开发与验证
@@ -67,7 +67,7 @@ npm run check
 npm test
 ```
 
-`npm run build` 由共享的 `scripts/build-client.mjs` 将 `packages/*/src/client/` 构建为浏览器客户端及 source map；`npm run check` 检查已提交产物与源码是否一致；`npm test` 运行隔离的宿主和纯函数测试。
+`npm run build` 由共享的 `scripts/build-client.mjs` 将 `src/client/` 构建为单一浏览器客户端及 source map；`npm run check` 检查已提交产物与源码是否一致；`npm test` 运行隔离的宿主和纯函数测试。
 
 源码布局、生成物纪律、提交格式与双语规则见[贡献指南](./CONTRIBUTING.zh-CN.md)；用户可感知的变化记录在[更新日志](./CHANGELOG.md)。
 

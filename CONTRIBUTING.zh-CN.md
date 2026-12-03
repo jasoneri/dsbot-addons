@@ -50,7 +50,7 @@ src/client/*.js -> scripts/build-client.mjs -> plugin/lib/client.js + client.js.
 
 `npm run check` 将生成客户端及 source map 与新构建逐字比较；产物过期或缺失均失败。测试命令为 `node --test test/*.test.mjs`。持久化测试使用 `mkdtemp`、结束后清理，并通过公开导出或最小 Cordis mock 验证，不接触真实 profile。
 
-安装方式与包级行为见各包双语 README。侧栏包另有 [BUILD.md](./packages/dsbot-sidebar-enhance/BUILD.md) 列出分段清单；三个包均以根构建器为准。
+安装方式与组件行为见根 README。浏览器产物均以根构建器为准。
 
 ## 文档与演示
 

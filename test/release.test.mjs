@@ -164,9 +164,6 @@ test('release: no bulky binary demo assets remain under docs/images', async () =
 
 const documents = [
   'README.md', 'README.zh-CN.md', 'CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md',
-  'packages/dsbot-sidebar-enhance/README.md', 'packages/dsbot-sidebar-enhance/README.zh-CN.md',
-  'packages/dsbot-group-tree/README.md', 'packages/dsbot-group-tree/README.zh-CN.md',
-  'packages/dsbot-todolist/README.md', 'packages/dsbot-todolist/README.zh-CN.md',
 ]
 
 test('release: bilingual documents have symmetric headings and valid Markdown/image links', async () => {
@@ -220,9 +217,6 @@ test('release: bilingual documents have symmetric headings and valid Markdown/im
   const pairs = [
     ['README.md', 'README.zh-CN.md'],
     ['CONTRIBUTING.md', 'CONTRIBUTING.zh-CN.md'],
-    ...['dsbot-sidebar-enhance', 'dsbot-group-tree', 'dsbot-todolist'].map(name => [
-      `packages/${name}/README.md`, `packages/${name}/README.zh-CN.md`,
-    ]),
   ]
   for (const [english, chinese] of pairs) {
     const en = await readFile(join(root, english), 'utf8')

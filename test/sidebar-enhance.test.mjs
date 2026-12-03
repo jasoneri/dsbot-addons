@@ -10,7 +10,7 @@ import {
   validateActorValue,
 } from '../lib/components/sidebar-enhance/index.js'
 
-const clientUrl = new URL('../packages/dsbot-sidebar-enhance/plugin/lib/client.js', import.meta.url)
+const clientUrl = new URL('../lib/client.js', import.meta.url)
 
 async function rankApi() {
   const source = await readFile(clientUrl, 'utf8')

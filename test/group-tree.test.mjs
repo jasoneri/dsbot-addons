@@ -802,7 +802,7 @@ test('group tree merge: archive-child requires a merged edge and keeps the linea
   assert.equal(stored.status, 'merged')
 })
 
-const clientDir = new URL('../packages/dsbot-group-tree/src/client/', import.meta.url)
+const clientDir = new URL('../src/client/group-tree/', import.meta.url)
 
 async function clientSources() {
   const names = (await readdir(clientDir)).filter(name => name.endsWith('.js')).sort()

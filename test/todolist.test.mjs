@@ -38,9 +38,10 @@ import {
   pickReasoningEffort,
   resolveCandidates,
 } from '../lib/components/todolist/summary-llm.js'
+import { COMPONENT_KEYS } from '../lib/components-store.js'
 
 const manifest = JSON.parse(await readFile(
-  new URL('../packages/dsbot-todolist/plugin/package.json', import.meta.url), 'utf8',
+  new URL('../package.json', import.meta.url), 'utf8',
 ))
 
 async function temporaryDirectory(t) {
@@ -170,10 +171,11 @@ function makeMockLlm(replies, { contextWindow = 32768, efforts = [{ id: 'off' },
   }
 }
 
-test('todolist manifest uses the unified dsbot-todolist package identity', () => {
-  assert.equal(manifest.name, 'dsbot-todolist')
+test('todolist is a component of the unified dsbot-addons package', () => {
+  assert.equal(manifest.name, 'dsbot-addons')
   assert.equal(manifest.version, '0.1.0')
   assert.equal(manifest.license, 'Apache-2.0')
+  assert.ok(COMPONENT_KEYS.includes('todolist'))
   assert.equal(name, 'dsbot-todolist')
   assert.deepEqual(ROUTES, [
     '/api/dsbot-todolist/todos',
@@ -345,7 +347,7 @@ test('todolist summary-validator allows plain-language paraphrase when evidence_
       blocker: '',
       nextAction: '',
       constraints: [],
-      artifacts: ['packages/dsbot-todolist/src/client/'],
+      artifacts: ['src/client/todolist/'],
     },
     reason: '已交付完成',
   }, { numbered, existingTodos: [] })

@@ -20,7 +20,7 @@ Based on [DS-Bot](https://github.com/Fei-Craft/DS-Bot)
 
 https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d547ae
 
-[Features and installation](./packages/dsbot-sidebar-enhance/README.md)
+[Features and installation](#dsbot-sidebar-enhance)
 
 ### dsbot-group-tree
 
@@ -30,7 +30,7 @@ https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d5
 
 Fork a group into a child room, inspect its ancestry, and merge each layer back through a review-first flow. SQLite owns the lineage; native host components own the interface.
 
-[Features and installation](./packages/dsbot-group-tree/README.md)
+[Features and installation](#dsbot-group-tree)
 
 ### dsbot-todolist
 
@@ -41,7 +41,7 @@ Fork a group into a child room, inspect its ancestry, and merge each layer back 
 
 Capture and complete todos in a session-isolated flyout, undo deletions, silently distill group-chat breakpoint snapshots, and resume work with one click.
 
-[Features and installation](./packages/dsbot-todolist/README.md)
+[Features and installation](#dsbot-todolist)
 
 ## Quick start
 
@@ -54,7 +54,7 @@ Capture and complete todos in a session-isolated flyout, undo deletions, silentl
 Copy this prompt to your coding agent (Claude Code, Codex, Antigravity, or a DSH bot):
 
 ```text
-Clone this repository locally (or use the current checkout), confirm Node.js >= 22 and the `dsh` CLI are available, and read the plugin READMEs under `packages/` (`dsbot-sidebar-enhance`, `dsbot-group-tree`, `dsbot-todolist`). Ask which plugins to install if not specified, then `cd packages` and install each chosen plugin into the `web` profile with `dsh plugin --profile web add file:./<package>/plugin` without modifying ds-bot itself. Confirm the plugins are registered in the web profile and tell me how to reload DSH Web.
+Clone this repository locally (or use the current checkout), confirm Node.js >= 22 and the `dsh` CLI are available, then from the repository root install the single plugin into the `web` profile with `dsh plugin --profile web add file:.` without modifying ds-bot itself. Confirm the plugin is registered in the web profile and tell me how to reload DSH Web.
 ```
 
 ## Development and verification
@@ -67,7 +67,7 @@ npm run check
 npm test
 ```
 
-`npm run build` regenerates each browser client and source map from `packages/*/src/client/` using the shared `scripts/build-client.mjs`. `npm run check` verifies that committed artifacts match their sources; `npm test` runs isolated host and pure-function tests.
+`npm run build` regenerates the browser client and source map from `src/client/` using the shared `scripts/build-client.mjs`. `npm run check` verifies that committed artifacts match their sources; `npm test` runs isolated host and pure-function tests.
 
 See [Contributing](./CONTRIBUTING.md) for the source layout, generated-artifact discipline, commit format, and bilingual documentation rules. User-facing changes are recorded in the [Changelog](./CHANGELOG.md).
 
