@@ -14,6 +14,7 @@ The project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Group Tree:** the fork and merge context-menu actions now share one row of two half-width buttons (fork left, merge right) when the room has a parent; without a parent the menu keeps the single fork row.
 - **Todolist:** group-chat summaries no longer pause the live room; instead the plugin silently distills group breakpoints into captured snapshots that can be resumed with one click.
 
 ## [0.1.0] - 2026-11-26

@@ -2,14 +2,17 @@
 
 # dsbot-addons
 
+<p>
 <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.0-blue?style=flat-square" alt="Version 0.1.0"></a>
 <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="Apache-2.0 license"></a>
+</p>
 
 [Plugins](#plugins) · [Quick start](#quick-start) · [Contributing](./CONTRIBUTING.md) · English · [中文](./README.zh-CN.md)
 
-</div>
 
 Based on [DS-Bot](https://github.com/Fei-Craft/DS-Bot)  
+
+</div>
 
 ## Plugins
 

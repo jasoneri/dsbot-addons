@@ -2,14 +2,17 @@
 
 # dsbot-addons
 
+<p>
 <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.0-blue?style=flat-square" alt="版本 0.1.0"></a>
 <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="Apache-2.0 许可证"></a>
+</p>
 
 [插件](#插件) · [快速开始](#快速开始) · [贡献指南](./CONTRIBUTING.zh-CN.md) · [English](./README.md) · 中文
 
-</div>
 
 基于 [DS-Bot](https://github.com/Fei-Craft/DS-Bot)  
+
+</div>
 
 ## 插件
 
