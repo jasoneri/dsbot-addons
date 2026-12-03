@@ -1,35 +1,39 @@
 /**
- * Preview and apply bottom-up memory merges for SQLite lineage edges.
+ * Preview and apply one-step child-to-parent memory merges for SQLite lineage.
  *
- * Each child has a signature sidecar in its parent's memory directory. Preview
- * is the default and never writes files or calls the bot. Apply requires valid
- * ancestry, complete conflict signatures where needed, and successful gate
- * checks before any add operation writes parent memory.
+ * Preview is the default and never writes files or calls a mutating bot
+ * endpoint. It filters the child's net-new memory entries (excluding the
+ * inherited snapshot stored in SQLite and everything the parent already has)
+ * and drafts a conclusion brief through the host model when one is available.
  *
- * Classification order is inherited, declared, exact, substring, then missing.
- * Inherited entries are never merged back implicitly. Supersede and discard
- * record decisions but do not write memory.
+ * Apply is restricted to the direct parent. It writes only the selected
+ * net-new entries through the host's memory-add operation, silently deposits
+ * the formatted hand-off in an independent parent memory topic (capped at
+ * 16000 characters), optionally posts into the parent chat to wake its bot,
+ * and marks the SQLite edge merged.
  *
- * The bot channel mirrors fork.js's authenticated in-process owner peer.
- * Parent memory additions require the host's semantic memory-add operation.
+ * `action: 'archive-child'` deletes a child room only after its edge is marked
+ * merged, so an active branch can never be removed by mistake.
  *
  * @module dsbot-group-tree/merge
  */
-import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { allEdges, lineageUp, mergeProjection } from './db.js'
+import { getEdge, markMerged } from './db.js'
+import { draftMergeBrief } from './brief.js'
+import { DERIVED_NAME, PARENT_SUMMARY_NAME } from './fork.js'
 
-export const ACTIONS = Object.freeze(['add', 'supersede', 'discard'])
+/** Hard ceiling for one hand-off topic file, in Unicode code points. */
+export const HANDOFF_MAX = 16000
+export const ARCHIVE_ACTION = 'archive-child'
 
 const META = /\s*\[([A-Za-z][\w-]*:[^\];]*(?:;\s*[A-Za-z][\w-]*:[^\];]*)*)\]\s*$/
 const BULLET = /^\s*[-*]\s+(.*)$/
 const HEADING = /^#{1,6}\s/
 const INDEX = /^##\s+index\s*$/i
+const HANDOFF_FILE_RE = /^汇回简报-.+\.md$/
 
-/** Normalize entries consistently for comparison and gate verification. */
+/** Normalize entries consistently for comparison and de-duplication. */
 export function normalizeEntry(text) {
   const raw = String(text ?? '')
   const m = BULLET.exec(raw)
@@ -37,7 +41,8 @@ export function normalizeEntry(text) {
   return t.replace(META, '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase()
 }
 
-const sha256 = text => createHash('sha256').update(text, 'utf8').digest('hex')
+const stripMeta = text => String(text ?? '').replace(META, '').trim()
+const squash = value => String(value ?? '').replace(/\s+/g, ' ').trim()
 
 export class MergeError extends Error {
   constructor(message, code = 'dsbot-group-tree/merge-error') {
@@ -58,6 +63,14 @@ const resolveMemoryRoot = options => {
   return root
 }
 
+const resolveDbPath = options => {
+  const dbPath = options?.dbPath
+  if (typeof dbPath !== 'string' || dbPath.trim() === '' || !dbPath.startsWith('/')) {
+    throw new MergeError('dbPath 未注入：需要宿主 profileContext.home 派生的绝对路径', 'dsbot-group-tree/db-path-required')
+  }
+  return dbPath
+}
+
 const localIso = when => {
   const offset = -when.getTimezoneOffset()
   const sign = offset >= 0 ? '+' : '-'
@@ -75,7 +88,7 @@ const safeSegment = (value, label) => {
   return value
 }
 
-/** Read normalized memory bullets outside the index section. */
+/** Read memory bullets outside the index section, keeping display text clean. */
 const entriesOf = text => {
   const out = []
   let inIndex = false
@@ -84,11 +97,21 @@ const entriesOf = text => {
     if (inIndex) continue
     const m = BULLET.exec(line)
     if (!m) continue
-    const entry = normalizeEntry(m[1])
-    if (entry) out.push(entry)
+    const normalized = normalizeEntry(m[1])
+    if (!normalized) continue
+    const display = stripMeta(m[1])
+    if (!display) continue
+    out.push({ text: display, normalized })
   }
   return out
 }
+
+/**
+ * Generated files are not memory topics: the parent-memory copy is inherited
+ * material and hand-off briefs are prose, so neither should re-enter the diff.
+ */
+const isGeneratedMemoryFile = name =>
+  name === DERIVED_NAME || name === PARENT_SUMMARY_NAME || HANDOFF_FILE_RE.test(name)
 
 const readEntries = async dir => {
   const names = await readdir(dir).catch(error => {
@@ -96,305 +119,284 @@ const readEntries = async dir => {
     throw error
   })
   const out = []
-  for (const name of names.filter(n => n.endsWith('.md')).sort()) {
+  for (const name of names.filter(n => n.endsWith('.md') && !isGeneratedMemoryFile(n)).sort()) {
     const text = await readFile(join(dir, name), 'utf8')
-    for (const entry of entriesOf(text)) out.push({ file: name, entry })
+    for (const entry of entriesOf(text)) out.push({ file: name, ...entry })
   }
   return out
 }
 
 /**
- * Classify declared actions before exact matches so signature and gate checks
- * remain visible even when the parent already contains an entry.
+ * Filter the child's net-new entries: inherited entries are never merged back,
+ * parent-existing entries are skipped, and repeated child entries collapse.
  */
-export function classifyMerge({ childEntries, parentEntries, inherited, declared }) {
-  const parentSet = new Set(parentEntries.map(item => item.entry))
-  const parentLines = [...parentSet].sort()
-  const buckets = {
-    inherited: [], gone: [], added: [], supersede: [], discard: [],
-    exact: [], sub: [], miss: [],
+export function netNewMemories({ childEntries, parentEntries, inherited }) {
+  const inheritedSet = new Set((Array.isArray(inherited) ? inherited : []).map(normalizeEntry))
+  const parentSet = new Set((Array.isArray(parentEntries) ? parentEntries : []).map(item => item.normalized))
+  const seen = new Set()
+  const newMemories = []
+  let inheritedCount = 0
+  let existingCount = 0
+  let duplicateCount = 0
+  for (const item of Array.isArray(childEntries) ? childEntries : []) {
+    if (inheritedSet.has(item.normalized)) { inheritedCount += 1; continue }
+    if (parentSet.has(item.normalized)) { existingCount += 1; continue }
+    if (seen.has(item.normalized)) { duplicateCount += 1; continue }
+    seen.add(item.normalized)
+    newMemories.push({ file: item.file, text: item.text, normalized: item.normalized })
   }
-  for (const item of childEntries) {
-    const e = item.entry
-    if (inherited.has(e)) {
-      buckets.inherited.push(item)
-      if (!parentSet.has(e)) buckets.gone.push(item)
-      continue
-    }
-    const rec = declared.get(e)
-    if (rec) {
-      const bucket = { add: 'added', supersede: 'supersede', discard: 'discard' }[rec.action]
-      if (bucket) buckets[bucket].push({ ...item, rec })
-      else buckets.miss.push(item)
-      continue
-    }
-    if (parentSet.has(e)) { buckets.exact.push(item); continue }
-    if (parentLines.some(line => line.includes(e))) { buckets.sub.push(item); continue }
-    buckets.miss.push(item)
-  }
-  return buckets
-}
-
-const countsOf = buckets => Object.fromEntries(
-  Object.entries(buckets).map(([key, items]) => [key, items.length]),
-)
-
-/** Build the user-facing merge dialog from actionable decisions. */
-export function mergeDialog({ childRoomId, childName, forkedAt, buckets }) {
-  const listed = [...buckets.added, ...buckets.supersede, ...buckets.discard]
-  const discarded = buckets.discard.length
-  const replaced = buckets.supersede.length
   return {
-    groups: [{
-      childRoomId,
-      childName,
-      forkedAt: forkedAt ?? null,
-      pending: listed.length,
-      conflicts: discarded + replaced,
-    }],
-    reminder: `将把 1 个子群的 ${listed.length} 条记忆并入本群。其中 ${discarded} 条会被丢弃、${replaced} 条会替换本群现有条目。`,
-    entries: listed.map(({ file, entry, rec }) => ({
-      file,
-      action: rec.action,
-      text: entry,
-      replacedWith: rec.replacedWith,
-      reason: rec.reason,
-    })),
-    collapsed: {
-      inherited: buckets.inherited.length,
-      exact: buckets.exact.length,
-      sub: buckets.sub.length,
-      miss: buckets.miss.length,
+    newMemories,
+    skippedCounts: {
+      inherited: inheritedCount,
+      existing: existingCount,
+      duplicate: duplicateCount,
+      total: Array.isArray(childEntries) ? childEntries.length : 0,
     },
   }
 }
 
-/** Run the configured merge gate; execution failure is an explicit refusal. */
-const defaultRunGate = ({ gateScript, memoryRoot, parentRoomId, childRoomId, text }) => {
-  const r = spawnSync('bash', [gateScript, parentRoomId, childRoomId, text], {
-    env: { ...process.env, MEMROOT: memoryRoot },
-    encoding: 'utf8',
-  })
-  if (r.error) {
-    throw new MergeError(
-      `merge-gate.sh 无法执行：${String(r.error.message ?? r.error)}`,
-      'dsbot-group-tree/merge-gate-unavailable',
-    )
-  }
-  return { status: r.status ?? 1, output: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() }
+/** One filesystem-safe topic suffix for a child display name. */
+const safeFileName = (name, fallback) => {
+  const cleaned = squash(name)
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')
+    .replace(/^[.\s-]+|[.\s-]+$/g, '')
+  const chars = [...(cleaned || fallback)]
+  return chars.slice(0, 40).join('') || 'child'
 }
 
-/**
- * @param {{call:(endpoint:string,payload?:object)=>Promise<any>}} bot
- * @param {{parentRoomId:string,childRoomId:string,decisions?:object[],signature?:object,apply?:boolean,childName?:string}} input
- * @param {{memoryRoot?:string,dbPath?:string,now?:Date,gateScript?:string,runGate?:Function}} options
- */
-export async function performMerge(bot, input = {}, options = {}) {
-  const memoryRoot = resolveMemoryRoot(options)
-  const dbPath = options?.dbPath
-  if (typeof dbPath !== 'string' || dbPath.trim() === '' || !dbPath.startsWith('/')) {
-    throw new MergeError('dbPath 未注入：需要宿主 profileContext.home 派生的绝对路径', 'dsbot-group-tree/db-path-required')
-  }
-  // Validate request shape before file reads or bot calls.
-  const parentRoomId = safeSegment(input.parentRoomId, 'parentRoomId')
-  const childRoomId = safeSegment(input.childRoomId, 'childRoomId')
-  const now = options.now ?? new Date()
-  const gateScript = options.gateScript ??
-    fileURLToPath(new URL('../../merge-gate.sh', import.meta.url))
-  const runGate = options.runGate ?? defaultRunGate
-  const apply = input.apply === true
-  const signature = input.signature ?? {}
+/** Cap a hand-off file at the memory topic limit without splitting a code point. */
+const capText = (text, limit) => {
+  const chars = [...String(text ?? '')]
+  if (chars.length <= limit) return chars.join('')
+  return chars.slice(0, Math.max(1, limit - 1)).join('') + '…'
+}
 
-  const decisions = input.decisions ?? []
-  if (!Array.isArray(decisions)) throw new MergeError('decisions 必须是数组')
-  const declared = new Map()
-  for (const d of decisions) {
-    if (!d || typeof d !== 'object') throw new MergeError('decisions 含非对象项')
-    const key = normalizeEntry(d.text)
-    const action = String(d.action ?? '')
-    if (!key || !ACTIONS.includes(action)) {
-      throw new MergeError(
-        `decisions 记录不完整（需 text + action=add|supersede|discard）：${JSON.stringify(d).slice(0, 120)}`,
-      )
+/** The independent parent memory topic written by a silent hand-off. */
+export function formatHandoff({ childName, parentName, mergedAt, prompt, summary, writeCount }) {
+  return [
+    `# 汇回简报 · ${childName}`,
+    '',
+    `- 父群：${parentName}`,
+    `- 汇回时间：${mergedAt}`,
+    `- 分支目的：${squash(prompt) || '（未记录）'}`,
+    `- 写入记忆：${writeCount} 条`,
+    '',
+    String(summary ?? '').trim() || '（本次仅写入勾选记忆，未填写结论简报。）',
+    '',
+  ].join('\n')
+}
+
+const normalizeSelected = value => {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new MergeError('selectedMemories 必须是数组', 'dsbot-group-tree/merge-preflight')
+  const out = []
+  const seen = new Set()
+  for (const item of value) {
+    if (typeof item !== 'string' || !item.trim()) {
+      throw new MergeError('selectedMemories 含空项', 'dsbot-group-tree/merge-preflight')
     }
-    if (declared.has(key)) throw new MergeError(`decisions 重复条目：${key}`)
-    declared.set(key, {
-      action,
-      text: String(d.text),
-      replacedWith: d.replacedWith == null ? null : String(d.replacedWith),
-      reason: String(d.reason ?? ''),
-    })
+    const text = item.trim()
+    if (seen.has(text)) continue
+    seen.add(text)
+    out.push(text)
   }
+  return out
+}
 
-  // Walk SQLite ancestry leaf-first and reject corrupt cycles or excessive
-  // depth. Apply is restricted to the direct parent; preview may target ancestors.
-  const rows = await allEdges(dbPath)
-  const chain = lineageUp(rows, childRoomId)
-  if (chain.length < 2) {
+/** Load the direct-parent edge and both memory directories for preview/apply. */
+async function loadMergeContext(input, options) {
+  const memoryRoot = resolveMemoryRoot(options)
+  const dbPath = resolveDbPath(options)
+  const childRoomId = safeSegment(input.childRoomId, 'childRoomId')
+  const edge = await getEdge(dbPath, childRoomId)
+  if (!edge) {
     throw new MergeError(`sqlite edges 中没有子群血缘：${childRoomId}`, 'dsbot-group-tree/merge-preflight')
   }
-  const ancestorIds = new Set(chain.slice(1).map(node => node.roomId))
-  if (!ancestorIds.has(parentRoomId)) {
+  const hasParentInput = input.parentRoomId !== undefined &&
+    input.parentRoomId !== null && input.parentRoomId !== ''
+  if (input.apply === true && !hasParentInput) {
     throw new MergeError(
-      `sqlite 血缘 parentRoomId 不在祖先链：${parentRoomId} 不在 ${chain.map(node => node.roomId).join(' -> ')}`,
+      'apply 必须显式提供 parentRoomId（直接父群）',
       'dsbot-group-tree/merge-preflight',
     )
   }
-  const directParentRoomId = chain[0].parentRoomId
-  if (apply && parentRoomId !== directParentRoomId) {
+  // Preview may omit the parent id; SQLite still supplies the only legal target.
+  const parentRoomId = hasParentInput
+    ? safeSegment(input.parentRoomId, 'parentRoomId')
+    : edge.parentRoomId
+  if (edge.parentRoomId !== parentRoomId) {
     throw new MergeError(
-      `apply 只能逐层执行：本次 parentRoomId 必须是 ${directParentRoomId}，${parentRoomId} 是更上层的祖先`,
+      `单步汇回只允许直接父群：${childRoomId} 的直接父群是 ${edge.parentRoomId}，不是 ${parentRoomId}`,
       'dsbot-group-tree/merge-apply-order',
     )
   }
   const names = options?.names instanceof Map
     ? options.names
     : new Map(Object.entries(options?.names ?? {}))
-  const roomName = id => names.get(id) || id
-  const leafName = String(input.childName ?? roomName(childRoomId))
-  const nameOf = id => (id === childRoomId ? leafName : roomName(id))
-  const projection = mergeProjection(chain, nameOf)
-  const edge = chain[0]
-
+  const nameOf = id => names.get(id) || id
+  const childName = squash(input.childName) || nameOf(childRoomId)
+  const parentName = nameOf(parentRoomId)
   const parentDir = join(memoryRoot, 'groups', parentRoomId)
   const childDir = join(memoryRoot, 'groups', childRoomId)
-  const inherited = new Set(
-    (Array.isArray(input.inherited) ? input.inherited : []).map(normalizeEntry),
-  )
   const [childEntries, parentEntries] = await Promise.all([
     readEntries(childDir), readEntries(parentDir),
   ])
-
-  // Supersede decisions must identify an existing parent entry.
-  const parentSet = new Set(parentEntries.map(item => item.entry))
-  for (const [key, rec] of declared) {
-    if (rec.action === 'supersede') {
-      const target = normalizeEntry(rec.replacedWith ?? '')
-      if (!target || !parentSet.has(target)) {
-        throw new MergeError(`supersede 指向的父群条目不存在：${key} -> ${target || '(空)'}`)
-      }
-    }
-  }
-
-  const buckets = classifyMerge({ childEntries, parentEntries, inherited, declared })
-  const dialog = mergeDialog({
-    childRoomId, childName: leafName, forkedAt: edge.forkedAt ?? null, buckets,
-  })
-  const base = {
-    verb: 'merge', implemented: true,
-    parentRoomId, childRoomId,
-    directParentRoomId,
-    direction: projection.direction,
-    leafRoomId: projection.leafRoomId,
-    rootRoomId: projection.rootRoomId,
-    layerCount: projection.layerCount,
-    mergeOrder: projection.mergeOrder,
-    mergeSteps: projection.mergeSteps,
-    classification: countsOf(buckets),
-    dialog,
-  }
-
-  // Refuse attempts to resurrect inherited entries without explicit review.
-  const resurrect = [...declared.keys()].filter(key => inherited.has(key))
-  if (apply && resurrect.length > 0) {
-    return {
-      ...base, ok: false, applied: false, refused: true,
-      reason: 'inherited-not-auto-merged',
-      message: 'inherited 条目不自动并回：父群已删的记忆需群里签字确认是否让子群旧版本复活',
-      warnings: resurrect.map(key => `GONE  [${childRoomId}] ${key}：需签字确认是否让子群旧版本复活`),
-    }
-  }
-
-  // Preview performs no writes or bot calls.
-  if (!apply) {
-    return {
-      ...base, ok: true, applied: false, preview: true,
-      message: '冲突预览：签字齐全并把 apply 置为 true 才会执行写入',
-    }
-  }
-
-  // Supersede and discard require a complete signature before writing.
-  const conflicts = buckets.supersede.length + buckets.discard.length
-  const signatureComplete = ['signed_by', 'signed_at', 'signer_session']
-    .every(field => typeof signature[field] === 'string' && signature[field].trim() !== '')
-  if (conflicts > 0 && !signatureComplete) {
-    return {
-      ...base, ok: true, applied: false, conflict: true, requiresSignature: true,
-      message: 'supersede/discard 必须先有群里签字行（signed_by / signed_at / signer_session）',
-    }
-  }
-
-  // Persist the per-child signature sidecar before gated additions.
-  const signatureName = `_merge.${childRoomId}.json`
-  const signatureFile = {
-    schema: 1,
+  return {
+    memoryRoot,
+    dbPath,
+    edge,
     parentRoomId,
     childRoomId,
-    childName: leafName,
-    mergedAt: localIso(now),
-    entries: [...declared.entries()].map(([key, rec]) => ({
-      normalized_text: key,
-      sha256: sha256(key),
-      action: rec.action,
-      replacedWith: rec.replacedWith,
-      reason: rec.reason,
-      childRoomId,
-      signed_by: String(signature.signed_by ?? ''),
-      signed_at: String(signature.signed_at ?? ''),
-      signer_session: String(signature.signer_session ?? ''),
-      ...(rec.action === 'add' ? {
-        journal_match: {
-          scope: `group:${parentRoomId}`,
-          time_after: String(signature.signed_at ?? ''),
-          op: 'add',
-        },
-      } : {}),
-    })),
+    childName,
+    parentName,
+    parentDir,
+    childDir,
+    childEntries,
+    parentEntries,
   }
-  await mkdir(parentDir, { recursive: true })
-  await writeFile(
-    join(parentDir, signatureName),
-    `${JSON.stringify(signatureFile, null, 2)}\n`,
-    'utf8',
-  )
+}
 
-  // Every addition must pass the gate before any parent memory write.
-  const gate = []
-  for (const [, rec] of declared) {
-    if (rec.action !== 'add') continue
-    const r = await runGate({ gateScript, memoryRoot, parentRoomId, childRoomId, text: rec.text })
-    gate.push({ text: rec.text, exit: r.status, output: r.output })
-    if (r.status !== 0) {
-      return {
-        ...base, ok: false, applied: false, gateRefused: true,
-        gateExit: r.status, gateOutput: r.output, gate,
-        signatureFile: signatureName,
-        message: `merge-gate.sh 拒绝（退出码 ${r.status}）：没有签字就不许写父群记忆`,
-      }
+/** Delete a child room only when its edge is already merged. */
+async function archiveChild(bot, input, options) {
+  const dbPath = resolveDbPath(options)
+  const childRoomId = safeSegment(input.childRoomId, 'childRoomId')
+  const edge = await getEdge(dbPath, childRoomId)
+  if (!edge) {
+    throw new MergeError(`sqlite edges 中没有子群血缘：${childRoomId}`, 'dsbot-group-tree/merge-preflight')
+  }
+  if (edge.status !== 'merged') {
+    throw new MergeError(
+      `只有已汇回的子群才能归档删除：${childRoomId} 当前 status=${edge.status}`,
+      'dsbot-group-tree/merge-archive-forbidden',
+    )
+  }
+  await bot.call('delete-room', { id: childRoomId })
+  return {
+    ok: true,
+    verb: 'merge',
+    archived: true,
+    childRoomId,
+    parentRoomId: edge.parentRoomId,
+    status: edge.status,
+  }
+}
+
+/**
+ * @param {{call:(endpoint:string,payload?:object)=>Promise<any>}} bot
+ * @param {{childRoomId:string,parentRoomId?:string,action?:string,apply?:boolean,summary?:string,selectedMemories?:string[],postToParent?:boolean,draftSummary?:boolean,childName?:string}} input
+ * @param {{memoryRoot?:string,dbPath?:string,llm?:object|null,names?:Map<string,string>|Record<string,string>,now?:Date}} options
+ */
+export async function performMerge(bot, input = {}, options = {}) {
+  if (input?.action === ARCHIVE_ACTION) return archiveChild(bot, input, options)
+
+  const context = await loadMergeContext(input, options)
+  const { newMemories, skippedCounts } = netNewMemories({
+    childEntries: context.childEntries,
+    parentEntries: context.parentEntries,
+    inherited: context.edge.inherited,
+  })
+  const base = {
+    verb: 'merge',
+    implemented: true,
+    childRoomId: context.childRoomId,
+    childName: context.childName,
+    parentRoomId: context.parentRoomId,
+    parentName: context.parentName,
+    directParentRoomId: context.edge.parentRoomId,
+    status: context.edge.status,
+    mergedAt: context.edge.mergedAt,
+  }
+
+  // Preview performs no writes and no mutating bot calls.
+  if (input.apply !== true) {
+    let draftSummary = ''
+    let draftStatus = 'skipped'
+    if (input.draftSummary !== false) {
+      const draft = await draftMergeBrief({
+        bot,
+        llm: options.llm,
+        childRoomId: context.childRoomId,
+        childName: context.childName,
+        parentName: context.parentName,
+        prompt: context.edge.prompt,
+      })
+      draftSummary = draft.text
+      draftStatus = draft.status
+    }
+    return {
+      ...base,
+      ok: true,
+      preview: true,
+      draftSummary,
+      draftStatus,
+      newMemories,
+      skippedCounts,
     }
   }
 
-  // Only approved additions write parent group memory through the fixed action.
-  const writes = []
-  for (const [key, rec] of declared) {
-    if (rec.action !== 'add') continue
-    await bot.call('memory-add', { roomId: parentRoomId, scope: 'group', text: rec.text })
-    writes.push(key)
+  const summary = String(input.summary ?? '').trim()
+  const selected = normalizeSelected(input.selectedMemories)
+  if (!summary && selected.length === 0) {
+    throw new MergeError(
+      'summary 与 selectedMemories 不能同时为空',
+      'dsbot-group-tree/merge-preflight',
+    )
   }
 
+  // Only entries the preview classified as net-new may be written back.
+  const byNormalized = new Map(newMemories.map(item => [item.normalized, item]))
+  const chosen = []
+  for (const text of selected) {
+    const hit = byNormalized.get(normalizeEntry(text))
+    if (!hit) {
+      throw new MergeError(
+        `selectedMemories 不在子群净新增记忆内：${text}`,
+        'dsbot-group-tree/merge-preflight',
+      )
+    }
+    if (!chosen.includes(hit)) chosen.push(hit)
+  }
+
+  const now = options.now ?? new Date()
+  const mergedAt = localIso(now)
+  const writes = []
+  for (const item of chosen) {
+    await bot.call('memory-add', { roomId: context.parentRoomId, scope: 'group', text: item.text })
+    writes.push(item.text)
+  }
+
+  // Silent hand-off: an independent parent memory topic, never a chat message.
+  const handoff = capText(formatHandoff({
+    childName: context.childName,
+    parentName: context.parentName,
+    mergedAt,
+    prompt: context.edge.prompt,
+    summary,
+    writeCount: writes.length,
+  }), HANDOFF_MAX)
+  await mkdir(context.parentDir, { recursive: true })
+  const handoffFile = `汇回简报-${safeFileName(context.childName, context.childRoomId)}.md`
+  await writeFile(join(context.parentDir, handoffFile), handoff, 'utf8')
+
+  // Waking the parent chat is an explicit opt-in.
+  const postedToParent = input.postToParent === true
+  if (postedToParent) {
+    await bot.call('send', { sessionId: context.parentRoomId, text: handoff })
+  }
+
+  await markMerged(context.dbPath, context.childRoomId, { mergedAt, mergeSummary: summary })
+
   return {
-    ...base, ok: true, applied: true,
-    signatureFile: signatureName,
-    gate,
+    ...base,
+    ok: true,
+    applied: true,
+    status: 'merged',
+    mergedAt,
     writes,
-    skipped: {
-      supersede: buckets.supersede.length,
-      discard: buckets.discard.length,
-      inherited: buckets.inherited.length,
-      exact: buckets.exact.length,
-    },
-    lineageStore: 'sqlite:edges',
-    edgeParentRoomId: edge.parentRoomId,
-    edgeForkedAt: edge.forkedAt,
+    writeCount: writes.length,
+    selectedCount: chosen.length,
+    postedToParent,
+    handoffFile,
   }
 }

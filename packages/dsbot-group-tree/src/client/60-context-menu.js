@@ -84,18 +84,6 @@
       }
     }
 
-    // Limit only augmented menus on short viewports; native menus are untouched.
-    const MENU_CSS =
-      ".bt-menu[data-bt-tree-augmented]{max-height:calc(100vh - 16px);overflow-y:auto}";
-    function injectMenuCss() {
-      if (typeof document === "undefined" || !document.head) return;
-      if (document.querySelector('style[data-bt-tree-css]')) return;
-      const style = document.createElement("style");
-      style.setAttribute("data-bt-tree-css", "");
-      style.textContent = MENU_CSS;
-      document.head.appendChild(style);
-    }
-
     function insertSessionAction(menu, button) {
       const items = Array.from(menu.querySelectorAll('button[role="menuitem"]'));
       const text = (b) => (b.innerText || b.textContent || "").trim();
@@ -105,26 +93,75 @@
         items.find((b) => b.classList.contains("bt-danger"));
       // Do not inject into unrelated menus without a Delete action.
       if (!del) return;
+      // Menu items speak in two-character verbs ("切出" / "汇入"); the longer
+      // "切出子群聊" name belongs to the popup title. Normalize here, at the
+      // single insertion point shared by the single-item and paired-row paths,
+      // so both states read the same.
+      if (button.getAttribute("data-bt-tree") === "fork") {
+        const forkLabel = button.querySelector(".bt-menu-label");
+        if (forkLabel) forkLabel.textContent = "切出";
+      }
       menu.insertBefore(button, del);
       // Both action insertion paths share this overflow correction.
       reclampMenu(menu);
     }
 
     // Merge appears only for rooms with a parent in the lineage response.
+    // When it does, the fork row upgrades in place into one line with two
+    // half buttons ("切出" | "汇入"); without a parent, or on any query
+    // failure, the single fork menuitem stays exactly as inserted.
     function augmentMerge(menu, roomId, roomName) {
-      if (menu.hasAttribute("data-bt-tree-lineage-checked")) return;
-      menu.setAttribute("data-bt-tree-lineage-checked", "");
+      // Idempotent per room: the same open menu must not refetch for the same
+      // room, but a menu reused for another room must not be blocked by the
+      // previous room's marker (the old boolean marker survived menu reuse).
+      if (menu.getAttribute("data-bt-tree-lineage-room") === roomId) return;
+      menu.setAttribute("data-bt-tree-lineage-room", roomId);
       fetchTree(roomId).then((tree) => {
-        if (!menu.isConnected || menu.hasAttribute("data-leaving")) return;
+        // The host may close or rebuild the menu while the query is in flight.
+        // Redirect the response to the menu that is open now instead of
+        // dropping it on a detached node; if that menu already handled this
+        // room, leave it alone.
+        let target = menu;
+        if (!target.isConnected || target.hasAttribute("data-leaving")) {
+          // Only a visible menu counts: the todolist panel also carries
+          // .bt-menu on this page, but it is hidden (zero size).
+          target = Array.from(document.querySelectorAll('.bt-menu[role=menu]:not([data-leaving])'))
+            .find((el) => {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0;
+            }) || null;
+          if (!target || target.getAttribute("data-bt-tree-lineage-room") === roomId) return;
+          target.setAttribute("data-bt-tree-lineage-room", roomId);
+        }
         if (!tree.ready || !tree.hasParent) return;
-        if (menu.querySelector('[data-bt-tree="merge"]')) return;
-        const button = menuButton("merge", "汇入子群", () => {
-          popupTrigger = { el: button, kind: "merge", roomId };
-          setStore({ popup: { kind: "merge", roomId, roomName, tree } });
+        const forkButton = target.querySelector('[data-bt-tree="fork"]');
+        if (!forkButton || target.querySelector('[data-bt-tree="merge"]')) return;
+        const row = document.createElement("div");
+        row.className = "bt-tree-menu-row";
+        row.setAttribute("role", "group");
+        row.setAttribute("data-bt-tree-row", "");
+        row.setAttribute("aria-label", "切出与汇入");
+        // replaceWith keeps the row at the fork item's exact position, so
+        // neither Delete nor any sibling moves; the fork item keeps its
+        // listeners and its data-bt-tree hook through the move.
+        forkButton.replaceWith(row);
+        row.appendChild(forkButton);
+        const mergeButton = menuButton("merge", "汇入", () => {
+          popupTrigger = { el: mergeButton, kind: "merge", roomId };
+          setStore({
+            popup: {
+              kind: "merge",
+              roomId,
+              roomName,
+              parentRoomId: tree.parentRoomId || "",
+              parentName: tree.parentName || "父群",
+            },
+          });
           // Close through the host's existing pointer path.
           document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
           setTimeout(() => focusPopup("merge"), 0);
         });
-        insertSessionAction(menu, button);
+        row.appendChild(mergeButton);
+        reclampMenu(target);
       }).catch(() => { /* Retain the native menu and fork action on query failure. */ });
     }

@@ -1,9 +1,8 @@
 // @segment: tree-api
     const notReady = () => ({
-      ready: false, hasParent: false, parentRoomId: null, parentName: null, groups: [],
-      groupsComplete: false, partial: false, counts: null, reason: "",
-      direction: "leaf-to-root", leafRoomId: null, rootRoomId: null, layerCount: 0,
-      mergeOrder: [], mergeSteps: [],
+      ready: false, hasParent: false, parentRoomId: null, parentName: null,
+      subtree: null, name: "", groupsComplete: false, partial: false,
+      counts: null, reason: "",
     });
 
     // Use reported counts without treating absent data as an empty lineage.
@@ -37,134 +36,83 @@
         "）。等读取完整后再判断有没有子群；重开设置页会重新查询。";
     }
 
-    // Use POST for the host contract; retain a GET fallback for older hosts.
-    async function treeRequest(roomId, method) {
-      const url = "/api/dsbot-group-tree/tree" +
-        (method === "GET" ? "?roomId=" + encodeURIComponent(roomId || "") : "");
-      const opts = method === "GET"
-        ? { method: "GET" }
-        : { method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ roomId: roomId || null }) };
-      return fetch(url, opts);
-    }
-
+    // One POST returns the whole connected subtree; there are no per-level calls.
     async function fetchTree(roomId) {
       let res;
-      try { res = await treeRequest(roomId, "POST"); } catch { res = null; }
-      if (!res || !res.ok) {
-        try { res = await treeRequest(roomId, "GET"); } catch { res = null; }
-      }
+      try {
+        res = await fetch("/api/dsbot-group-tree/tree", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ roomId: roomId || null }),
+        });
+      } catch { return notReady(); }
       if (!res || !res.ok) return notReady();
       const data = await res.json().catch(() => ({}));
-      if (data.implemented === false) return notReady();
-      // Preserve partial responses for the UI; reject other business failures.
-      if (data.ok === false && data.partial !== true) return notReady();
+      if (data.implemented === false || data.ok === false) return notReady();
       return normalizeTree(data, roomId);
     }
 
-    // Accept documented lineage fields and legacy node arrays without inferring
-    // relationships that are absent from the response.
-    function normalizeTree(data, roomId) {
-      let hasParent = typeof data.hasParent === "boolean" ? data.hasParent : false;
-      let parentRoomId = typeof data.parentRoomId === "string" && data.parentRoomId
-        ? data.parentRoomId : null;
-      let parentName = typeof data.parentName === "string" && data.parentName
-        ? data.parentName : null;
-      if (parentRoomId) hasParent = true;
-      if (!hasParent && Array.isArray(data.parents) && data.parents.length) {
-        hasParent = true;
-        const p = data.parents[0];
-        if (p && typeof p === "object") {
-          parentRoomId = p.parentRoomId || p.id || parentRoomId;
-          parentName = p.parentName || p.name || parentName;
-        }
+    // Shared JSON POST for fork and merge; business failures become thrown errors.
+    async function postJson(path, body) {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        throw new Error(
+          (data.error && data.error.message) || data.message || ("HTTP " + res.status)
+        );
       }
-      const nodes = Array.isArray(data.groups) ? data.groups
-        : Array.isArray(data.nodes) ? data.nodes
-        : Array.isArray(data.tree) ? data.tree : [];
-      const groups = [];
-      for (const n of nodes) {
-        if (!n || typeof n !== "object") continue;
-        const id = n.childRoomId || n.id || n.roomId || "";
-        const pr = n.parentRoomId || null;
-        if (!hasParent && pr && (id === roomId || n.childRoomId === roomId)) {
-          hasParent = true;
-          parentRoomId = pr;
-          parentName = n.parentName || parentName;
-        }
-        groups.push({
-          id: id,
-          name: n.childName || n.name || n.roomName || id,
-          forkedAt: n.forkedAt || null,
-          pending: Number(n.pending ?? n.pendingCount ?? 0) || 0,
-          conflicts: Number(n.conflicts ?? n.conflictCount ?? 0) || 0,
-          parentRoomId: pr,
-        });
-      }
-      const completeness = treeCompleteness(data);
+      return data;
+    }
+
+    // Keep only documented subtree fields and fill role defaults from position.
+    function normalizeNode(node, selfId) {
+      if (!node || typeof node !== "object") return null;
+      const id = typeof node.id === "string" ? node.id : "";
+      if (!id) return null;
+      const role = node.role === "self" || node.role === "ancestor" || node.role === "descendant"
+        ? node.role
+        : id === selfId ? "self" : "descendant";
+      const children = Array.isArray(node.children)
+        ? node.children.map((child) => normalizeNode(child, selfId)).filter(Boolean)
+        : [];
       return {
-        ready: true, hasParent, parentRoomId, parentName, groups,
+        id,
+        name: typeof node.name === "string" && node.name ? node.name : id,
+        prompt: typeof node.prompt === "string" ? node.prompt : "",
+        forkedAt: typeof node.forkedAt === "string" ? node.forkedAt : null,
+        status: node.status === "merged" ? "merged" : "active",
+        mergedAt: typeof node.mergedAt === "string" ? node.mergedAt : null,
+        role,
+        children,
+      };
+    }
+
+    // Accept the host's single subtree response; no client-side graph inference.
+    function normalizeTree(data, roomId) {
+      const subtree = normalizeNode(data.subtree, roomId);
+      if (!subtree) return notReady();
+      const completeness = treeCompleteness(data);
+      const parentRoomId = typeof data.parentRoomId === "string" && data.parentRoomId
+        ? data.parentRoomId : null;
+      const parentName = typeof data.parentName === "string" && data.parentName
+        ? data.parentName : null;
+      const hasParent = typeof data.hasParent === "boolean"
+        ? data.hasParent
+        : subtree.role !== "self";
+      return {
+        ready: true,
+        hasParent: hasParent || !!parentRoomId,
+        parentRoomId,
+        parentName,
+        subtree,
+        name: subtree.name,
         groupsComplete: completeness.groupsComplete,
         partial: completeness.partial,
         counts: completeness.counts,
         reason: completeness.groupsComplete ? "" : incompleteWhy(completeness.counts),
-        direction: typeof data.direction === "string" ? data.direction : "leaf-to-root",
-        leafRoomId: typeof data.leafRoomId === "string" ? data.leafRoomId : null,
-        rootRoomId: typeof data.rootRoomId === "string" ? data.rootRoomId : null,
-        layerCount: Number(data.layerCount) || 0,
-        mergeOrder: Array.isArray(data.mergeOrder) ? data.mergeOrder : [],
-        mergeSteps: Array.isArray(data.mergeSteps) ? data.mergeSteps : [],
       };
-    }
-
-    // Align the server's leaf-to-root merge plan with dialog rows. The root is a
-    // terminal destination, not a write operation.
-    function mergePlan(tree) {
-      const order = Array.isArray(tree.mergeOrder) ? tree.mergeOrder : [];
-      const steps = Array.isArray(tree.mergeSteps) ? tree.mergeSteps : [];
-      const rows = [];
-      if (order.length) {
-        let si = 0;
-        for (let i = 0; i < order.length; i++) {
-          const item = order[i] || {};
-          const isRoot = item.action === "root" || !item.parentRoomId;
-          const step = isRoot ? null : (steps[si] || null);
-          if (step) si += 1;
-          const from = item.name || item.roomId ||
-                       (step && (step.fromName || step.fromRoomId)) || "子群聊";
-          const to = item.parentName || item.parentRoomId ||
-                     (step && (step.toName || step.toRoomId)) || "父群聊";
-          rows.push({
-            index: i, action: isRoot ? "root" : "merge",
-            text: isRoot ? "最终汇入「" + from + "」" : "「" + from + "」汇入「" + to + "」",
-            fromRoomId: step && step.fromRoomId ? step.fromRoomId : "",
-            toRoomId: step && step.toRoomId ? step.toRoomId : "",
-          });
-        }
-      } else {
-        for (let i = 0; i < steps.length; i++) {
-          const step = steps[i] || {};
-          rows.push({
-            index: i, action: "merge",
-            text: "「" + (step.fromName || step.fromRoomId) + "」汇入「" +
-                  (step.toName || step.toRoomId) + "」",
-            fromRoomId: step.fromRoomId || "", toRoomId: step.toRoomId || "",
-          });
-        }
-        if (tree.rootRoomId) {
-          rows.push({ index: rows.length, action: "root",
-            text: "最终汇入「" + tree.rootRoomId + "」", fromRoomId: "", toRoomId: "" });
-        }
-      }
-      // Fall back to a direct parent only when no explicit merge steps exist.
-      if (!rows.length && tree.parentRoomId) {
-        rows.push({
-          index: 0, action: "merge",
-          text: "「" + (tree.leafRoomId || "子群聊") + "」汇入「" +
-                (tree.parentName || tree.parentRoomId) + "」",
-          fromRoomId: tree.leafRoomId || "", toRoomId: tree.parentRoomId,
-        });
-      }
-      const writes = rows.filter((r) => r.action === "merge" && r.fromRoomId && r.toRoomId);
-      return { rows, writes, total: writes.length };
     }

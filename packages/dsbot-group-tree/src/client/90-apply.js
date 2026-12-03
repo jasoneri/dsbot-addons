@@ -1,7 +1,7 @@
 // @segment: apply
     function apply(ctx) {
       services = { uiWorkspace: ctx.uiWorkspace, sessions: ctx.sessions };
-      injectTreeSheetCss();
+      injectGtCss();
 
       // Consume this plugin's room links once; remove the query before navigating.
       const deepLinkedRoom = readRoom();
@@ -64,9 +64,9 @@
               pending = null;
               if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
               menu.setAttribute("data-bt-tree-augmented", "");
-              injectMenuCss();
+              injectGtCss();
 
-              const button = menuButton("fork", "切出子群聊", () => {
+              const button = menuButton("fork", "切出子群", () => {
                 popupTrigger = { el: button, kind: "fork", roomId: room.roomId };
                 setStore({ popup: { kind: "fork", roomId: room.roomId, roomName: room.roomName } });
                 document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
@@ -76,7 +76,6 @@
               augmentMerge(menu, room.roomId, room.roomName);
             }
           }
-          augmentSettings();
           augmentPanelTree();
         };
         const observer = new MutationObserver(augment);

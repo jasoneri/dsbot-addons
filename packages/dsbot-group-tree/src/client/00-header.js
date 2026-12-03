@@ -4,7 +4,7 @@
  *
  * All data comes from the plugin's authenticated HTTP routes. The client never
  * writes host state files or session event streams. It augments the existing
- * context menu and settings surfaces without replacing native host controls.
+ * context menu and group info panel without replacing native host controls.
  */
 window.__ModuleLoader__.load({
   id: "dsbot-group-tree",
@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const ReactDOM = require("react-dom");
     const h = React.createElement;
-    const { useState, useSyncExternalStore } = React;
+    const { useEffect, useRef, useState, useSyncExternalStore } = React;
 
     // Cordis service names; package-level client inject entries control loading.
     const inject = ["slots", "uiWorkspace", "sessions"];

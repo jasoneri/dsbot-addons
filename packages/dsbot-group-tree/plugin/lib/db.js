@@ -4,14 +4,16 @@
  * The single lineage source is the configured bot/dsbot-group-tree.sqlite file,
  * with one edges row per child room. Connections set a busy timeout and WAL
  * before checking user_version; schema changes use BEGIN IMMEDIATE to serialize
- * concurrent initialization. Callers own and close each returned connection.
+ * concurrent initialization. Version 2 adds merge state and the inherited-entry
+ * snapshot while keeping every version 1 row intact. Callers own and close each
+ * returned connection.
  *
  * This module is host-only and dynamically imports node:sqlite on first use.
  *
  * @module dsbot-group-tree/db
  */
 
-export const DB_SCHEMA_VERSION = 1
+export const DB_SCHEMA_VERSION = 2
 export const MAX_TREE_DEPTH = 32
 export const DB_PATH_CODE = 'dsbot-group-tree/db-path-required'
 export const LINEAGE_CYCLE_CODE = 'dsbot-group-tree/lineage-cycle'
@@ -19,11 +21,21 @@ export const LINEAGE_DEPTH_CODE = 'dsbot-group-tree/lineage-depth'
 export const LINEAGE_INVALID_CODE = 'dsbot-group-tree/lineage-invalid'
 
 const ROOM_ID_RE = /^[A-Za-z0-9_$.-]+$/
-const EDGES_DDL = 'CREATE TABLE edges (child_room_id TEXT PRIMARY KEY, parent_room_id TEXT NOT NULL, forked_at TEXT NOT NULL, prompt TEXT NOT NULL)'
-const INSERT_EDGE = 'INSERT INTO edges (child_room_id, parent_room_id, forked_at, prompt) VALUES (?, ?, ?, ?)'
-const SELECT_EDGE = 'SELECT child_room_id, parent_room_id, forked_at, prompt FROM edges WHERE child_room_id = ?'
-const SELECT_ALL_EDGES = 'SELECT child_room_id, parent_room_id, forked_at, prompt FROM edges ORDER BY forked_at, child_room_id'
-const SELECT_CHILDREN = 'SELECT child_room_id, parent_room_id, forked_at, prompt FROM edges WHERE parent_room_id = ? ORDER BY forked_at, child_room_id'
+const EDGE_COLUMNS = 'child_room_id, parent_room_id, forked_at, prompt, status, merged_at, merge_summary, inherited_json'
+const EDGES_DDL = `CREATE TABLE edges (
+  child_room_id TEXT PRIMARY KEY,
+  parent_room_id TEXT NOT NULL,
+  forked_at TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  merged_at TEXT,
+  merge_summary TEXT,
+  inherited_json TEXT NOT NULL DEFAULT '[]'
+)`
+const INSERT_EDGE = `INSERT INTO edges (${EDGE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+const SELECT_EDGE = `SELECT ${EDGE_COLUMNS} FROM edges WHERE child_room_id = ?`
+const SELECT_ALL_EDGES = `SELECT ${EDGE_COLUMNS} FROM edges ORDER BY forked_at, child_room_id`
+const SELECT_CHILDREN = `SELECT ${EDGE_COLUMNS} FROM edges WHERE parent_room_id = ? ORDER BY forked_at, child_room_id`
 const SELECT_PARENT = 'SELECT parent_room_id FROM edges WHERE child_room_id = ?'
 
 const isAbsolutePosixPath = value => value.startsWith('/')
@@ -69,6 +81,21 @@ const assertRoomId = (value, label) => {
   return value
 }
 
+/** Inherited entries are normalized strings; duplicates and blanks are dropped. */
+const normalizeInherited = value => {
+  const list = Array.isArray(value) ? value : []
+  const out = []
+  const seen = new Set()
+  for (const item of list) {
+    if (typeof item !== 'string') continue
+    const text = item.trim()
+    if (!text || seen.has(text)) continue
+    seen.add(text)
+    out.push(text)
+  }
+  return out
+}
+
 const normalizeEdge = edge => {
   const childRoomId = assertRoomId(edge?.childRoomId, 'childRoomId')
   const parentRoomId = assertRoomId(edge?.parentRoomId, 'parentRoomId')
@@ -76,11 +103,61 @@ const normalizeEdge = edge => {
   const prompt = String(edge?.prompt ?? '')
   if (!forkedAt.trim()) throw new Error('forkedAt 不能为空')
   if (!prompt.trim()) throw new Error('prompt 不能为空')
-  return { childRoomId, parentRoomId, forkedAt, prompt }
+  const inherited = normalizeInherited(edge?.inherited)
+  return {
+    childRoomId,
+    parentRoomId,
+    forkedAt,
+    prompt,
+    inherited,
+    inheritedJson: JSON.stringify(inherited),
+  }
+}
+
+/** Parse the stored inherited snapshot; corrupt JSON reads as an empty list. */
+const parseInherited = raw => {
+  if (typeof raw !== 'string' || raw.trim() === '') return []
+  try {
+    const value = JSON.parse(raw)
+    return Array.isArray(value) ? value.filter(item => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+const rowToEdge = row => ({
+  childRoomId: row.child_room_id,
+  parentRoomId: row.parent_room_id,
+  forkedAt: row.forked_at,
+  prompt: row.prompt,
+  status: row.status ?? 'active',
+  mergedAt: row.merged_at ?? null,
+  mergeSummary: row.merge_summary ?? null,
+  inherited: parseInherited(row.inherited_json),
+})
+
+const tableExists = db =>
+  Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='edges'").get())
+
+/** Add any version 2 column missing from an existing edges table. */
+const ensureEdgeColumns = db => {
+  const columns = new Set(db.prepare('PRAGMA table_info(edges)').all().map(column => String(column.name)))
+  if (!columns.has('status')) {
+    db.exec("ALTER TABLE edges ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+  }
+  if (!columns.has('merged_at')) {
+    db.exec('ALTER TABLE edges ADD COLUMN merged_at TEXT')
+  }
+  if (!columns.has('merge_summary')) {
+    db.exec('ALTER TABLE edges ADD COLUMN merge_summary TEXT')
+  }
+  if (!columns.has('inherited_json')) {
+    db.exec("ALTER TABLE edges ADD COLUMN inherited_json TEXT NOT NULL DEFAULT '[]'")
+  }
 }
 
 /**
- * Open SQLite, set PRAGMAs, and initialize the schema transactionally.
+ * Open SQLite, set PRAGMAs, and initialize or migrate the schema transactionally.
  * The caller must close the returned DatabaseSync handle in finally.
  */
 export async function openDb(dbPath) {
@@ -103,7 +180,8 @@ export async function openDb(dbPath) {
       try {
         const current = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
         if (current < DB_SCHEMA_VERSION) {
-          db.exec(EDGES_DDL)
+          if (!tableExists(db)) db.exec(EDGES_DDL)
+          else ensureEdgeColumns(db)
           db.exec(`PRAGMA user_version = ${DB_SCHEMA_VERSION}`)
         }
         db.exec('COMMIT')
@@ -175,6 +253,8 @@ export function lineageUp(rows, roomId, limit = MAX_TREE_DEPTH) {
       parentRoomId: row?.parentRoomId ?? null,
       forkedAt: row?.forkedAt ?? null,
       prompt: row?.prompt ?? null,
+      status: row?.status ?? 'active',
+      mergedAt: row?.mergedAt ?? null,
     })
     if (chain.length - 1 > limit) {
       throw new LineageError(
@@ -203,6 +283,8 @@ export function mergeProjection(chain, nameOf = id => id) {
     parentRoomId: node.parentRoomId,
     parentName: node.parentRoomId ? nameOf(node.parentRoomId) : null,
     forkedAt: node.forkedAt ?? null,
+    status: node.status ?? 'active',
+    mergedAt: node.mergedAt ?? null,
     level,
     action: node.parentRoomId ? 'merge-into-parent' : 'root',
   }))
@@ -238,16 +320,44 @@ export async function putEdge(dbPath, edge) {
         normalized.parentRoomId,
         normalized.forkedAt,
         normalized.prompt,
+        'active',
+        null,
+        null,
+        normalized.inheritedJson,
       )
       db.exec('COMMIT')
       return {
         changes: Number(result.changes),
         childRoomId: normalized.childRoomId,
         parentRoomId: normalized.parentRoomId,
+        inheritedCount: normalized.inherited.length,
       }
     } catch (error) {
       try { db.exec('ROLLBACK') } catch {}
       throw error
+    }
+  } finally {
+    db.close()
+  }
+}
+
+/** Mark a child as merged back into its direct parent and store the brief. */
+export async function markMerged(dbPath, childRoomId, { mergedAt, mergeSummary } = {}) {
+  assertRoomId(childRoomId, 'childRoomId')
+  const at = String(mergedAt ?? '').trim()
+  if (!at) throw new Error('mergedAt 不能为空')
+  const summary = String(mergeSummary ?? '')
+  const db = await openDb(dbPath)
+  try {
+    const result = db.prepare(
+      "UPDATE edges SET status = 'merged', merged_at = ?, merge_summary = ? WHERE child_room_id = ?",
+    ).run(at, summary, childRoomId)
+    return {
+      changes: Number(result.changes),
+      childRoomId,
+      status: 'merged',
+      mergedAt: at,
+      mergeSummary: summary,
     }
   } finally {
     db.close()
@@ -259,12 +369,7 @@ export async function getEdge(dbPath, childRoomId) {
   const db = await openDb(dbPath)
   try {
     const row = db.prepare(SELECT_EDGE).get(childRoomId)
-    return row ? {
-      childRoomId: row.child_room_id,
-      parentRoomId: row.parent_room_id,
-      forkedAt: row.forked_at,
-      prompt: row.prompt,
-    } : null
+    return row ? rowToEdge(row) : null
   } finally {
     db.close()
   }
@@ -273,12 +378,7 @@ export async function getEdge(dbPath, childRoomId) {
 export async function allEdges(dbPath) {
   const db = await openDb(dbPath)
   try {
-    return db.prepare(SELECT_ALL_EDGES).all().map(row => ({
-      childRoomId: row.child_room_id,
-      parentRoomId: row.parent_room_id,
-      forkedAt: row.forked_at,
-      prompt: row.prompt,
-    }))
+    return db.prepare(SELECT_ALL_EDGES).all().map(rowToEdge)
   } finally {
     db.close()
   }
@@ -311,6 +411,7 @@ export async function probeDb(dbPath) {
     const master = db.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all()
     const tables = master.filter(row => row.type === 'table').map(row => row.name)
     const columns = db.prepare('PRAGMA table_info(edges)').all()
+    const columnNames = columns.map(column => column.name)
     const primaryKeys = columns.filter(column => Number(column.pk) > 0).map(column => column.name)
     if (busyTimeout < 5000) throw new Error(`busy_timeout=${busyTimeout} < 5000`)
     if (journalMode !== 'wal') throw new Error(`journal_mode=${journalMode} != wal`)
@@ -318,6 +419,9 @@ export async function probeDb(dbPath) {
     if (tables.length !== 1 || tables[0] !== 'edges') throw new Error(`sqlite_master 业务表不是单表 edges：${JSON.stringify(tables)}`)
     if (primaryKeys.length !== 1 || primaryKeys[0] !== 'child_room_id') {
       throw new Error(`edges 主键不是 child_room_id：${JSON.stringify(primaryKeys)}`)
+    }
+    for (const required of ['status', 'merged_at', 'merge_summary', 'inherited_json']) {
+      if (!columnNames.includes(required)) throw new Error(`edges 缺少列 ${required}`)
     }
     return {
       dbPath,
@@ -336,7 +440,57 @@ export async function probeDb(dbPath) {
   }
 }
 
-/** Build lineage and child groups from SQLite, decorating ids with display names. */
+/**
+ * Build the nested connected subtree around `roomId`: the topmost ancestor is
+ * the root, `roomId` itself is role "self", ancestors above it are "ancestor",
+ * and every other node below is "descendant".
+ */
+function buildSubtree(rows, roomId, nameOf) {
+  const byChild = new Map(rows.map(row => [row.childRoomId, row]))
+  const childrenByParent = new Map()
+  for (const row of rows) {
+    if (!childrenByParent.has(row.parentRoomId)) childrenByParent.set(row.parentRoomId, [])
+    childrenByParent.get(row.parentRoomId).push(row)
+  }
+
+  const ancestors = new Set()
+  const seen = new Set([roomId])
+  let rootId = roomId
+  let current = byChild.get(roomId)?.parentRoomId ?? null
+  while (current) {
+    if (seen.has(current)) {
+      throw new LineageError(
+        `血缘成环：${[...seen, current].join(' -> ')}`,
+        LINEAGE_CYCLE_CODE,
+      )
+    }
+    seen.add(current)
+    ancestors.add(current)
+    rootId = current
+    current = byChild.get(current)?.parentRoomId ?? null
+  }
+
+  const roleOf = id => (id === roomId ? 'self' : ancestors.has(id) ? 'ancestor' : 'descendant')
+  const build = (id, depth) => {
+    if (depth > MAX_TREE_DEPTH) {
+      throw new LineageError(`血缘深度超过 ${MAX_TREE_DEPTH} 层：${id}`, LINEAGE_DEPTH_CODE)
+    }
+    const edge = byChild.get(id) ?? null
+    return {
+      id,
+      name: nameOf(id),
+      prompt: edge?.prompt ?? null,
+      forkedAt: edge?.forkedAt ?? null,
+      status: edge?.status ?? 'active',
+      mergedAt: edge?.mergedAt ?? null,
+      role: roleOf(id),
+      children: (childrenByParent.get(id) ?? []).map(row => build(row.childRoomId, depth + 1)),
+    }
+  }
+  return build(rootId, 0)
+}
+
+/** Build lineage, direct children and the whole connected subtree from SQLite. */
 export async function buildTree(dbPath, roomId, options = {}) {
   assertRoomId(roomId, 'roomId')
   const names = options?.names instanceof Map
@@ -347,12 +501,7 @@ export async function buildTree(dbPath, roomId, options = {}) {
   try {
     // Report PRAGMA values from the same connection used for the query.
     const connection = connectionPragma(db)
-    const rows = db.prepare(SELECT_ALL_EDGES).all().map(row => ({
-      childRoomId: row.child_room_id,
-      parentRoomId: row.parent_room_id,
-      forkedAt: row.forked_at,
-      prompt: row.prompt,
-    }))
+    const rows = db.prepare(SELECT_ALL_EDGES).all().map(rowToEdge)
     const selfEdge = rows.find(row => row.childRoomId === roomId) ?? null
     const hasParent = Boolean(selfEdge && selfEdge.parentRoomId)
     const parentRoomId = hasParent ? selfEdge.parentRoomId : null
@@ -376,9 +525,13 @@ export async function buildTree(dbPath, roomId, options = {}) {
         parentName: nameOf(roomId),
         childName: nameOf(row.childRoomId),
         forkedAt: row.forkedAt ?? null,
+        prompt: row.prompt,
+        status: row.status,
+        mergedAt: row.mergedAt,
         pending: 0,
         conflicts: 0,
       }))
+    const subtree = buildSubtree(rows, roomId, nameOf)
     return {
       ok: true,
       verb: 'tree',
@@ -390,6 +543,7 @@ export async function buildTree(dbPath, roomId, options = {}) {
       parentRoomId,
       parentName,
       groups,
+      subtree,
       direction: projection.direction,
       leafRoomId: projection.leafRoomId,
       rootRoomId: projection.rootRoomId,

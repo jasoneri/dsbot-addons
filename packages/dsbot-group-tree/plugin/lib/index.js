@@ -52,16 +52,19 @@ const resolveDbPath = (ctx, config) => {
 const forkHandler = (ctx, config) => async request => {
   let body = {}
   try { body = await request.json() } catch { body = {} }
+  // Inspect is a read-only dialog preflight and never touches SQLite.
+  const inspect = body?.mode === 'inspect'
   let paths
   try {
-    paths = resolveHostPaths(ctx, config)
+    const memoryRoot = resolveMemoryRoot(ctx, config)
+    paths = { memoryRoot, dbPath: inspect ? null : resolveDbPath(ctx, config) }
   } catch (error) {
     const message = String(error?.message ?? error)
     if (error instanceof DbPathError) return dbPathError('fork')(message)
     return memoryRootError('fork')(message)
   }
   try {
-    return json(await performFork(botChannel(ctx), body, paths))
+    return json(await performFork(botChannel(ctx), body, { ...paths, llm: resolveLlm(ctx) }))
   } catch (error) {
     const message = String(error?.message ?? error)
     return json({
@@ -95,7 +98,7 @@ const mergeHandler = (ctx, config) => async request => {
   }
   try {
     const names = await loadRoomNames(ctx)
-    return json(await performMerge(botChannel(ctx), body, { ...paths, names }))
+    return json(await performMerge(botChannel(ctx), body, { ...paths, names, llm: resolveLlm(ctx) }))
   } catch (error) {
     const message = String(error?.message ?? error)
     return json({
@@ -187,6 +190,16 @@ const resolveHostPaths = (ctx, config) => {
   const memoryRoot = resolveMemoryRoot(ctx, config)
   const dbPath = resolveDbPath(ctx, config)
   return { memoryRoot, dbPath }
+}
+
+/** The host model service is optional; drafts degrade when it is absent. */
+const resolveLlm = ctx => {
+  try {
+    if (typeof ctx?.get === 'function') return ctx.get('llm') ?? null
+    return ctx?.llm ?? null
+  } catch {
+    return null
+  }
 }
 
 /** Display names are optional decoration; room ids remain authoritative. */

@@ -3,25 +3,36 @@
  * Deterministic group forking with transactional lineage and rollback.
  *
  * Workflow: validate all inputs and memory reads, create the child through the
- * host's owner channel, insert the SQLite edge, write the human notice and
- * selected memory files, then draft the child goal. SQLite is the only machine
- * lineage source. Any post-creation failure attempts to remove both child and
- * edge while preserving unknown files.
+ * host's owner channel, insert the SQLite edge with its inherited snapshot,
+ * write the human notice, the byte-identical parent memory review and selected
+ * topics, optionally draft a parent background summary, then draft the child
+ * goal. SQLite is the only machine lineage source. Any post-creation failure
+ * attempts to remove both child and edge while preserving unknown files.
  *
  * Room state is changed only through fixed /api/bot operations on an in-process
  * owner peer. Callers cannot select arbitrary endpoints or host operations.
+ *
+ * `mode: 'inspect'` is a read-only preflight for the fork dialog: it returns the
+ * parent name, the default child name and the parent topics that can be carried.
  */
-import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { deleteEdge, putEdge } from './db.js'
+import { draftParentSummary } from './brief.js'
 
-/** The derived topic contains only sanitized inherited entries. */
+/** The derived topic is a byte-for-byte copy of the parent MEMORY.md. */
 export const DERIVED_NAME = '父群记忆回顾.md'
+/** Optional model-drafted background, kept out of the 2000-char notice. */
+export const PARENT_SUMMARY_NAME = '父群背景摘要.md'
 export const MAIN_MEMORY = 'MEMORY.md'
 /** Match the host's room notice and member limits. */
 export const ROOM_NOTICE_MAX = 2000
 export const ROOM_MAX_MEMBERS = 12
+/** Room names are display text, but keep them compact in the tree. */
+export const CHILD_NAME_MAX = 60
+
+/** Parent room fields copied to the child when present and non-empty. */
+const INHERITED_CONFIG_KEYS = ['workDir', 'extraDirs', 'permission', 'mode']
 
 const pad = n => String(n).padStart(2, '0')
 const squash = value => String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -52,6 +63,7 @@ export class ForkError extends Error {
 }
 
 const ROOT_CODE = 'dsbot-group-tree/memory-root-required'
+const DB_CODE = 'dsbot-group-tree/db-path-required'
 
 const resolveMemoryRoot = options => {
   const root = options?.memoryRoot
@@ -59,6 +71,21 @@ const resolveMemoryRoot = options => {
     throw new ForkError('memoryRoot 未注入：需要宿主 profileContext.home 派生的绝对路径', ROOT_CODE)
   }
   return root
+}
+
+const resolveDbPath = options => {
+  const dbPath = options?.dbPath
+  if (typeof dbPath !== 'string' || dbPath.trim() === '' || !dbPath.startsWith('/')) {
+    throw new ForkError('dbPath 未注入：需要宿主 profileContext.home 派生的绝对路径', DB_CODE)
+  }
+  return dbPath
+}
+
+const assertParentRoomId = value => {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_$.-]+$/.test(value)) {
+    throw new ForkError(`非法 parentRoomId：${JSON.stringify(value)}`)
+  }
+  return value
 }
 
 /** Compose the human-readable lineage line stored in the child notice. */
@@ -87,6 +114,33 @@ export function composeNotice({ parentNotice, parentName, when, prompt }) {
   }
 }
 
+/** Default display name when the dialog did not provide one. */
+export function defaultChildName(parentName) {
+  const name = squash(parentName) || '父群'
+  return [...`${name} · 分支`].slice(0, CHILD_NAME_MAX).join('')
+}
+
+const resolveChildName = (input, parentName) => {
+  const requested = squash(input?.childName ?? '')
+  const name = [...(requested || defaultChildName(parentName))].slice(0, CHILD_NAME_MAX).join('')
+  if (!name) throw new ForkError('子群名为空')
+  return name
+}
+
+/**
+ * List the parent memory topics a child may carry. The main memory and this
+ * plugin's own generated files are excluded because the fork writes them itself.
+ */
+export async function listParentTopics(parentDir) {
+  const entries = await readdir(parentDir).catch(error => {
+    if (error?.code === 'ENOENT') return []
+    throw error
+  })
+  return entries
+    .filter(name => name.endsWith('.md') && name !== MAIN_MEMORY && name !== DERIVED_NAME && name !== PARENT_SUMMARY_NAME)
+    .sort()
+}
+
 const META = /\s*\[([A-Za-z][\w-]*:[^\];]*(?:;\s*[A-Za-z][\w-]*:[^\];]*)*)\]\s*$/
 /** Normalize inherited bullets, excluding the memory index and entry metadata. */
 export function inheritedEntries(text) {
@@ -104,17 +158,6 @@ export function inheritedEntries(text) {
     if (stripped.trim()) out.push(squash(stripped).toLowerCase())
   }
   return [...new Set(out)].sort()
-}
-
-/** Create a sanitized derived topic from normalized inherited bullets only. */
-const sanitizedDerived = bytes => {
-  const entries = inheritedEntries(bytes.toString('utf8'))
-  const lines = [
-    '# 父群记忆回顾（sanitized）',
-    ...entries.map(entry => `- ${entry}`),
-    '',
-  ].join('\n')
-  return { bytes: Buffer.from(lines, 'utf8'), entries }
 }
 
 /**
@@ -181,13 +224,28 @@ async function collectCarried(parentDir, requested, prompt) {
   const available = new Set(entries.filter(name => name.endsWith('.md') && name !== MAIN_MEMORY))
   const out = []
   for (const name of names) {
-    if (name.includes('/') || name.includes('\\') || name === MAIN_MEMORY || name === DERIVED_NAME) {
+    if (name.includes('/') || name.includes('\\') || name === MAIN_MEMORY ||
+        name === DERIVED_NAME || name === PARENT_SUMMARY_NAME) {
       throw new ForkError(`非法 topic 名：${JSON.stringify(name)}`)
     }
     if (!available.has(name)) throw new ForkError(`父群没有点名的 topic：${name}`)
     const bytes = await readFile(join(parentDir, name))
     validateMemoryFile(name, bytes, 16000)
     out.push({ name, bytes })
+  }
+  return out
+}
+
+/** Copy parent room configuration fields that exist and are non-empty. */
+function inheritParentConfig(room) {
+  const out = {}
+  for (const key of INHERITED_CONFIG_KEYS) {
+    const value = room?.[key]
+    if (value === undefined || value === null) continue
+    if (typeof value === 'string' && value.trim() === '') continue
+    if (Array.isArray(value) && value.length === 0) continue
+    if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) continue
+    out[key] = value
   }
   return out
 }
@@ -224,22 +282,41 @@ export function botChannel(ctx) {
   }
 }
 
+/** Read-only preflight for the fork dialog. */
+async function inspectFork(bot, input, options) {
+  const memoryRoot = resolveMemoryRoot(options)
+  const parentRoomId = assertParentRoomId(input.parentRoomId)
+  const state = await bot.call('state', {})
+  if (!Array.isArray(state?.rooms)) {
+    throw new ForkError('/api/bot state 未返回 rooms 数组', 'dsbot-group-tree/state-unavailable')
+  }
+  const parentRoom = state.rooms.find(room => room.id === parentRoomId)
+  if (!parentRoom) throw new ForkError(`父群不存在：${parentRoomId}`)
+  const parentName = String(parentRoom.name ?? parentRoomId)
+  const topics = await listParentTopics(join(memoryRoot, 'groups', parentRoomId))
+  return {
+    ok: true,
+    verb: 'fork',
+    mode: 'inspect',
+    parentRoomId,
+    parentName,
+    defaultChildName: defaultChildName(parentName),
+    topics,
+  }
+}
+
 /**
  * @param {{call:(endpoint:string,payload?:object)=>Promise<any>}} bot
- * @param {{parentRoomId:string,prompt:string,carriedTopics?:string[],childName?:string,forkedBy?:string}} input
- * @param {{memoryRoot?:string,dbPath?:string,now?:Date}} options
+ * @param {{mode?:'inspect'|'execute',parentRoomId:string,prompt?:string,carriedTopics?:string[],childName?:string,includeParentSummary?:boolean,forkedBy?:string}} input
+ * @param {{memoryRoot?:string,dbPath?:string,llm?:object|null,now?:Date}} options
  */
 export async function performFork(bot, input = {}, options = {}) {
+  if (input?.mode === 'inspect') return inspectFork(bot, input, options)
+
   const memoryRoot = resolveMemoryRoot(options)
-  const dbPath = options?.dbPath
-  if (typeof dbPath !== 'string' || dbPath.trim() === '' || !dbPath.startsWith('/')) {
-    throw new ForkError('dbPath 未注入：需要宿主 profileContext.home 派生的绝对路径', 'dsbot-group-tree/db-path-required')
-  }
+  const dbPath = resolveDbPath(options)
   const now = options.now ?? new Date()
-  if (typeof input.parentRoomId !== 'string' || !/^[A-Za-z0-9_$.-]+$/.test(input.parentRoomId)) {
-    throw new ForkError(`非法 parentRoomId：${JSON.stringify(input.parentRoomId)}`)
-  }
-  const parentRoomId = input.parentRoomId
+  const parentRoomId = assertParentRoomId(input.parentRoomId)
   const prompt = squash(input.prompt)
   if (!prompt) throw new ForkError('缺少 prompt（fork 目标）')
 
@@ -267,14 +344,13 @@ export async function performFork(bot, input = {}, options = {}) {
     when: now,
     prompt,
   })
-  const baseName = squash(input.childName ?? `${parentName} · fork`).slice(0, 50)
-  const childName = `${baseName}-${randomUUID().slice(0, 6)}`
-  if (!childName) throw new ForkError('子群名为空')
+  const childName = resolveChildName(input, parentName)
 
-  const inherited = []
-  for (const bytes of [memoryBytes, ...carried.map(entry => entry.bytes)]) {
-    if (bytes !== null) inherited.push(...inheritedEntries(bytes.toString('utf8')))
-  }
+  const inherited = [...new Set(
+    [memoryBytes, ...carried.map(entry => entry.bytes)]
+      .filter(bytes => bytes !== null)
+      .flatMap(bytes => inheritedEntries(bytes.toString('utf8'))),
+  )].sort()
 
   // The host owns room state; notice and mode are applied separately.
   const admin = typeof parentRoom.admin === 'string' && members.includes(parentRoom.admin)
@@ -303,11 +379,17 @@ export async function performFork(bot, input = {}, options = {}) {
       parentRoomId,
       forkedAt,
       prompt,
+      inherited,
     })
     edgeWritten = true
 
-    // The room notice is a human summary, never a lineage sidecar.
-    await bot.call('update-room', { id: childRoomId, notice: noticePlan.notice })
+    // The room notice is a human summary, never a lineage sidecar. Parent
+    // runtime settings are copied so the child can actually run the branch.
+    await bot.call('update-room', {
+      id: childRoomId,
+      notice: noticePlan.notice,
+      ...inheritParentConfig(parentRoom),
+    })
 
     // Write only the selected child memory topics.
     childDir = join(memoryRoot, 'groups', childRoomId)
@@ -321,13 +403,31 @@ export async function performFork(bot, input = {}, options = {}) {
     }
     await mkdir(childDir, { recursive: true })
     const derivedName = memoryBytes === null ? null : DERIVED_NAME
-    const derived = derivedName === null ? null : sanitizedDerived(memoryBytes)
     writtenNames = [
       ...(derivedName === null ? [] : [derivedName]),
       ...carried.map(entry => entry.name),
     ]
-    if (derived !== null) await writeFile(join(childDir, derivedName), derived.bytes)
+    // Byte-for-byte copy: case and [source:...] metadata stay intact.
+    if (memoryBytes !== null) await writeFile(join(childDir, derivedName), memoryBytes)
     for (const entry of carried) await writeFile(join(childDir, entry.name), entry.bytes)
+
+    // Optional parent background; a missing model or empty room never blocks
+    // the fork, it only reports the degradation.
+    let summaryStatus = 'skipped'
+    if (input.includeParentSummary === true) {
+      const draft = await draftParentSummary({
+        bot,
+        llm: options.llm,
+        roomId: parentRoomId,
+        roomName: parentName,
+        prompt,
+      })
+      summaryStatus = draft.status
+      if (draft.status === 'ok' && draft.text) {
+        await writeFile(join(childDir, PARENT_SUMMARY_NAME), `${draft.text}\n`, 'utf8')
+        writtenNames.push(PARENT_SUMMARY_NAME)
+      }
+    }
 
     // Draft the fork goal through the host's native goal mechanism.
     await bot.call('goal-draft', { roomId: childRoomId, text: prompt.slice(0, 2000) })
@@ -335,6 +435,7 @@ export async function performFork(bot, input = {}, options = {}) {
     return {
       ok: true,
       verb: 'fork',
+      mode: 'execute',
       implemented: true,
       forked: true,
       parentRoomId,
@@ -346,6 +447,8 @@ export async function performFork(bot, input = {}, options = {}) {
       lineageStore: 'sqlite:edges',
       carried: carried.map(entry => entry.name),
       derived: derivedName,
+      inheritedCount: inherited.length,
+      summaryStatus,
       noticeChars: noticePlan.notice.length,
     }
   } catch (error) {
