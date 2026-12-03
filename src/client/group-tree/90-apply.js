@@ -1,4 +1,65 @@
 // @segment: apply
+    // >>> ADDONS-GT-DISPOSE
+    /* Remove every DOM artifact this component injected, including panels and
+     * menus that are open at unmount time. Takes document and the popup
+     * closer as arguments so the offline test can drive it with a fake DOM. */
+    function addonsGtDisposeDom(doc, close) {
+      try {
+        if (typeof close === "function") close();
+      } catch (e) {
+        // Closing the React popup is best-effort during teardown.
+      }
+      if (!doc) return;
+      const removeAll = (selector) => {
+        let nodes = [];
+        try {
+          nodes = Array.from(doc.querySelectorAll(selector));
+        } catch (e) {
+          nodes = [];
+        }
+        for (const node of nodes) {
+          try {
+            if (node && typeof node.remove === "function") node.remove();
+            else if (node && node.parentNode) node.parentNode.removeChild(node);
+          } catch (e) {
+            // Keep unwinding the remaining artifacts.
+          }
+        }
+      };
+      try {
+        const style = typeof doc.getElementById === "function"
+          ? doc.getElementById("bt-tree-lineage-style")
+          : null;
+        if (style && style.parentNode) style.parentNode.removeChild(style);
+        else if (style && typeof style.remove === "function") style.remove();
+      } catch (e) {
+        // The stylesheet may already be detached.
+      }
+      removeAll("style[data-bt-tree-tt-css]");
+      removeAll("[data-bt-tree-panel]");
+      removeAll("[data-bt-tree-state-hint]");
+      removeAll("[data-bt-tree-layer]");
+      removeAll("[data-bt-tree-scrim]");
+      removeAll("[data-bt-tree-augmented]");
+      removeAll("[data-bt-tree-row]");
+      let marked = [];
+      try {
+        marked = Array.from(doc.querySelectorAll("[data-bt-tree-lineage-room]"));
+      } catch (e) {
+        marked = [];
+      }
+      for (const node of marked) {
+        try {
+          if (node && typeof node.removeAttribute === "function") {
+            node.removeAttribute("data-bt-tree-lineage-room");
+          }
+        } catch (e) {
+          // Attribute cleanup is best-effort.
+        }
+      }
+    }
+    // <<< ADDONS-GT-DISPOSE
+
     function apply(ctx) {
       services = { uiWorkspace: ctx.uiWorkspace, sessions: ctx.sessions };
       injectGtCss();
@@ -81,7 +142,10 @@
         const observer = new MutationObserver(augment);
         observer.observe(document.body, { childList: true, subtree: true });
         augment();
-        return () => observer.disconnect();
+        return () => {
+          observer.disconnect();
+          addonsGtDisposeDom(document, closePopup);
+        };
       });
 
       // Register the overlay immediately or when its host slot becomes available.

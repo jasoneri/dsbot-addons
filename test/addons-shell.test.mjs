@@ -485,6 +485,240 @@ test('addons shell: explicit host inactivity gates mounting while unknown host s
   assert.equal(disposals.todolist, 2)
 })
 
+function fakeEventSources() {
+  const instances = []
+  class FakeEventSource {
+    constructor(url, options) {
+      this.url = url
+      this.options = options
+      this.listeners = new Map()
+      this.closed = false
+      instances.push(this)
+    }
+    addEventListener(type, listener) {
+      if (!this.listeners.has(type)) this.listeners.set(type, [])
+      this.listeners.get(type).push(listener)
+    }
+    removeEventListener(type, listener) {
+      const list = this.listeners.get(type) || []
+      const index = list.indexOf(listener)
+      if (index >= 0) list.splice(index, 1)
+    }
+    close() { this.closed = true }
+    emit(type, payload) {
+      for (const listener of (this.listeners.get(type) || []).slice()) {
+        listener({ data: JSON.stringify(payload) })
+      }
+    }
+  }
+  return { FakeEventSource, instances }
+}
+
+async function loadShell({ EventSource: EventSourceImpl, fetchImpl } = {}) {
+  const source = await readFile(clientUrl, 'utf8')
+  const storage = new Map()
+  let definition = null
+  const windowMock = {
+    localStorage: {
+      getItem: key => (storage.has(key) ? storage.get(key) : null),
+      setItem: (key, value) => { storage.set(key, String(value)) },
+    },
+    __ModuleLoader__: {
+      load(value) { definition = value },
+    },
+  }
+  new Function('window', 'EventSource', 'fetch', source)(
+    windowMock,
+    EventSourceImpl,
+    fetchImpl || (() => Promise.reject(new Error('offline'))),
+  )
+  assert.ok(definition, 'bundle must call window.__ModuleLoader__.load')
+  return definition.factory(() => ({}))
+}
+
+function lifecycleCtx() {
+  const state = { live: 0, definitions: [], disposals: [], effects: [] }
+  const ctx = {
+    effect(effect) {
+      const dispose = effect()
+      if (typeof dispose === 'function') state.effects.push(dispose)
+      return dispose
+    },
+    plugin(definition) {
+      state.definitions.push(definition)
+      state.live += 1
+      let disposed = false
+      return {
+        dispose() {
+          if (disposed) return
+          disposed = true
+          state.live -= 1
+          state.disposals.push(definition.name)
+        },
+      }
+    },
+  }
+  return { ctx, state }
+}
+
+test('addons shell: an SSE snapshot unmounts a component the host disables', async () => {
+  const { FakeEventSource, instances } = fakeEventSources()
+  const exported = await loadShell({ EventSource: FakeEventSource })
+  const { ctx, state } = lifecycleCtx()
+  const disposeRoot = exported.apply(ctx)
+
+  assert.equal(state.live, 3, 'the saved switches mount all three before any event')
+  assert.equal(instances.length, 1)
+  assert.equal(instances[0].url, '/api/dsbot-addons/components/events')
+  assert.deepEqual(instances[0].options, { withCredentials: true })
+
+  instances[0].emit('snapshot', {
+    rev: 1,
+    components: { sidebarEnhance: true, groupTree: true, todolist: true },
+    hostActive: { sidebarEnhance: true, groupTree: false, todolist: true },
+  })
+  assert.equal(state.live, 2, 'hostActive.groupTree=false must dispose only that fibre')
+  assert.deepEqual(state.disposals, ['dsbot-addons/groupTree'])
+  assert.equal(state.definitions.filter(def => def.name === 'dsbot-addons/sidebarEnhance').length, 1)
+  assert.equal(state.definitions.filter(def => def.name === 'dsbot-addons/todolist').length, 1)
+
+  disposeRoot()
+  assert.equal(instances[0].closed, true, 'root dispose must close the stream')
+
+  const plain = await loadShell()
+  const plainHost = lifecycleCtx()
+  const disposePlain = plain.apply(plainHost.ctx)
+  assert.equal(plainHost.state.live, 3, 'a missing EventSource must leave the shell usable')
+  disposePlain()
+})
+
+test('addons shell: a later SSE snapshot remounts a host-enabled component without duplicates', async () => {
+  const { FakeEventSource, instances } = fakeEventSources()
+  const exported = await loadShell({ EventSource: FakeEventSource })
+  const { ctx, state } = lifecycleCtx()
+  const disposeRoot = exported.apply(ctx)
+
+  instances[0].emit('snapshot', {
+    rev: 1,
+    components: { sidebarEnhance: true, groupTree: true, todolist: true },
+    hostActive: { sidebarEnhance: true, groupTree: false, todolist: true },
+  })
+  assert.equal(state.live, 2)
+
+  instances[0].emit('snapshot', {
+    rev: 2,
+    components: { sidebarEnhance: true, groupTree: true, todolist: true },
+    hostActive: { sidebarEnhance: true, groupTree: true, todolist: true },
+  })
+  assert.equal(state.live, 3, 'groupTree must mount again when its host entry returns')
+  assert.equal(state.definitions.filter(def => def.name === 'dsbot-addons/groupTree').length, 2)
+  assert.equal(state.definitions.filter(def => def.name === 'dsbot-addons/sidebarEnhance').length, 1)
+  assert.equal(state.definitions.filter(def => def.name === 'dsbot-addons/todolist').length, 1)
+
+  instances[0].emit('snapshot', {
+    rev: 2,
+    components: { sidebarEnhance: true, groupTree: true, todolist: true },
+    hostActive: { sidebarEnhance: true, groupTree: true, todolist: true },
+  })
+  assert.equal(state.live, 3, 'replaying the same snapshot must not stack fibres')
+  assert.equal(state.definitions.length, 4)
+
+  disposeRoot()
+})
+
+async function groupTreeDisposeCore() {
+  const source = await readFile(clientUrl, 'utf8')
+  const startMarker = '// >>> ADDONS-GT-DISPOSE'
+  const endMarker = '// <<< ADDONS-GT-DISPOSE'
+  const start = source.indexOf(startMarker)
+  const end = source.indexOf(endMarker)
+  assert.notEqual(start, -1, 'ADDONS-GT-DISPOSE start marker must exist')
+  assert.notEqual(end, -1, 'ADDONS-GT-DISPOSE end marker must exist')
+  assert.equal(source.indexOf(startMarker, start + 1), -1)
+  assert.equal(source.indexOf(endMarker, end + 1), -1)
+  assert.ok(end > start)
+  assert.match(source, /observer\.disconnect\(\);\s*addonsGtDisposeDom\(document, closePopup\)/)
+  const core = source.slice(start + startMarker.length, end)
+  return new Function(`${core}\nreturn { addonsGtDisposeDom }`)()
+}
+
+function fakeArtifactDocument() {
+  const nodes = []
+  const make = (tag, attributes = {}) => {
+    const node = {
+      tag,
+      attrs: new Set(Object.keys(attributes)),
+      removed: false,
+      parentNode: null,
+      remove() { this.removed = true },
+      removeAttribute(name) { this.attrs.delete(name) },
+      hasAttribute(name) { return this.attrs.has(name) },
+    }
+    nodes.push(node)
+    return node
+  }
+  const style = make('style', { 'data-bt-tree-tt-css': '' })
+  style.id = 'bt-tree-lineage-style'
+  const detached = {
+    count: 0,
+    removeChild(child) {
+      child.removed = true
+      this.count += 1
+    },
+  }
+  style.parentNode = detached
+  make('section', { 'data-bt-tree-panel': '' })
+  make('div', { 'data-bt-tree-state-hint': '' })
+  make('div', { 'data-bt-tree-layer': 'popup' })
+  make('div', { 'data-bt-tree-scrim': '' })
+  const menu = make('div', { 'data-bt-tree-augmented': '' })
+  menu.attrs.add('data-bt-tree-lineage-room')
+  make('div', { 'data-bt-tree-row': '' })
+  const markedOnly = make('div', { 'data-bt-tree-lineage-room': 'room-1' })
+  const document = {
+    getElementById(id) {
+      return id === style.id && !style.removed ? style : null
+    },
+    querySelectorAll(selector) {
+      return nodes.filter(node => {
+        if (node.removed) return false
+        if (selector === 'style[data-bt-tree-tt-css]') {
+          return node.tag === 'style' && node.attrs.has('data-bt-tree-tt-css')
+        }
+        const attribute = selector.match(/^\[([^\]]+)\]$/)?.[1]
+        return attribute ? node.attrs.has(attribute) : false
+      })
+    },
+  }
+  return { document, style, detached, markedOnly }
+}
+
+test('addons shell: group tree disposer clears injected style, panels, layers and open menus', async () => {
+  const { addonsGtDisposeDom } = await groupTreeDisposeCore()
+  const dom = fakeArtifactDocument()
+  let closes = 0
+
+  addonsGtDisposeDom(dom.document, () => { closes += 1 })
+
+  assert.equal(closes, 1, 'the open popup must be closed through its store')
+  for (const selector of [
+    'style[data-bt-tree-tt-css]',
+    '[data-bt-tree-panel]',
+    '[data-bt-tree-state-hint]',
+    '[data-bt-tree-layer]',
+    '[data-bt-tree-scrim]',
+    '[data-bt-tree-augmented]',
+    '[data-bt-tree-row]',
+    '[data-bt-tree-lineage-room]',
+  ]) {
+    assert.equal(dom.document.querySelectorAll(selector).length, 0, selector)
+  }
+  assert.equal(dom.style.removed, true)
+  assert.equal(dom.detached.count, 1, 'the injected stylesheet must detach from head')
+  assert.equal(dom.markedOnly.removed, false, 'native menus keep their node; only the marker is stripped')
+  assert.equal(dom.markedOnly.hasAttribute('data-bt-tree-lineage-room'), false)
+})
+
 test('addons shell: the built bundle loads as one dsbot-addons module exposing the shell inject list', async () => {
   const source = await readFile(clientUrl, 'utf8')
   let definition = null

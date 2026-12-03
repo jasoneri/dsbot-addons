@@ -16,8 +16,19 @@ function apply(ctx) {
   addonsAcquireStyles();
   addonsRegisterSettings(ctx);
   addonsLoadFromServer(switches);
+  var closeEvents = addonsSubscribeEvents(switches);
+  if (ctx && typeof ctx.effect === "function") {
+    ctx.effect(function () {
+      return closeEvents;
+    });
+  }
 
   return function dispose() {
+    try {
+      closeEvents();
+    } catch (e) {
+      // The stream may already be closed by the effect disposer.
+    }
     if (addonsSwitches === switches) addonsSwitches = null;
     try {
       switches.disposeAll();

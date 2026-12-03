@@ -165,9 +165,11 @@ dsh plugin --profile web add file:.
 
 `GET /api/dsbot-addons/components` 免 actor。`PUT` 必须携带非空 `X-Dsbot-Addons-Actor` 头：缺失或空白返回 `400`，未知组件键或非布尔值返回 `400`，`rev` 过期返回 `409`。写入成功后 `rev` 递增，并原子替换 `data/dsbot-addons/components.json`。
 
+`GET /api/dsbot-addons/components/events` 以 `text/event-stream`（`no-store`）持续推送同一份状态：连接建立后先发一帧 `event: snapshot`，此后每当宿主组件条目挂载/卸载或另一标签页修改开关，都会立即再推一帧；每帧 `data` 含 `{rev, components, hostActive}`。浏览器就地应用这些帧，组件的挂载与卸载无需刷新页面。
+
 | 所属范围 | 存储路径 / HTTP 路由 | 用途说明 |
 | --- | --- | --- |
-| **插件总控** | `data/dsbot-addons/components.json` · `GET\|PUT /api/dsbot-addons/components` | 使用原子 CAS 持久化运行时三组件开关状态。 |
+| **插件总控** | `data/dsbot-addons/components.json` · `GET\|PUT /api/dsbot-addons/components` · `GET /api/dsbot-addons/components/events` | 使用原子 CAS 持久化运行时三组件开关状态；事件接口推送快照。 |
 | **Sidebar Enhance** | `data/dsbot-sidebar-enhance/{section-colors,settings}.json` · `GET\|PUT /api/dsbot-sidebar-enhance/{section-colors,settings}` | 跨端同步 12 色分组调色板与 8 项 UI 设置（含 `rev` 409 冲突保护）。 |
 | **Group Tree** | `bot/dsbot-group-tree.sqlite` · `POST /api/dsbot-group-tree/{fork,merge,tree}` | WAL SQLite `edges` 血缘账本及事务式切群、预览与汇回接口。 |
 | **Todolist** | `data/dsbot-todolist/todos.sqlite` · `GET\|PUT /api/dsbot-todolist/todos` · `POST /api/dsbot-todolist/{capture,resume-mark}` | WAL SQLite 会话待办、静默断点快照及一键推进统计。 |

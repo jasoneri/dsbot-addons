@@ -126,6 +126,7 @@
       if (typeof document === "undefined" || !document.head) return;
       if (document.querySelector("style[data-bt-tree-tt-css]")) return;
       const style = document.createElement("style");
+      style.id = "bt-tree-lineage-style";
       style.setAttribute("data-bt-tree-tt-css", "");
       style.textContent = GT_CSS;
       document.head.appendChild(style);

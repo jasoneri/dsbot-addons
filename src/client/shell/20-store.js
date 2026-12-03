@@ -132,10 +132,12 @@ function addonsComponentsRequest(method, payload) {
 function addonsLoadFromServer(switches) {
   return addonsComponentsRequest("GET", null).then(function (result) {
     if (result.status !== 200 || !result.body || result.body.ok !== true) return false;
+    var rev = typeof result.body.rev === "number" ? result.body.rev : 0;
+    if (rev < addonsSwitchState.rev) return false;
     var components = addonsNormalizeComponents(result.body.components);
     var hostActive = addonsNormalizeHostActive(result.body.hostActive);
     addonsSetSwitchState({
-      rev: typeof result.body.rev === "number" ? result.body.rev : 0,
+      rev: rev,
       components: components,
       hostActive: hostActive,
       source: "server",
@@ -147,4 +149,61 @@ function addonsLoadFromServer(switches) {
   }).catch(function () {
     return false;
   });
+}
+
+/** Live server pushes for the switches and host liveness. The stream sends a
+ *  full {rev, components, hostActive} snapshot on connect and on every host
+ *  flip or successful PUT, so another tab's toggle applies here without a
+ *  reload. EventSource reconnects on its own; a missing constructor (tests,
+ *  old browsers) degrades to a no-op. Returns an idempotent close(). */
+function addonsSubscribeEvents(switches) {
+  if (typeof EventSource !== "function") return function () {};
+  var source = null;
+  try {
+    source = new EventSource(ADDONS_COMPONENTS_EVENTS_API, { withCredentials: true });
+  } catch (e) {
+    return function () {};
+  }
+  var closed = false;
+  var onSnapshot = function (event) {
+    var body = null;
+    try {
+      body = JSON.parse(event.data);
+    } catch (e) {
+      return;
+    }
+    if (body === null || typeof body !== "object") return;
+    var rev = typeof body.rev === "number" ? body.rev : addonsSwitchState.rev;
+    if (rev < addonsSwitchState.rev) return;
+    var components = addonsNormalizeComponents(body.components);
+    var hostActive = addonsNormalizeHostActive(body.hostActive);
+    addonsSetSwitchState({
+      rev: rev,
+      components: components,
+      hostActive: hostActive,
+      source: "server",
+      error: null,
+    });
+    addonsWriteLocal(components);
+    if (switches && addonsSwitches === switches) switches.setEnabled(components, hostActive);
+  };
+  try {
+    source.addEventListener("snapshot", onSnapshot);
+  } catch (e) {
+    // A constructor without addEventListener is unusable; close it below.
+  }
+  return function close() {
+    if (closed) return;
+    closed = true;
+    try {
+      source.removeEventListener("snapshot", onSnapshot);
+    } catch (e) {
+      // Best-effort listener removal.
+    }
+    try {
+      source.close();
+    } catch (e) {
+      // Best-effort connection teardown.
+    }
+  };
 }

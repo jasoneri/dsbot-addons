@@ -165,9 +165,11 @@ All routes register through `ctx.connection.fetch.register` (enforcing DSH `admi
 
 `GET /api/dsbot-addons/components` needs no actor. `PUT` requires a non-empty `X-Dsbot-Addons-Actor` header: a missing or blank header returns `400`, an unknown component key or a non-boolean value returns `400`, and a stale `rev` returns `409`. A successful write increments `rev` and atomically replaces `data/dsbot-addons/components.json`.
 
+`GET /api/dsbot-addons/components/events` streams the same state as `text/event-stream` (`no-store`). On connect it sends one `event: snapshot` frame, then a fresh frame whenever a host component entry mounts or unmounts and whenever another tab changes a switch; each `data` field carries `{rev, components, hostActive}`. The browser applies those frames in place, so components mount or unmount without a reload.
+
 | Scope | Resource / Route | Purpose |
 | --- | --- | --- |
-| **Core** | `data/dsbot-addons/components.json` · `GET\|PUT /api/dsbot-addons/components` | Stores runtime component enable/disable switches with atomic CAS writes. |
+| **Core** | `data/dsbot-addons/components.json` · `GET\|PUT /api/dsbot-addons/components` · `GET /api/dsbot-addons/components/events` | Stores runtime component enable/disable switches with atomic CAS writes; the events route streams snapshots. |
 | **Sidebar Enhance** | `data/dsbot-sidebar-enhance/{section-colors,settings}.json` · `GET\|PUT /api/dsbot-sidebar-enhance/{section-colors,settings}` | Syncs extended 12-color section palette and 8 UI preferences (`rev` 409 conflict guard). |
 | **Group Tree** | `bot/dsbot-group-tree.sqlite` · `POST /api/dsbot-group-tree/{fork,merge,tree}` | WAL SQLite `edges` ledger and transactional fork/preview/merge workflows. |
 | **Todolist** | `data/dsbot-todolist/todos.sqlite` · `GET\|PUT /api/dsbot-todolist/todos` · `POST /api/dsbot-todolist/{capture,resume-mark}` | WAL SQLite per-session items, silent breakpoint snapshots, and resume telemetry. |

@@ -14,6 +14,7 @@
 var ADDONS_SETTINGS_SLOT = "settings.section";
 var ADDONS_SETTINGS_ICON_SLOT = "settings.section.icon";
 var ADDONS_COMPONENTS_API = "/api/dsbot-addons/components";
+var ADDONS_COMPONENTS_EVENTS_API = "/api/dsbot-addons/components/events";
 var ADDONS_ACTOR = "user";
 var ADDONS_ACTOR_HEADER = "X-Dsbot-Addons-Actor";
 var ADDONS_PREFS_KEY = "dsbot-addons:components";
