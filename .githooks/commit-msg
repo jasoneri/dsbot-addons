@@ -34,8 +34,9 @@ case $subject in
     ;;
 esac
 
-if ! printf '%s\n' "$subject" | LC_ALL=C grep -Eq '^(feat|fix|refactor|perf|docs|style|test|build|ci|chore|revert)(\([a-z0-9-]+\))?: [^ ].*'; then
-  printf '%s\n' 'commit-msg: scope must be lowercase [a-z0-9-]+ and subject must start right after ": "' >&2
+if ! printf '%s\n' "$subject" | LC_ALL=C grep -Eq '^(feat|fix|refactor|perf|docs|style|test|build|ci|chore|revert)(\((dsbot-[a-z0-9-]+|shell|sidebar-enhance|group-tree|todolist|scripts)\))?: [^ ].*'; then
+  printf '%s\n' 'commit-msg: scope must be dsbot-* or one of shell, sidebar-enhance, group-tree, todolist, scripts' >&2
+  printf '%s\n' '  and the subject must start right after ": "' >&2
   printf '%s\n' '  example: fix(dsbot-todolist): preserve cursor after inline edit' >&2
   exit 1
 fi

@@ -7,6 +7,7 @@ The project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Components:** the `dsbot-addons` settings page lists all three components with live switches; switching a component off removes its interface, styles, and listeners immediately, and switching it back on mounts it again without a reload.
 - **Sidebar Enhance:** four always-visible scroll corners on the collapsed control column (list top and bottom, previous and next group head), each painted as a two-edge triangle.
 - **Sidebar Enhance:** Float in Focus lifts any session row into a free-floating rail-shaped panel that keeps the host section heads and name pills, survives collapsing the whole sidebar, and follows two settings for vertical position and maximum height.
 - **Sidebar Enhance:** the settings entry is now a single `dsbot-addons` page whose sections render as tabs, so sibling plugins can append their own tab.
@@ -14,6 +15,7 @@ The project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Packaging:** the three components ship as one `dsbot-addons` plugin installed once. Every existing route and data path is preserved, so current profiles keep their data without migration.
 - **Group Tree:** the fork and merge context-menu actions now share one row of two half-width buttons (fork left, merge right) when the room has a parent; without a parent the menu keeps the single fork row.
 - **Todolist:** group-chat summaries no longer pause the live room; instead the plugin silently distills group breakpoints into captured snapshots that can be resumed with one click.
 

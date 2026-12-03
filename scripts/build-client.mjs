@@ -4,14 +4,9 @@
  *
  * Usage:
  *   node scripts/build-client.mjs [--all] [--check]
- *   node scripts/build-client.mjs --pkg dsbot-addons [--check]
  *
- * Layout: src/client/shell/ plus one directory per component. Shell segments
- * and every component are concatenated in filename order. Each component is
- * wrapped in its own function closure inside the factory, so module-level
- * bindings (FIBRE, STYLE_MARK, liveFibres, apply, snapshot, injectStyles)
- * never collide across components. The generated module table is emitted
- * above the shell body, which mounts each component as a child Cordis fibre.
+ * The repository has one product, so --all is optional and kept for the
+ * npm scripts' literal command lines.
  */
 
 import fs from 'node:fs'
@@ -33,26 +28,17 @@ const SEGMENT_DECL = /^\/\/ @segment: ([A-Za-z0-9][A-Za-z0-9._-]*)\r?$/
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
 function parseArgs(argv) {
-  let pkg = null
-  let all = false
   let check = false
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === '--pkg') {
-      if (pkg !== null || i + 1 >= argv.length || argv[i + 1].startsWith('--')) {
-        throw new Error('--pkg requires exactly one package name')
-      }
-      pkg = argv[++i]
-    } else if (arg === '--all') {
-      all = true
+    if (arg === '--all') {
+      // One product remains; the flag stays for the npm script literals.
     } else if (arg === '--check') {
       check = true
     } else {
       throw new Error('unknown argument: ' + arg)
     }
   }
-  if (pkg !== null && all) throw new Error('--pkg and --all are mutually exclusive')
-  if (pkg !== null && pkg !== PACKAGE_NAME) throw new Error('unknown package: ' + pkg)
   return { check }
 }
 
