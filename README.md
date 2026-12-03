@@ -187,7 +187,7 @@ No. Disabling only unmounts active UI and HTTP handlers. Re-enabling immediately
 
 **Why did concurrent edits return HTTP 409?**
 
-State stores use optimistic revision compare-and-swap (`rev`). When two tabs write concurrently, the browser client re-fetches the latest revision and replays the intent once automatically.
+State stores use optimistic revision compare-and-swap (`rev`), so a losing concurrent write is never silently dropped. The todolist and the sidebar settings stores replay the same intent once on the freshly read revision; the component switches reload the server state and show "Settings changed elsewhere; reloaded." so you can toggle again.
 
 **What happens if one of the old `v0.1.0` plugins is still active alongside `dsbot-addons`?**
 
