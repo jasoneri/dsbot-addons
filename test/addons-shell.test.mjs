@@ -4,7 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { COMPONENT_KEYS, COMPONENTS_ROUTE, ROUTES, apply, name } from '../lib/index.js'
-import { clearHostActive, readHostActive } from '../lib/host-registry.js'
+import { COMPONENTS_EVENTS_ROUTE } from '../lib/components-store.js'
+import {
+  clearHostActive,
+  markHostActive,
+  readHostActive,
+  subscribeHostActive,
+} from '../lib/host-registry.js'
 import * as groupTree from '../lib/components/group-tree/index.js'
 import * as sidebarEnhance from '../lib/components/sidebar-enhance/index.js'
 import * as todolist from '../lib/components/todolist/index.js'
@@ -63,18 +69,19 @@ function fakeHostCtx() {
   }
 }
 
-test('addons shell: root entry owns only the components switch route and the four-entry roster', async () => {
+test('addons shell: root entry owns the switch route, its SSE stream, and the four-entry roster', async () => {
   assert.equal(name, 'dsbot-addons')
   assert.deepEqual(COMPONENT_KEYS, ['sidebarEnhance', 'groupTree', 'todolist'])
   assert.equal(COMPONENTS_ROUTE, '/api/dsbot-addons/components')
-  assert.deepEqual(ROUTES, [COMPONENTS_ROUTE])
+  assert.equal(COMPONENTS_EVENTS_ROUTE, '/api/dsbot-addons/components/events')
+  assert.deepEqual(ROUTES, [COMPONENTS_ROUTE, COMPONENTS_EVENTS_ROUTE])
 
   const host = fakeHostCtx()
   apply(host.ctx, { componentsPath: '/tmp/dsbot-addons-unused.json' })
-  assert.equal(host.registrations.length, 1)
-  assert.equal(host.registrations[0].path, COMPONENTS_ROUTE)
-  assert.deepEqual(host.registrations[0].methods, ['GET', 'PUT'])
-  assert.equal(host.registrations[0].requestBody, 'buffered')
+  assert.deepEqual(host.registrations.map(route => route.path), [COMPONENTS_ROUTE, COMPONENTS_EVENTS_ROUTE])
+  assert.deepEqual(host.registrations.map(route => route.methods), [['GET', 'PUT'], ['GET']])
+  assert.ok(host.registrations.every(route => route.requestBody === 'buffered'))
+  host.dispose()
 
   const patch = await readFile(patchUrl, 'utf8')
   assert.deepEqual(
@@ -104,6 +111,7 @@ test('addons shell: components route serves defaults, then guards actor, keys, r
   const componentsPath = join(directory, 'components.json')
   const host = fakeHostCtx()
   apply(host.ctx, { componentsPath })
+  t.after(() => host.dispose())
   const handler = host.registrations[0].fetch
 
   const initial = await handler(componentsRequest('GET'))
@@ -193,6 +201,141 @@ test('addons shell: subpath host entries mark and clear hostActive across apply 
 
   todo.dispose()
   assert.deepEqual(readHostActive(), { sidebarEnhance: false, groupTree: false, todolist: false })
+})
+
+test('addons shell: host liveness subscription emits only on inactive-active transitions', t => {
+  for (const key of COMPONENT_KEYS) clearHostActive(key)
+  t.after(() => {
+    for (const key of COMPONENT_KEYS) clearHostActive(key)
+  })
+
+  const events = []
+  const unsubscribe = subscribeHostActive(snapshot => events.push(snapshot))
+  const first = markHostActive('groupTree')
+  assert.equal(events.length, 1)
+  assert.equal(events[0].groupTree, true)
+
+  const second = markHostActive('groupTree')
+  assert.equal(events.length, 1, 'second mount (1->2) must not notify')
+  second()
+  assert.equal(events.length, 1, 'dispose back to one mount must not notify')
+  first()
+  assert.equal(events.length, 2, 'last dispose (1->0) must notify')
+  assert.equal(events[1].groupTree, false)
+  first()
+  assert.equal(events.length, 2, 'repeated dispose must not notify')
+
+  clearHostActive('groupTree')
+  assert.equal(events.length, 2, 'clearing an absent key must not notify')
+  clearHostActive('groupTree')
+  assert.equal(events.length, 2)
+
+  const forced = markHostActive('sidebarEnhance')
+  assert.equal(events.length, 3)
+  clearHostActive('sidebarEnhance')
+  assert.equal(events.length, 4, 'clearing an active key must notify')
+  forced()
+  assert.equal(events.length, 4, 'dispose after a forced clear must not notify')
+  unsubscribe()
+  unsubscribe()
+
+  const isolated = []
+  const bad = subscribeHostActive(() => { throw new Error('boom') })
+  const good = subscribeHostActive(snapshot => isolated.push(snapshot))
+  const re = markHostActive('todolist')
+  assert.equal(isolated.length, 1, 'a throwing listener must not block peers')
+  re()
+  assert.equal(isolated.length, 2)
+  bad()
+  bad()
+  good()
+
+  const late = markHostActive('todolist')
+  assert.equal(events.length, 4)
+  assert.equal(isolated.length, 2)
+  late()
+})
+
+function frameReader(response) {
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  return {
+    async next() {
+      while (!buffer.includes('\n\n')) {
+        const { value, done } = await reader.read()
+        if (done) return null
+        buffer += decoder.decode(value, { stream: true })
+      }
+      const cut = buffer.indexOf('\n\n')
+      const frame = buffer.slice(0, cut)
+      buffer = buffer.slice(cut + 2)
+      return frame
+    },
+    cancel() { return reader.cancel() },
+  }
+}
+
+function parseEvent(frame) {
+  const lines = frame.split('\n')
+  const event = lines.find(line => line.startsWith('event: '))?.slice(7)
+  const raw = lines.find(line => line.startsWith('data: '))?.slice(6)
+  return { event, data: raw === undefined ? null : JSON.parse(raw) }
+}
+
+test('addons shell: events route sends snapshots on connect, host flips, and successful PUT', async t => {
+  for (const key of COMPONENT_KEYS) clearHostActive(key)
+  t.after(() => {
+    for (const key of COMPONENT_KEYS) clearHostActive(key)
+  })
+  const directory = await temporaryDirectory(t)
+  const componentsPath = join(directory, 'components.json')
+  const host = fakeHostCtx()
+  apply(host.ctx, { componentsPath })
+  t.after(() => host.dispose())
+  const events = host.registrations.find(route => route.path === COMPONENTS_EVENTS_ROUTE).fetch
+  const root = host.registrations.find(route => route.path === COMPONENTS_ROUTE).fetch
+
+  const abort = new AbortController()
+  const response = await events(new Request(
+    'http://dsbot.test' + COMPONENTS_EVENTS_ROUTE, { signal: abort.signal }))
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-type'), 'text/event-stream; charset=utf-8')
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  const frames = frameReader(response)
+  t.after(() => frames.cancel())
+
+  const initial = parseEvent(await frames.next())
+  assert.equal(initial.event, 'snapshot')
+  assert.deepEqual(initial.data, {
+    rev: 0,
+    components: { sidebarEnhance: true, groupTree: true, todolist: true },
+    hostActive: { sidebarEnhance: false, groupTree: false, todolist: false },
+  })
+
+  const release = markHostActive('groupTree')
+  const mounted = parseEvent(await frames.next())
+  assert.equal(mounted.event, 'snapshot')
+  assert.equal(mounted.data.hostActive.groupTree, true)
+  release()
+  const disposed = parseEvent(await frames.next())
+  assert.equal(disposed.event, 'snapshot')
+  assert.equal(disposed.data.hostActive.groupTree, false)
+
+  const put = await root(new Request('http://dsbot.test' + COMPONENTS_ROUTE, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', [ACTOR_HEADER]: 'user' },
+    body: JSON.stringify({ rev: 0, components: { sidebarEnhance: false } }),
+  }))
+  assert.equal(put.status, 200)
+  const changed = parseEvent(await frames.next())
+  assert.equal(changed.event, 'snapshot')
+  assert.equal(changed.data.rev, 1)
+  assert.equal(changed.data.components.sidebarEnhance, false)
+  assert.equal(changed.data.hostActive.groupTree, false)
+
+  abort.abort()
+  await frames.cancel()
 })
 
 async function switchCore() {
