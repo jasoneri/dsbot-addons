@@ -2397,7 +2397,9 @@ function syncSecAgg() {
   var secs = document.querySelectorAll(".bt-rail-sec[data-sec-id]");
   var marks = readUnreadMarksSnap();
   var hiddenSet = seFocusReadHiddenSet();
-  var suppressUnread = seFocusReadSuppressUnread();
+  // The aggregate badge exists for folded sections, so its unread bit must not
+  // be gated by the collapsed-section unread switch; that switch still governs
+  // the row-level unread badges. Passing false keeps showSecAggUnread true.
   // Reuse any existing layer so reconciliation does not duplicate its rows.
   var layer = document.querySelector("body > ." + SE_AGG_LAYER_CLASS) || null;
   var kept = Object.create(null);
@@ -2419,7 +2421,7 @@ function syncSecAgg() {
     if (!roster) continue;
     var parts = seSecAggParts(roster, secId);
     var focusState = seFocusCompute({
-      suppressUnread: suppressUnread,
+      suppressUnread: false,
       isCollapsed: true,
       secId: secId,
     });
@@ -3498,6 +3500,9 @@ var seFfResizeObs = null;
 var seFfResizeBound = false;
 var seFfSlideRaf = 0;
 var seFfLastLeft = null;
+var SE_FF_DRAG_EDGE_MIN = 8;
+var SE_FF_DRAGGING_ATTR = "data-se-ff-dragging";
+var seFfDragState = null;
 var seFfMetaCache = Object.create(null);
 var seFfHostCache = {
   entry: null,
@@ -3610,7 +3615,7 @@ function seFfApplyHeight(layer) {
       target.style.setProperty("--se-ff-height-pct", String(pct));
     }
     target.setAttribute("data-se-ff-height-pct", String(pct));
-    target.setAttribute("data-se-ff-y-pct", String(yPct));
+    if (!seFfDragState) target.setAttribute("data-se-ff-y-pct", String(yPct));
   } catch (e) {}
   try { seFfLayout(); } catch (eL) {}
   return pct;
@@ -4250,6 +4255,7 @@ function seFfAttachLeftColObserver(col) {
 }
 
 function seFfPosition() {
+  if (seFfDragState) return;
   if (!seFfEl || !seFfEl.isConnected) return;
   var col = null;
   try { col = document.querySelector(".bt-leftcol"); } catch (e) {}
@@ -4310,6 +4316,185 @@ function seFfReleaseRailObserver() {
   seFfRailObsTarget = null;
 }
 
+function seFfDragBand(h, vh) {
+  var safeMin = SE_FF_DRAG_EDGE_MIN;
+  var bandTop = Math.max(safeMin, Math.round((vh * SE_FF_BAND_MIN) / 100));
+  var bandBottom = Math.min(vh - safeMin, Math.round((vh * SE_FF_BAND_MAX) / 100));
+  var minTop = bandTop;
+  var maxTop = Math.max(minTop, bandBottom - h);
+  return { minTop: minTop, maxTop: maxTop, bandTop: bandTop, bandBottom: bandBottom };
+}
+
+function seFfTopToYPct(top, h, vh) {
+  if (!(vh > 0)) return SE_FOCUS_FLOAT_Y_DEFAULT;
+  return seFocusFloatClampY(Math.round(((top + h / 2) / vh) * 100));
+}
+
+/* ---- 拖动生命周期（单测按 >>> FF-DRAG-CORE 标记抽取）----
+ * 绑定/解绑成对出现：pointerdown 调 seFfBindDragListeners()；任何结束路径
+ * （pointerup / pointercancel / lostpointercapture / 浮层被移除 / dispose）
+ * 统一走 seFfEndDrag()。seFfDragBound 保证解绑只发生一次，seFfDragState
+ * 置空后重复调用不会再写服务端。 */
+// >>> FF-DRAG-CORE
+var seFfDragBound = false;
+
+function seFfOnDragMove(e) {
+  var st = seFfDragState;
+  if (!st) return;
+  if (typeof st.pointerId === "number" && typeof e.pointerId === "number" && e.pointerId !== st.pointerId) return;
+  if (!st.layer || !st.layer.isConnected) {
+    seFfEndDrag(false, e);
+    return;
+  }
+  var bounds = seFfDragBand(st.dragH, st.dragVh);
+  var nextTop = Math.round(st.startTop + (e.clientY - st.startClientY));
+  if (nextTop < bounds.minTop) nextTop = bounds.minTop;
+  if (nextTop > bounds.maxTop) nextTop = bounds.maxTop;
+  if (nextTop !== st.startTop) st.moved = true;
+  st.curTop = nextTop;
+  var topCss = nextTop + "px";
+  if (st.layer.style.top !== topCss) st.layer.style.top = topCss;
+  if (st.layer.style.transform !== "none") st.layer.style.transform = "none";
+  try {
+    st.layer.setAttribute("data-se-ff-top", String(nextTop));
+    st.layer.setAttribute("data-se-ff-y-pct", String(seFfTopToYPct(nextTop, st.dragH, st.dragVh)));
+  } catch (eA) {}
+}
+
+function seFfOnDragUp(e) {
+  var st = seFfDragState;
+  if (!st) return;
+  if (typeof st.pointerId === "number" && typeof e.pointerId === "number" && e.pointerId !== st.pointerId) return;
+  seFfEndDrag(true, e);
+}
+
+function seFfOnDragCancel(e) {
+  var st = seFfDragState;
+  if (!st) return;
+  if (typeof st.pointerId === "number" && typeof e.pointerId === "number" && e.pointerId !== st.pointerId) return;
+  seFfEndDrag(false, e);
+}
+
+/* 元素被移除、捕获被抢走等异常场景下浏览器直接丢弃指针捕获：不补这条
+ * 监听，pointerup 永远不会来，拖动状态与 window 监听会挂到下次 pointer
+ * 事件或 dispose 才清。 */
+function seFfOnDragLostCapture(e) {
+  var st = seFfDragState;
+  if (!st) return;
+  if (typeof st.pointerId === "number" && typeof e.pointerId === "number" && e.pointerId !== st.pointerId) return;
+  seFfEndDrag(false, e);
+}
+
+function seFfBindDragListeners() {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  window.addEventListener("pointermove", seFfOnDragMove, true);
+  window.addEventListener("pointerup", seFfOnDragUp, true);
+  window.addEventListener("pointercancel", seFfOnDragCancel, true);
+  window.addEventListener("lostpointercapture", seFfOnDragLostCapture, true);
+  seFfDragBound = true;
+}
+
+function seFfUnbindDragListeners() {
+  if (!seFfDragBound) return;
+  seFfDragBound = false;
+  if (typeof window === "undefined" || typeof window.removeEventListener !== "function") return;
+  try { window.removeEventListener("pointermove", seFfOnDragMove, true); } catch (e1) {}
+  try { window.removeEventListener("pointerup", seFfOnDragUp, true); } catch (e2) {}
+  try { window.removeEventListener("pointercancel", seFfOnDragCancel, true); } catch (e3) {}
+  try { window.removeEventListener("lostpointercapture", seFfOnDragLostCapture, true); } catch (e4) {}
+}
+
+/* 幂等：第一次调用把 seFfDragState 置空并解绑；之后的调用在 !st 分支
+ * 直接返回，不再 removeEventListener，也不会第二次写服务端。 */
+function seFfEndDrag(commit, ev) {
+  var st = seFfDragState;
+  if (!st) {
+    seFfUnbindDragListeners();
+    return;
+  }
+  seFfDragState = null;
+  seFfUnbindDragListeners();
+  try {
+    if (ev && typeof ev.pointerId === "number" && st.handle && st.handle.releasePointerCapture) {
+      if (!st.handle.hasPointerCapture || st.handle.hasPointerCapture(ev.pointerId)) {
+        st.handle.releasePointerCapture(ev.pointerId);
+      }
+    }
+  } catch (eRel) {}
+  try {
+    if (st.layer && st.layer.hasAttribute(SE_FF_DRAGGING_ATTR)) {
+      st.layer.removeAttribute(SE_FF_DRAGGING_ATTR);
+    }
+  } catch (eAttr) {}
+  if (commit && st.moved && st.layer && st.layer.isConnected && st.dragVh > 0) {
+    seFocusFloatWriteY(seFfTopToYPct(st.curTop, st.dragH, st.dragVh));
+  } else {
+    try { seFfLayout(); } catch (eLay) {}
+  }
+}
+// <<< FF-DRAG-CORE
+
+function seFfBuildDragHandle() {
+  var btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "se-ff-drag-handle";
+  btn.setAttribute("draggable", "false");
+  btn.setAttribute("aria-label", "拖动调整垂直位置");
+  btn.setAttribute("title", "上下拖动调整位置（双击重置）");
+  var bar = document.createElement("span");
+  bar.className = "se-ff-drag-bar";
+  bar.setAttribute("aria-hidden", "true");
+  btn.appendChild(bar);
+  btn.addEventListener("pointerdown", function (e) {
+    try { e.stopPropagation(); } catch (eS) {}
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    var layer = seFfEl;
+    if (!layer || !layer.isConnected) return;
+    var vh = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 0;
+    if (!(vh > 0)) return;
+    var rail = null;
+    try { rail = layer.querySelector(".se-ff-rail"); } catch (eQ) {}
+    var h = 0;
+    try { h = Math.round((rail || layer).getBoundingClientRect().height); } catch (eR1) { h = 0; }
+    if (!(h > 0)) {
+      try { h = Math.round(layer.getBoundingClientRect().height); } catch (eR2) { h = 0; }
+    }
+    var startTop = 0;
+    try { startTop = Math.round(layer.getBoundingClientRect().top); } catch (eR3) { startTop = 0; }
+    seFfEndDrag(false);
+    seFfDragState = {
+      layer: layer,
+      handle: btn,
+      pointerId: typeof e.pointerId === "number" ? e.pointerId : null,
+      startClientY: e.clientY,
+      startTop: startTop,
+      dragH: h,
+      dragVh: vh,
+      curTop: startTop,
+      moved: false
+    };
+    try { layer.setAttribute(SE_FF_DRAGGING_ATTR, "true"); } catch (eA) {}
+    try {
+      if (btn.setPointerCapture && typeof e.pointerId === "number") {
+        btn.setPointerCapture(e.pointerId);
+      }
+    } catch (eCap) {}
+    seFfBindDragListeners();
+  });
+  btn.addEventListener("click", function (e) {
+    try { e.stopPropagation(); } catch (eS) {}
+  });
+  btn.addEventListener("dblclick", function (e) {
+    try {
+      e.preventDefault();
+      e.stopPropagation();
+    } catch (eS) {}
+    seFfEndDrag(false);
+    seFocusFloatWriteY(SE_FOCUS_FLOAT_Y_DEFAULT);
+  });
+  return btn;
+}
+
 /**
  * 竖向布局：Y 坐标（期望中心）+ 最大高度（上限）合体约束。
  * 1) 可用带 band = [10%, 90%] × 视口高，bandH = 0.8H；
@@ -4318,6 +4503,7 @@ function seFfReleaseRailObserver() {
  * 4) top = clamp(Y% × H − h/2, bandTop, bandBottom − h)，因此框整体落在带内。
  */
 function seFfLayout() {
+  if (seFfDragState) return;
   var el = seFfEl;
   if (!el || !el.isConnected) return;
   var vh = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 0;
@@ -4343,10 +4529,10 @@ function seFfLayout() {
   }
   if (!(h > 0)) h = Math.min(maxH, Math.round(vh / 2));
   if (h > bandH) h = bandH;
+  var bounds = seFfDragBand(h, vh);
   var top = Math.round((vh * yPct) / 100 - h / 2);
-  if (top < bandTop) top = bandTop;
-  if (top + h > bandBottom) top = bandBottom - h;
-  if (top < bandTop) top = bandTop;
+  if (top < bounds.minTop) top = bounds.minTop;
+  if (top > bounds.maxTop) top = bounds.maxTop;
   var topCss = top + "px";
   if (el.style.top !== topCss) el.style.top = topCss;
   if (el.style.transform !== "none") el.style.transform = "none";
@@ -4356,6 +4542,7 @@ function seFfLayout() {
     el.setAttribute("data-se-ff-top", String(top));
     el.setAttribute("data-se-ff-maxh", String(maxH));
     el.setAttribute("data-se-ff-h", String(h));
+    el.setAttribute("data-se-ff-y-pct", String(yPct));
   } catch (eA) {}
 }
 
@@ -4790,6 +4977,9 @@ function syncFocusFloat() {
   } catch (eDom) {}
 
   if (!enabled || rooms.length === 0) {
+    /* 拖动中移除浮层：先结束拖动（不提交），否则 window 监听与
+     * data-se-ff-dragging 会挂到下次 pointer 事件或 dispose。 */
+    seFfEndDrag(false);
     seFfCloseFallbackMenu();
     if (seFfScrollBound && seFfListEl) {
       try { seFfListEl.removeEventListener("scroll", seFfPlacePills); } catch (eScr) {}
@@ -4827,6 +5017,13 @@ function syncFocusFloat() {
     listEl.className = "se-ff-list";
     rail.appendChild(listEl);
     seFfStructKey = "";
+  }
+  var dragHandle = rail.querySelector(".se-ff-drag-handle");
+  if (!dragHandle) {
+    dragHandle = seFfBuildDragHandle();
+    rail.insertBefore(dragHandle, listEl);
+  } else if (dragHandle.nextElementSibling !== listEl) {
+    rail.insertBefore(dragHandle, listEl);
   }
   seFfListEl = listEl;
   if (seFfScrollBound !== listEl) {
@@ -4904,6 +5101,7 @@ function syncFocusFloat() {
 }
 
 function seFocusFloatDispose() {
+  seFfEndDrag(false);
   seFfCloseFallbackMenu();
   if (seFfScrollBound) {
     try { seFfScrollBound.removeEventListener("scroll", seFfPlacePills); } catch (eS2) {}
@@ -5661,18 +5859,53 @@ function readUnreadRaw() {
   }
 }
 
+/* Completion unread comes from the host client's session-status store
+ * (uiSession.sessionStatus -> completionUnread). That store is runtime-only in
+ * this page: it is built from `api-session/status` events plus the client
+ * session list, it is not persisted, and it starts empty on every reload, in
+ * another browser, and on another machine. The localStorage map only carries
+ * manual mark/clear, so the two sources are unioned instead of replacing each
+ * other. */
+var seHostStatusSource = null;
+
+function seReadHostCompletionUnread(ids) {
+  try {
+    const src = seHostStatusSource;
+    if (!src || typeof src.getSnapshot !== "function") return;
+    const map = src.getSnapshot();
+    if (!map) return;
+    if (typeof map.forEach === "function") {
+      map.forEach((status, id) => {
+        if (status && status.completionUnread === true && id) ids.add(id);
+      });
+      return;
+    }
+    if (typeof map === "object") {
+      for (const k of Object.keys(map)) {
+        const status = map[k];
+        if (status && status.completionUnread === true) ids.add(k);
+      }
+    }
+  } catch {
+    /* Host status is an optional source; never break the pass. */
+  }
+}
+
 function readUnreadMarks() {
+  const ids = new Set();
   try {
     const raw = readUnreadRaw();
-    if (!raw) return new Set();
-    const obj = JSON.parse(raw);
-    if (!obj || typeof obj !== "object") return new Set();
-    const ids = new Set();
-    for (const k of Object.keys(obj)) if (obj[k] === true || obj[k] === 1) ids.add(k);
-    return ids;
+    if (raw) {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object") {
+        for (const k of Object.keys(obj)) if (obj[k] === true || obj[k] === 1) ids.add(k);
+      }
+    }
   } catch {
-    return new Set();
+    /* A corrupt store must not hide the host-derived marks. */
   }
+  seReadHostCompletionUnread(ids);
+  return ids;
 }
 
 /* Share one unread-store snapshot per pass. Direct reads remain available
@@ -8598,15 +8831,30 @@ const BASE_CSS = [
   "body > [" + SE_FOCUS_FLOAT_ATTR + "]{" +
     "position:fixed;top:50%;transform:translateY(-50%);z-index:28;" +
     "overflow:visible;pointer-events:none;color:var(--bt-ink,CanvasText);font:inherit}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + '][data-se-ff-dragging="true"],' +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + '][data-se-ff-dragging="true"] .se-ff-rail{transition:none!important}',
   "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-rail{" +
     "position:relative;width:88px;" +
     "height:auto;max-height:calc(var(--se-ff-height-pct,70) * 1dvh);" +
     "display:flex;flex-direction:column;align-items:center;" +
-    "border-radius:20px;padding:6px 0;box-sizing:border-box;pointer-events:auto;" +
+    "border-radius:20px;padding:2px 0 6px;box-sizing:border-box;pointer-events:auto;" +
     "background:var(--bt-glass-bg,var(--bt-card,Canvas));" +
     "-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);" +
     "border:.5px solid var(--bt-glass-rim,var(--bt-line-2,rgba(128,128,128,.35)));" +
     "box-shadow:var(--bt-glass-shadow,0 8px 24px rgba(0,0,0,.22))}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-drag-handle{" +
+    "flex:none;flex-shrink:0;width:100%;height:11px;min-height:11px;padding:0;margin:0;border:0;" +
+    "background:transparent;display:flex;align-items:center;justify-content:center;" +
+    "cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;" +
+    "color:var(--bt-ink-3,rgba(128,128,128,.55));outline:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-drag-bar{" +
+    "width:28px;height:3px;border-radius:999px;background:currentColor;opacity:.65;" +
+    "pointer-events:none;transition:opacity 120ms ease,background-color 120ms ease}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-drag-handle:hover .se-ff-drag-bar," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-drag-handle:focus-visible .se-ff-drag-bar," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-drag-handle:active .se-ff-drag-bar," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + '][data-se-ff-dragging="true"] .se-ff-drag-bar{' +
+    "opacity:1;background:var(--bt-accent,var(--bt-ink,CanvasText))}",
   "body:is([data-bt-effects=reduced],[data-bt-effects=off],[data-bt-os=windows]) > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-rail{" +
     "background:var(--bt-card,Canvas);-webkit-backdrop-filter:none;backdrop-filter:none}",
   "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-list{" +
@@ -9885,6 +10133,7 @@ var SE_REGISTRARS = [
   ["settings", seSetupSettings],
   ["menuHook", seSetupMenuHook],
   ["storage", seSetupStorage],
+  ["hostStatus", seSetupHostStatus],
   ["firstPass", seSetupFirstPass],
   ["springCapture", seSetupSpringCapture],
   ["menuCapture", seSetupMenuCapture],
@@ -10188,6 +10437,60 @@ function seSetupStorage(ctx, core) {
     } catch (e) {
       /* Listener cleanup is best-effort during host teardown. */
     }
+  };
+}
+
+/* Bind the host client's session-status store so completion unread comes from
+ * its live `completionUnread` flag. That store is runtime-only in this page: it
+ * is fed by `api-session/status` events plus the client session list, nothing is
+ * persisted, so it starts empty on every reload and is not shared with another
+ * browser or another machine; real cross-machine unread would need host-side
+ * persistence. The service is optional: without it the pill keeps the
+ * localStorage-only behavior. Injected at runtime (not in the hard `inject`
+ * list) so an older host without the service still loads the plugin. */
+function seSetupHostStatus(ctx, core) {
+  if (!ctx || typeof ctx.inject !== "function") return null;
+  const cleanups = [];
+  let stopped = false;
+  try {
+    const fiber = ctx.inject(["uiSession"], (scope) => {
+      if (stopped) return;
+      try {
+        const us = scope && scope.uiSession;
+        const src = us && us.sessionStatus;
+        if (!src || typeof src.getSnapshot !== "function") return;
+        seHostStatusSource = src;
+        try { document.documentElement.setAttribute("data-se-host-status", "1"); } catch (e) {}
+        if (typeof src.subscribe === "function") {
+          const off = src.subscribe(() => {
+            try {
+              if (!stopped && typeof core.runNow === "function") core.runNow();
+            } catch (e) {
+              /* A pass failure must not break the host status subscription. */
+            }
+          });
+          if (typeof off === "function") cleanups.push(off);
+        }
+      } catch (e) {
+        /* Missing service or a changed host shape: keep localStorage marks. */
+      }
+    });
+    if (fiber && typeof fiber.dispose === "function") {
+      cleanups.push(() => fiber.dispose());
+    }
+  } catch (e) {
+    /* No runtime inject support: keep localStorage marks. */
+  }
+  return function disposeHostStatus() {
+    stopped = true;
+    for (const off of cleanups) {
+      try { off(); } catch (e) {}
+    }
+    cleanups.length = 0;
+    seHostStatusSource = null;
+    try {
+      if (liveFibres() === 0) document.documentElement.removeAttribute("data-se-host-status");
+    } catch (e) {}
   };
 }
 

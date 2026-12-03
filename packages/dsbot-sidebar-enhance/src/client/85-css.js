@@ -482,15 +482,30 @@ const BASE_CSS = [
   "body > [" + SE_FOCUS_FLOAT_ATTR + "]{" +
     "position:fixed;top:50%;transform:translateY(-50%);z-index:28;" +
     "overflow:visible;pointer-events:none;color:var(--bt-ink,CanvasText);font:inherit}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + '][data-se-ff-dragging="true"],' +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + '][data-se-ff-dragging="true"] .se-ff-rail{transition:none!important}',
   "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-rail{" +
     "position:relative;width:88px;" +
     "height:auto;max-height:calc(var(--se-ff-height-pct,70) * 1dvh);" +
     "display:flex;flex-direction:column;align-items:center;" +
-    "border-radius:20px;padding:6px 0;box-sizing:border-box;pointer-events:auto;" +
+    "border-radius:20px;padding:2px 0 6px;box-sizing:border-box;pointer-events:auto;" +
     "background:var(--bt-glass-bg,var(--bt-card,Canvas));" +
     "-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);" +
     "border:.5px solid var(--bt-glass-rim,var(--bt-line-2,rgba(128,128,128,.35)));" +
     "box-shadow:var(--bt-glass-shadow,0 8px 24px rgba(0,0,0,.22))}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-drag-handle{" +
+    "flex:none;flex-shrink:0;width:100%;height:11px;min-height:11px;padding:0;margin:0;border:0;" +
+    "background:transparent;display:flex;align-items:center;justify-content:center;" +
+    "cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;" +
+    "color:var(--bt-ink-3,rgba(128,128,128,.55));outline:none}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-drag-bar{" +
+    "width:28px;height:3px;border-radius:999px;background:currentColor;opacity:.65;" +
+    "pointer-events:none;transition:opacity 120ms ease,background-color 120ms ease}",
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-drag-handle:hover .se-ff-drag-bar," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-drag-handle:focus-visible .se-ff-drag-bar," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-drag-handle:active .se-ff-drag-bar," +
+  "body > [" + SE_FOCUS_FLOAT_ATTR + '][data-se-ff-dragging="true"] .se-ff-drag-bar{' +
+    "opacity:1;background:var(--bt-accent,var(--bt-ink,CanvasText))}",
   "body:is([data-bt-effects=reduced],[data-bt-effects=off],[data-bt-os=windows]) > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-rail{" +
     "background:var(--bt-card,Canvas);-webkit-backdrop-filter:none;backdrop-filter:none}",
   "body > [" + SE_FOCUS_FLOAT_ATTR + "] .se-ff-list{" +

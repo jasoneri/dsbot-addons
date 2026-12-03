@@ -66,18 +66,53 @@ function readUnreadRaw() {
   }
 }
 
+/* Completion unread comes from the host client's session-status store
+ * (uiSession.sessionStatus -> completionUnread). That store is runtime-only in
+ * this page: it is built from `api-session/status` events plus the client
+ * session list, it is not persisted, and it starts empty on every reload, in
+ * another browser, and on another machine. The localStorage map only carries
+ * manual mark/clear, so the two sources are unioned instead of replacing each
+ * other. */
+var seHostStatusSource = null;
+
+function seReadHostCompletionUnread(ids) {
+  try {
+    const src = seHostStatusSource;
+    if (!src || typeof src.getSnapshot !== "function") return;
+    const map = src.getSnapshot();
+    if (!map) return;
+    if (typeof map.forEach === "function") {
+      map.forEach((status, id) => {
+        if (status && status.completionUnread === true && id) ids.add(id);
+      });
+      return;
+    }
+    if (typeof map === "object") {
+      for (const k of Object.keys(map)) {
+        const status = map[k];
+        if (status && status.completionUnread === true) ids.add(k);
+      }
+    }
+  } catch {
+    /* Host status is an optional source; never break the pass. */
+  }
+}
+
 function readUnreadMarks() {
+  const ids = new Set();
   try {
     const raw = readUnreadRaw();
-    if (!raw) return new Set();
-    const obj = JSON.parse(raw);
-    if (!obj || typeof obj !== "object") return new Set();
-    const ids = new Set();
-    for (const k of Object.keys(obj)) if (obj[k] === true || obj[k] === 1) ids.add(k);
-    return ids;
+    if (raw) {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object") {
+        for (const k of Object.keys(obj)) if (obj[k] === true || obj[k] === 1) ids.add(k);
+      }
+    }
   } catch {
-    return new Set();
+    /* A corrupt store must not hide the host-derived marks. */
   }
+  seReadHostCompletionUnread(ids);
+  return ids;
 }
 
 /* Share one unread-store snapshot per pass. Direct reads remain available

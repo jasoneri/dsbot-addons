@@ -307,7 +307,9 @@ function syncSecAgg() {
   var secs = document.querySelectorAll(".bt-rail-sec[data-sec-id]");
   var marks = readUnreadMarksSnap();
   var hiddenSet = seFocusReadHiddenSet();
-  var suppressUnread = seFocusReadSuppressUnread();
+  // The aggregate badge exists for folded sections, so its unread bit must not
+  // be gated by the collapsed-section unread switch; that switch still governs
+  // the row-level unread badges. Passing false keeps showSecAggUnread true.
   // Reuse any existing layer so reconciliation does not duplicate its rows.
   var layer = document.querySelector("body > ." + SE_AGG_LAYER_CLASS) || null;
   var kept = Object.create(null);
@@ -329,7 +331,7 @@ function syncSecAgg() {
     if (!roster) continue;
     var parts = seSecAggParts(roster, secId);
     var focusState = seFocusCompute({
-      suppressUnread: suppressUnread,
+      suppressUnread: false,
       isCollapsed: true,
       secId: secId,
     });

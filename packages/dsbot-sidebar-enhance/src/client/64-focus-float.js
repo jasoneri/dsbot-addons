@@ -39,6 +39,9 @@ var seFfResizeObs = null;
 var seFfResizeBound = false;
 var seFfSlideRaf = 0;
 var seFfLastLeft = null;
+var SE_FF_DRAG_EDGE_MIN = 8;
+var SE_FF_DRAGGING_ATTR = "data-se-ff-dragging";
+var seFfDragState = null;
 var seFfMetaCache = Object.create(null);
 var seFfHostCache = {
   entry: null,
@@ -151,7 +154,7 @@ function seFfApplyHeight(layer) {
       target.style.setProperty("--se-ff-height-pct", String(pct));
     }
     target.setAttribute("data-se-ff-height-pct", String(pct));
-    target.setAttribute("data-se-ff-y-pct", String(yPct));
+    if (!seFfDragState) target.setAttribute("data-se-ff-y-pct", String(yPct));
   } catch (e) {}
   try { seFfLayout(); } catch (eL) {}
   return pct;
@@ -791,6 +794,7 @@ function seFfAttachLeftColObserver(col) {
 }
 
 function seFfPosition() {
+  if (seFfDragState) return;
   if (!seFfEl || !seFfEl.isConnected) return;
   var col = null;
   try { col = document.querySelector(".bt-leftcol"); } catch (e) {}
@@ -851,6 +855,185 @@ function seFfReleaseRailObserver() {
   seFfRailObsTarget = null;
 }
 
+function seFfDragBand(h, vh) {
+  var safeMin = SE_FF_DRAG_EDGE_MIN;
+  var bandTop = Math.max(safeMin, Math.round((vh * SE_FF_BAND_MIN) / 100));
+  var bandBottom = Math.min(vh - safeMin, Math.round((vh * SE_FF_BAND_MAX) / 100));
+  var minTop = bandTop;
+  var maxTop = Math.max(minTop, bandBottom - h);
+  return { minTop: minTop, maxTop: maxTop, bandTop: bandTop, bandBottom: bandBottom };
+}
+
+function seFfTopToYPct(top, h, vh) {
+  if (!(vh > 0)) return SE_FOCUS_FLOAT_Y_DEFAULT;
+  return seFocusFloatClampY(Math.round(((top + h / 2) / vh) * 100));
+}
+
+/* ---- 拖动生命周期（单测按 >>> FF-DRAG-CORE 标记抽取）----
+ * 绑定/解绑成对出现：pointerdown 调 seFfBindDragListeners()；任何结束路径
+ * （pointerup / pointercancel / lostpointercapture / 浮层被移除 / dispose）
+ * 统一走 seFfEndDrag()。seFfDragBound 保证解绑只发生一次，seFfDragState
+ * 置空后重复调用不会再写服务端。 */
+// >>> FF-DRAG-CORE
+var seFfDragBound = false;
+
+function seFfOnDragMove(e) {
+  var st = seFfDragState;
+  if (!st) return;
+  if (typeof st.pointerId === "number" && typeof e.pointerId === "number" && e.pointerId !== st.pointerId) return;
+  if (!st.layer || !st.layer.isConnected) {
+    seFfEndDrag(false, e);
+    return;
+  }
+  var bounds = seFfDragBand(st.dragH, st.dragVh);
+  var nextTop = Math.round(st.startTop + (e.clientY - st.startClientY));
+  if (nextTop < bounds.minTop) nextTop = bounds.minTop;
+  if (nextTop > bounds.maxTop) nextTop = bounds.maxTop;
+  if (nextTop !== st.startTop) st.moved = true;
+  st.curTop = nextTop;
+  var topCss = nextTop + "px";
+  if (st.layer.style.top !== topCss) st.layer.style.top = topCss;
+  if (st.layer.style.transform !== "none") st.layer.style.transform = "none";
+  try {
+    st.layer.setAttribute("data-se-ff-top", String(nextTop));
+    st.layer.setAttribute("data-se-ff-y-pct", String(seFfTopToYPct(nextTop, st.dragH, st.dragVh)));
+  } catch (eA) {}
+}
+
+function seFfOnDragUp(e) {
+  var st = seFfDragState;
+  if (!st) return;
+  if (typeof st.pointerId === "number" && typeof e.pointerId === "number" && e.pointerId !== st.pointerId) return;
+  seFfEndDrag(true, e);
+}
+
+function seFfOnDragCancel(e) {
+  var st = seFfDragState;
+  if (!st) return;
+  if (typeof st.pointerId === "number" && typeof e.pointerId === "number" && e.pointerId !== st.pointerId) return;
+  seFfEndDrag(false, e);
+}
+
+/* 元素被移除、捕获被抢走等异常场景下浏览器直接丢弃指针捕获：不补这条
+ * 监听，pointerup 永远不会来，拖动状态与 window 监听会挂到下次 pointer
+ * 事件或 dispose 才清。 */
+function seFfOnDragLostCapture(e) {
+  var st = seFfDragState;
+  if (!st) return;
+  if (typeof st.pointerId === "number" && typeof e.pointerId === "number" && e.pointerId !== st.pointerId) return;
+  seFfEndDrag(false, e);
+}
+
+function seFfBindDragListeners() {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  window.addEventListener("pointermove", seFfOnDragMove, true);
+  window.addEventListener("pointerup", seFfOnDragUp, true);
+  window.addEventListener("pointercancel", seFfOnDragCancel, true);
+  window.addEventListener("lostpointercapture", seFfOnDragLostCapture, true);
+  seFfDragBound = true;
+}
+
+function seFfUnbindDragListeners() {
+  if (!seFfDragBound) return;
+  seFfDragBound = false;
+  if (typeof window === "undefined" || typeof window.removeEventListener !== "function") return;
+  try { window.removeEventListener("pointermove", seFfOnDragMove, true); } catch (e1) {}
+  try { window.removeEventListener("pointerup", seFfOnDragUp, true); } catch (e2) {}
+  try { window.removeEventListener("pointercancel", seFfOnDragCancel, true); } catch (e3) {}
+  try { window.removeEventListener("lostpointercapture", seFfOnDragLostCapture, true); } catch (e4) {}
+}
+
+/* 幂等：第一次调用把 seFfDragState 置空并解绑；之后的调用在 !st 分支
+ * 直接返回，不再 removeEventListener，也不会第二次写服务端。 */
+function seFfEndDrag(commit, ev) {
+  var st = seFfDragState;
+  if (!st) {
+    seFfUnbindDragListeners();
+    return;
+  }
+  seFfDragState = null;
+  seFfUnbindDragListeners();
+  try {
+    if (ev && typeof ev.pointerId === "number" && st.handle && st.handle.releasePointerCapture) {
+      if (!st.handle.hasPointerCapture || st.handle.hasPointerCapture(ev.pointerId)) {
+        st.handle.releasePointerCapture(ev.pointerId);
+      }
+    }
+  } catch (eRel) {}
+  try {
+    if (st.layer && st.layer.hasAttribute(SE_FF_DRAGGING_ATTR)) {
+      st.layer.removeAttribute(SE_FF_DRAGGING_ATTR);
+    }
+  } catch (eAttr) {}
+  if (commit && st.moved && st.layer && st.layer.isConnected && st.dragVh > 0) {
+    seFocusFloatWriteY(seFfTopToYPct(st.curTop, st.dragH, st.dragVh));
+  } else {
+    try { seFfLayout(); } catch (eLay) {}
+  }
+}
+// <<< FF-DRAG-CORE
+
+function seFfBuildDragHandle() {
+  var btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "se-ff-drag-handle";
+  btn.setAttribute("draggable", "false");
+  btn.setAttribute("aria-label", "拖动调整垂直位置");
+  btn.setAttribute("title", "上下拖动调整位置（双击重置）");
+  var bar = document.createElement("span");
+  bar.className = "se-ff-drag-bar";
+  bar.setAttribute("aria-hidden", "true");
+  btn.appendChild(bar);
+  btn.addEventListener("pointerdown", function (e) {
+    try { e.stopPropagation(); } catch (eS) {}
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    var layer = seFfEl;
+    if (!layer || !layer.isConnected) return;
+    var vh = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 0;
+    if (!(vh > 0)) return;
+    var rail = null;
+    try { rail = layer.querySelector(".se-ff-rail"); } catch (eQ) {}
+    var h = 0;
+    try { h = Math.round((rail || layer).getBoundingClientRect().height); } catch (eR1) { h = 0; }
+    if (!(h > 0)) {
+      try { h = Math.round(layer.getBoundingClientRect().height); } catch (eR2) { h = 0; }
+    }
+    var startTop = 0;
+    try { startTop = Math.round(layer.getBoundingClientRect().top); } catch (eR3) { startTop = 0; }
+    seFfEndDrag(false);
+    seFfDragState = {
+      layer: layer,
+      handle: btn,
+      pointerId: typeof e.pointerId === "number" ? e.pointerId : null,
+      startClientY: e.clientY,
+      startTop: startTop,
+      dragH: h,
+      dragVh: vh,
+      curTop: startTop,
+      moved: false
+    };
+    try { layer.setAttribute(SE_FF_DRAGGING_ATTR, "true"); } catch (eA) {}
+    try {
+      if (btn.setPointerCapture && typeof e.pointerId === "number") {
+        btn.setPointerCapture(e.pointerId);
+      }
+    } catch (eCap) {}
+    seFfBindDragListeners();
+  });
+  btn.addEventListener("click", function (e) {
+    try { e.stopPropagation(); } catch (eS) {}
+  });
+  btn.addEventListener("dblclick", function (e) {
+    try {
+      e.preventDefault();
+      e.stopPropagation();
+    } catch (eS) {}
+    seFfEndDrag(false);
+    seFocusFloatWriteY(SE_FOCUS_FLOAT_Y_DEFAULT);
+  });
+  return btn;
+}
+
 /**
  * 竖向布局：Y 坐标（期望中心）+ 最大高度（上限）合体约束。
  * 1) 可用带 band = [10%, 90%] × 视口高，bandH = 0.8H；
@@ -859,6 +1042,7 @@ function seFfReleaseRailObserver() {
  * 4) top = clamp(Y% × H − h/2, bandTop, bandBottom − h)，因此框整体落在带内。
  */
 function seFfLayout() {
+  if (seFfDragState) return;
   var el = seFfEl;
   if (!el || !el.isConnected) return;
   var vh = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 0;
@@ -884,10 +1068,10 @@ function seFfLayout() {
   }
   if (!(h > 0)) h = Math.min(maxH, Math.round(vh / 2));
   if (h > bandH) h = bandH;
+  var bounds = seFfDragBand(h, vh);
   var top = Math.round((vh * yPct) / 100 - h / 2);
-  if (top < bandTop) top = bandTop;
-  if (top + h > bandBottom) top = bandBottom - h;
-  if (top < bandTop) top = bandTop;
+  if (top < bounds.minTop) top = bounds.minTop;
+  if (top > bounds.maxTop) top = bounds.maxTop;
   var topCss = top + "px";
   if (el.style.top !== topCss) el.style.top = topCss;
   if (el.style.transform !== "none") el.style.transform = "none";
@@ -897,6 +1081,7 @@ function seFfLayout() {
     el.setAttribute("data-se-ff-top", String(top));
     el.setAttribute("data-se-ff-maxh", String(maxH));
     el.setAttribute("data-se-ff-h", String(h));
+    el.setAttribute("data-se-ff-y-pct", String(yPct));
   } catch (eA) {}
 }
 
@@ -1331,6 +1516,9 @@ function syncFocusFloat() {
   } catch (eDom) {}
 
   if (!enabled || rooms.length === 0) {
+    /* 拖动中移除浮层：先结束拖动（不提交），否则 window 监听与
+     * data-se-ff-dragging 会挂到下次 pointer 事件或 dispose。 */
+    seFfEndDrag(false);
     seFfCloseFallbackMenu();
     if (seFfScrollBound && seFfListEl) {
       try { seFfListEl.removeEventListener("scroll", seFfPlacePills); } catch (eScr) {}
@@ -1368,6 +1556,13 @@ function syncFocusFloat() {
     listEl.className = "se-ff-list";
     rail.appendChild(listEl);
     seFfStructKey = "";
+  }
+  var dragHandle = rail.querySelector(".se-ff-drag-handle");
+  if (!dragHandle) {
+    dragHandle = seFfBuildDragHandle();
+    rail.insertBefore(dragHandle, listEl);
+  } else if (dragHandle.nextElementSibling !== listEl) {
+    rail.insertBefore(dragHandle, listEl);
   }
   seFfListEl = listEl;
   if (seFfScrollBound !== listEl) {
@@ -1445,6 +1640,7 @@ function syncFocusFloat() {
 }
 
 function seFocusFloatDispose() {
+  seFfEndDrag(false);
   seFfCloseFallbackMenu();
   if (seFfScrollBound) {
     try { seFfScrollBound.removeEventListener("scroll", seFfPlacePills); } catch (eS2) {}

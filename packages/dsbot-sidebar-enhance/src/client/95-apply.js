@@ -11,6 +11,7 @@ var SE_REGISTRARS = [
   ["settings", seSetupSettings],
   ["menuHook", seSetupMenuHook],
   ["storage", seSetupStorage],
+  ["hostStatus", seSetupHostStatus],
   ["firstPass", seSetupFirstPass],
   ["springCapture", seSetupSpringCapture],
   ["menuCapture", seSetupMenuCapture],
@@ -314,6 +315,60 @@ function seSetupStorage(ctx, core) {
     } catch (e) {
       /* Listener cleanup is best-effort during host teardown. */
     }
+  };
+}
+
+/* Bind the host client's session-status store so completion unread comes from
+ * its live `completionUnread` flag. That store is runtime-only in this page: it
+ * is fed by `api-session/status` events plus the client session list, nothing is
+ * persisted, so it starts empty on every reload and is not shared with another
+ * browser or another machine; real cross-machine unread would need host-side
+ * persistence. The service is optional: without it the pill keeps the
+ * localStorage-only behavior. Injected at runtime (not in the hard `inject`
+ * list) so an older host without the service still loads the plugin. */
+function seSetupHostStatus(ctx, core) {
+  if (!ctx || typeof ctx.inject !== "function") return null;
+  const cleanups = [];
+  let stopped = false;
+  try {
+    const fiber = ctx.inject(["uiSession"], (scope) => {
+      if (stopped) return;
+      try {
+        const us = scope && scope.uiSession;
+        const src = us && us.sessionStatus;
+        if (!src || typeof src.getSnapshot !== "function") return;
+        seHostStatusSource = src;
+        try { document.documentElement.setAttribute("data-se-host-status", "1"); } catch (e) {}
+        if (typeof src.subscribe === "function") {
+          const off = src.subscribe(() => {
+            try {
+              if (!stopped && typeof core.runNow === "function") core.runNow();
+            } catch (e) {
+              /* A pass failure must not break the host status subscription. */
+            }
+          });
+          if (typeof off === "function") cleanups.push(off);
+        }
+      } catch (e) {
+        /* Missing service or a changed host shape: keep localStorage marks. */
+      }
+    });
+    if (fiber && typeof fiber.dispose === "function") {
+      cleanups.push(() => fiber.dispose());
+    }
+  } catch (e) {
+    /* No runtime inject support: keep localStorage marks. */
+  }
+  return function disposeHostStatus() {
+    stopped = true;
+    for (const off of cleanups) {
+      try { off(); } catch (e) {}
+    }
+    cleanups.length = 0;
+    seHostStatusSource = null;
+    try {
+      if (liveFibres() === 0) document.documentElement.removeAttribute("data-se-host-status");
+    } catch (e) {}
   };
 }
 

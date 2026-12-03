@@ -32,6 +32,20 @@ async function rankApi() {
 
 const api = await rankApi()
 
+async function focusFloatDragCore() {
+  const source = await readFile(clientUrl, 'utf8')
+  const startMarker = '// >>> FF-DRAG-CORE'
+  const endMarker = '// <<< FF-DRAG-CORE'
+  const start = source.indexOf(startMarker)
+  const end = source.indexOf(endMarker)
+  assert.notEqual(start, -1, 'FF-DRAG-CORE start marker must exist')
+  assert.notEqual(end, -1, 'FF-DRAG-CORE end marker must exist')
+  assert.equal(source.indexOf(startMarker, start + 1), -1)
+  assert.equal(source.indexOf(endMarker, end + 1), -1)
+  assert.ok(end > start)
+  return { source, core: source.slice(start + startMarker.length, end) }
+}
+
 function row(id, label, domIndex, options = {}) {
   return {
     id,
@@ -92,10 +106,10 @@ test('RANK-CORE: unknown kind is ordinary', () => {
 
 test('RANK-CORE: fixed unread, ask, approval, ordinary queue', () => {
   const items = [
-    row('plain', '群聊, 普通', 4),
-    row('approval', '群聊, 等你批准', 3),
-    row('ask', '群聊, 等你回答', 2),
-    row('unread', '群聊, 有未读', 1, { unreadSignal: true }),
+    row('plain', 'Room, 普通', 4),
+    row('approval', 'Room, 等你批准', 3),
+    row('ask', 'Room, 等你回答', 2),
+    row('unread', 'Room, 有未读', 1, { unreadSignal: true }),
   ]
   assert.deepEqual(visual(items), ['unread', 'ask', 'approval', 'plain'])
   assert.deepEqual(tiers(items), [['plain', 8], ['approval', 7], ['ask', 6], ['unread', 5]])
@@ -114,14 +128,14 @@ test('RANK-CORE: approval never interleaves with ask', () => {
 
 test('RANK-CORE: pinned group precedes the unpinned queue', () => {
   const items = [
-    row('non-unread', '群聊, 有未读', 0, { unreadSignal: true }),
-    row('pin-plain', '钉住, 已置顶', 0),
-    row('non-ask', '群聊, 等你回答', 0),
-    row('pin-approval', '钉住, 已置顶, 等你批准', 0),
-    row('non-approval', '群聊, 等你批准', 0),
-    row('pin-ask', '钉住, 已置顶, 等你回答', 0),
-    row('plain', '群聊, 普通', 0),
-    row('pin-unread', '钉住, 已置顶, 有未读', 0, { unreadSignal: true }),
+    row('non-unread', 'Room, 有未读', 0, { unreadSignal: true }),
+    row('pin-plain', 'PinnedRoom, 已置顶', 0),
+    row('non-ask', 'Room, 等你回答', 0),
+    row('pin-approval', 'PinnedRoom, 已置顶, 等你批准', 0),
+    row('non-approval', 'Room, 等你批准', 0),
+    row('pin-ask', 'PinnedRoom, 已置顶, 等你回答', 0),
+    row('plain', 'Room, 普通', 0),
+    row('pin-unread', 'PinnedRoom, 已置顶, 有未读', 0, { unreadSignal: true }),
   ]
   assert.deepEqual(visual(items), [
     'pin-unread', 'pin-ask', 'pin-approval', 'pin-plain',
@@ -135,11 +149,11 @@ test('RANK-CORE: pinned group precedes the unpinned queue', () => {
 
 test('RANK-CORE: working adds no tier', () => {
   const items = [
-    row('work-only', '组长, 进行中', 1), row('plain', '群聊, 普通', 2),
-    row('work-unread', '组长, 进行中, 有未读', 3, { unreadSignal: true }),
-    row('unread', '群聊, 有未读', 4, { unreadSignal: true }),
-    row('work-ask', '组长, 进行中, 等你回答', 5), row('ask', '群聊, 等你回答', 6),
-    row('work-approval', '组长, 进行中, 等你批准', 7), row('approval', '群聊, 等你批准', 8),
+    row('work-only', 'Lead, 进行中', 1), row('plain', 'Room, 普通', 2),
+    row('work-unread', 'Lead, 进行中, 有未读', 3, { unreadSignal: true }),
+    row('unread', 'Room, 有未读', 4, { unreadSignal: true }),
+    row('work-ask', 'Lead, 进行中, 等你回答', 5), row('ask', 'Room, 等你回答', 6),
+    row('work-approval', 'Lead, 进行中, 等你批准', 7), row('approval', 'Room, 等你批准', 8),
   ]
   assert.deepEqual(visual(items), [
     'work-unread', 'unread', 'work-ask', 'ask', 'work-approval', 'approval', 'work-only', 'plain',
@@ -223,10 +237,10 @@ test('RANK-CORE: kindRankOf boundaries do not group rankCore output', () => {
 
 test('RANK-CORE: grouped ordinary rows precede an ungrouped pin', () => {
   const items = [
-    row('ung-pin', '钉住, 已置顶', 0, { sectionIndex: null }),
-    row('ung-plain', '群聊, 普通', 1, { sectionIndex: null }),
-    row('g-plain', '分组普通, 普通', 2, { sectionIndex: 0 }),
-    row('g-unread', '分组未读, 有未读', 3, { sectionIndex: 0, unreadSignal: true }),
+    row('ung-pin', 'PinnedRoom, 已置顶', 0, { sectionIndex: null }),
+    row('ung-plain', 'Room, 普通', 1, { sectionIndex: null }),
+    row('g-plain', 'SectionRoom, 普通', 2, { sectionIndex: 0 }),
+    row('g-unread', 'SectionRoom, 有未读', 3, { sectionIndex: 0, unreadSignal: true }),
   ]
   assert.deepEqual(visual(items), ['g-unread', 'g-plain', 'ung-pin', 'ung-plain'])
 })
@@ -254,8 +268,8 @@ test('RANK-CORE: section head leads only its own members', () => {
 
 test('RANK-CORE: missing sectionIndex falls to the ungrouped tail', () => {
   const items = [
-    row('tail-nosec', '钉住, 已置顶', 0),
-    row('grouped', '分组, 普通', 1, { sectionIndex: 0 }),
+    row('tail-nosec', 'PinnedRoom, 已置顶', 0),
+    row('grouped', 'SectionRoom, 普通', 1, { sectionIndex: 0 }),
   ]
   assert.deepEqual(visual(items), ['grouped', 'tail-nosec'])
 })
@@ -270,6 +284,80 @@ test('RANK-CORE: split ask and approval tokens have no work tier', () => {
   assert.match(api.core, /var ASK_TOKENS/)
   assert.match(api.core, /var APPROVAL_TOKENS/)
   assert.doesNotMatch(api.core, /WORK_TOKENS/)
+})
+
+test('focus-float: removing the layer mid-drag ends the drag, unbinds listeners and writes no setting', async () => {
+  const { source, core } = await focusFloatDragCore()
+  const added = []
+  const removed = []
+  const listeners = {}
+  const fakeWindow = {
+    addEventListener(type, fn, capture) {
+      listeners[type] = { fn, capture }
+      added.push(type)
+    },
+    removeEventListener(type) {
+      removed.push(type)
+    },
+  }
+  const writes = []
+  const drag = new Function(
+    'window',
+    'SE_FF_DRAGGING_ATTR',
+    'seFocusFloatWriteY',
+    'seFfLayout',
+    'seFfDragBand',
+    'seFfTopToYPct',
+    'seFfDragState',
+    `${core}
+return {
+  bind: seFfBindDragListeners,
+  end: seFfEndDrag,
+  lost: seFfOnDragLostCapture,
+  getState: function () { return seFfDragState; },
+  setState: function (next) { seFfDragState = next; }
+}`
+  )(fakeWindow, 'data-se-ff-dragging', pct => writes.push(pct), () => {}, () => ({ minTop: 0, maxTop: 1000 }), () => 50, null)
+
+  const attrs = new Set(['data-se-ff-dragging'])
+  const layer = {
+    isConnected: true,
+    style: {},
+    hasAttribute: name => attrs.has(name),
+    removeAttribute: name => attrs.delete(name),
+    setAttribute: (name, value) => attrs.set(name, value),
+  }
+  const handle = { hasPointerCapture: () => true, releasePointerCapture: () => {} }
+
+  // Layer removed mid-drag: the remove/disable path calls seFfEndDrag(false).
+  drag.bind()
+  assert.deepEqual(added, ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'])
+  drag.setState({ layer, handle, pointerId: 7, startClientY: 100, startTop: 50, dragH: 40, dragVh: 800, curTop: 90, moved: true })
+  layer.isConnected = false
+  drag.end(false)
+  assert.equal(drag.getState(), null)
+  assert.deepEqual(removed.sort(), ['lostpointercapture', 'pointercancel', 'pointermove', 'pointerup'])
+  assert.equal(writes.length, 0, 'cancel path must not write the Y setting')
+  assert.equal(attrs.has('data-se-ff-dragging'), false, 'dragging attribute must be cleared')
+
+  // Idempotent: a repeat call neither unbinds again nor writes the setting.
+  const removedBefore = removed.length
+  drag.end(false)
+  assert.equal(removed.length, removedBefore, 'repeat end must not unbind twice')
+  assert.equal(writes.length, 0, 'repeat end must not write the Y setting')
+
+  // Losing pointer capture in the browser also ends the drag.
+  drag.bind()
+  drag.setState({ layer, handle, pointerId: 9, startClientY: 0, startTop: 50, dragH: 40, dragVh: 800, curTop: 60, moved: true })
+  drag.lost({ pointerId: 9 })
+  assert.equal(drag.getState(), null)
+  assert.equal(writes.length, 0)
+
+  // The remove/disable path really calls seFfEndDrag(false).
+  const teardownStart = source.indexOf('if (!enabled || rooms.length === 0) {')
+  assert.notEqual(teardownStart, -1, 'syncFocusFloat teardown block must exist')
+  const teardown = source.slice(teardownStart, source.indexOf('return;', teardownStart))
+  assert.match(teardown, /seFfEndDrag\(false\)/, 'remove/disable path must end the drag')
 })
 
 test('sidebar host: resolveDataPath accepts only explicit absolute paths', () => {
