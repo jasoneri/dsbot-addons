@@ -31,9 +31,28 @@ async function commitMessage(t, content) {
 test('release: root manifest exposes the zero-install public toolchain', () => {
   assert.equal(manifest.name, 'dsbot-addons')
   assert.equal(manifest.version, '0.1.0')
-  assert.equal(manifest.private, true)
+  assert.equal(manifest.private, undefined)
   assert.equal(manifest.type, 'module')
   assert.equal(manifest.license, 'Apache-2.0')
+  assert.equal(manifest.main, 'lib/index.js')
+  assert.deepEqual(manifest.exports, {
+    '.': './lib/index.js',
+    './client': './lib/client.js',
+    './package.json': './package.json',
+    './cordis.patch.yml': './cordis.patch.yml',
+  })
+  assert.deepEqual(manifest.files, ['lib/', 'cordis.patch.yml'])
+  assert.deepEqual(manifest.dsh, {
+    bundle: { patch: './cordis.patch.yml' },
+    client: {
+      platform: 'web',
+      inject: [
+        '@deepseek-ai/dsh-client-connection',
+        '@deepseek-ai/dsh-client-ui-renderer',
+        '@deepseek-ai/dsh-client-ui-sidebar',
+      ],
+    },
+  })
   assert.deepEqual(manifest.engines, { node: '>=22' })
   assert.deepEqual(manifest.scripts, {
     build: 'node scripts/build-client.mjs --all',

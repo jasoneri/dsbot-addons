@@ -12,32 +12,32 @@ import {
   resolveScope,
   ROUTES,
   validateItem,
-} from '../packages/dsbot-todolist/plugin/lib/index.js'
+} from '../lib/components/todolist/index.js'
 import {
   DEFAULT_SCOPE,
   loadJson,
   migrateLegacyFile,
   ScopedStores,
-} from '../packages/dsbot-todolist/plugin/lib/store.js'
+} from '../lib/components/todolist/store.js'
 import {
   closeDb,
   DB_SCHEMA_VERSION,
   openDb,
   resolveDbPath,
-} from '../packages/dsbot-todolist/plugin/lib/db.js'
+} from '../lib/components/todolist/db.js'
 import {
   buildCaptureWindow,
   collapseProcessChatter,
   normalizeMessages,
-} from '../packages/dsbot-todolist/plugin/lib/summary-context.js'
+} from '../lib/components/todolist/summary-context.js'
 import {
   extractJson,
   validateAnswer,
-} from '../packages/dsbot-todolist/plugin/lib/summary-validator.js'
+} from '../lib/components/todolist/summary-validator.js'
 import {
   pickReasoningEffort,
   resolveCandidates,
-} from '../packages/dsbot-todolist/plugin/lib/summary-llm.js'
+} from '../lib/components/todolist/summary-llm.js'
 
 const manifest = JSON.parse(await readFile(
   new URL('../packages/dsbot-todolist/plugin/package.json', import.meta.url), 'utf8',

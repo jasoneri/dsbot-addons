@@ -8,7 +8,7 @@ import {
   apply,
   resolveDataPath,
   validateActorValue,
-} from '../packages/dsbot-sidebar-enhance/plugin/lib/index.js'
+} from '../lib/components/sidebar-enhance/index.js'
 
 const clientUrl = new URL('../packages/dsbot-sidebar-enhance/plugin/lib/client.js', import.meta.url)
 

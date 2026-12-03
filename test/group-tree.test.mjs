@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import * as index from '../packages/dsbot-group-tree/plugin/lib/index.js'
+import * as index from '../lib/components/group-tree/index.js'
 import {
   allEdges,
   assertAcyclic,
@@ -17,13 +17,13 @@ import {
   markMerged,
   openDb,
   putEdge,
-} from '../packages/dsbot-group-tree/plugin/lib/db.js'
+} from '../lib/components/group-tree/db.js'
 import {
   DERIVED_NAME,
   PARENT_SUMMARY_NAME,
   performFork,
-} from '../packages/dsbot-group-tree/plugin/lib/fork.js'
-import { performMerge } from '../packages/dsbot-group-tree/plugin/lib/merge.js'
+} from '../lib/components/group-tree/fork.js'
+import { performMerge } from '../lib/components/group-tree/merge.js'
 
 async function temporaryDb(t) {
   const directory = await mkdtemp(join(tmpdir(), 'dsbot-group-tree-test-'))

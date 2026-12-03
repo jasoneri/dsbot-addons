@@ -1,0 +1,29 @@
+# dsbot-addons: one installable DSH Web plugin for three host component groups.
+#
+# The single entry injects every profile-owned path the host modules need.
+# All routes are registered through ctx.connection.fetch.register, so the
+# host's admit() cookie authentication applies before dispatch. The browser
+# bundle is exposed through package.json's exports["./client"] and dsh.client
+# declarations and is discovered from this package, not from the old
+# per-component packages.
+#
+#   sidebarEnhance  section colors and synchronized sidebar settings
+#   groupTree       fork, merge, and lineage routes plus their SQLite file
+#   todolist        session todo lists plus their SQLite file beside dataPath
+#   componentsPath  the three enable switches
+#
+# No path falls back to a process home directory; a missing injected path is
+# reported per request instead of silently writing elsewhere.
+- insert:
+    - id: dsbot-addons
+      name: dsbot-addons
+      config:
+        componentsPath: !!js "ctx.get('profileContext').home + '/data/dsbot-addons/components.json'"
+        sidebarEnhance:
+          dataPath: !!js "ctx.get('profileContext').home + '/data/dsbot-sidebar-enhance/section-colors.json'"
+          settingsPath: !!js "ctx.get('profileContext').home + '/data/dsbot-sidebar-enhance/settings.json'"
+        groupTree:
+          memoryRoot: !!js "ctx.get('profileContext').home + '/bot/memory'"
+          dbPath: !!js "ctx.get('profileContext').home + '/bot/dsbot-group-tree.sqlite'"
+        todolist:
+          dataPath: !!js "ctx.get('profileContext').home + '/data/dsbot-todolist/todos.json'"
