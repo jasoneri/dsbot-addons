@@ -36,6 +36,8 @@ src/client/*.js -> scripts/build-client.mjs -> lib/client.js + client.js.map
 
 不手改生成物；生成物冲突必须回到源码解决后重建。
 
+`package.json` 以子路径导出暴露三个组件条目（`./sidebar-enhance`、`./group-tree`、`./todolist`）；`cordis.patch.yml` 将壳与这三个条目注册为四条 Cordis 条目。
+
 ## 开发流程
 
 1. 使用 Node.js 22 或更高版本，无需 `npm install`。

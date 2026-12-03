@@ -9,7 +9,7 @@
 <a href="https://github.com/Fei-Craft/DS-Bot"><img src="https://img.shields.io/badge/host-DS--Bot%20%7C%20DSH%20Web-4D6BFE?style=flat-square" alt="Host DS-Bot and DSH Web"></a>
 </p>
 
-Three modular UI and workflow components in one zero-dependency DSH Web plugin for [DS-Bot](https://github.com/Fei-Craft/DS-Bot).
+Three modular UI and workflow components installed once as one zero-dependency DSH Web plugin package, loaded by DSH as four Cordis entries.
 
 [Components](#components-at-a-glance) · [Quick start](#quick-start) · [Configuration](#enabling-disabling--configuring-components) · [Upgrade from v0.1.0](#upgrading-from-v010-standalone-plugins) · English · [中文](./README.zh-CN.md)
 
@@ -121,7 +121,7 @@ Requires Node.js 22+ and [DS-Bot](https://github.com/Fei-Craft/DS-Bot) on DSH We
 Copy this prompt to Claude Code, Codex, Antigravity, or a DS-Bot session:
 
 ```text
-Clone or inspect this `dsbot-addons` repository, confirm Node.js >= 22 and the `dsh` CLI are available, and install the root package into the `web` profile with `dsh plugin --profile web add file:.` without modifying ds-bot or DSH core files. If I previously installed `dsbot-sidebar-enhance`, `dsbot-group-tree`, or `dsbot-todolist`, ask before removing those legacy entries while keeping profile data intact. Confirm `dsbot-addons` is registered in the `web` profile, run `npm run check && npm test`, and tell me how to open Settings -> dsbot-addons after reloading DSH Web.
+Clone or inspect this `dsbot-addons` repository, confirm Node.js >= 22 and the `dsh` CLI are available, and install the root package into the `web` profile with `dsh plugin --profile web add file:.` without modifying ds-bot or DSH core files. If I previously installed `dsbot-sidebar-enhance`, `dsbot-group-tree`, or `dsbot-todolist`, ask before removing those `v0.1.0` entries while keeping profile data intact. Confirm `dsbot-addons` is registered in the `web` profile, run `npm run check && npm test`, and tell me how to open Settings -> dsbot-addons after reloading DSH Web.
 ```
 
 ## Enabling, disabling & configuring components
@@ -130,25 +130,24 @@ Clone or inspect this `dsbot-addons` repository, confirm Node.js >= 22 and the `
 
 Open **Settings → dsbot-addons** to switch any component on or off immediately, or configure component options inside its dedicated tab. Disabling a component unmounts its UI observers and host routes cleanly while keeping saved colors, lineage graphs, and todos untouched on disk.
 
-The **Components** tab applies each switch immediately: turning a component off disposes its child Cordis fiber and removes its DOM, styles, and listeners, and turning it back on mounts a fresh fiber, with no DSH restart. The first frame renders from `localStorage["dsbot-addons:components"]` so the page does not flicker, then reconciles with the server.
+The **Components** tab applies each switch immediately: turning a component off disposes its child Cordis fiber and removes its DOM, styles, and listeners, and turning it back on mounts a fresh fiber, with no DSH restart. A component mounts only while its user switch is on and its DSH host entry is loaded. The first frame renders from `localStorage["dsbot-addons:components"]` so the page does not flicker, then reconciles with the server.
 
-### Profile config (`cordis.patch.yml`)
+### DSH host entries (`cordis.patch.yml`)
 
-Leave `null` (default) to let the Web UI manage components dynamically, or set explicit booleans in your profile `cordis.patch.yml` to lock a component deployment-wide:
+The package registers four Cordis entries. The shell entry owns the settings page, the switch API, and the single browser bundle; each component entry owns its own routes and data:
 
-```yaml
-- id: dsbot-addons
-  name: dsbot-addons
-  config:
-    components:
-      sidebarEnhance: true   # set false to lock off and disable its routes/UI
-      groupTree: true
-      todolist: false
-```
+| Cordis id | Package name | Owns | Data paths |
+| --- | --- | --- | --- |
+| `dsbot-addons` | `dsbot-addons` | Settings page, Components tab and switches, `GET\|PUT /api/dsbot-addons/components`, browser bundle | `data/dsbot-addons/components.json` |
+| `dsbot-sidebar-enhance` | `dsbot-addons/sidebar-enhance` | Section colors and synchronized settings | `data/dsbot-sidebar-enhance/{section-colors,settings}.json` |
+| `dsbot-group-tree` | `dsbot-addons/group-tree` | Fork, merge, and the SQLite lineage ledger | `bot/memory`, `bot/dsbot-group-tree.sqlite` |
+| `dsbot-todolist` | `dsbot-addons/todolist` | Session todos and breakpoint capture | `data/dsbot-todolist/todos.json` |
+
+A profile may load only part of this set. When a component entry is absent, its **Components** row shows **Disabled in DSH host**, stays unmounted, and its switch is unavailable; the saved user switch applies again once the entry is loaded. If the host status cannot be read, the client keeps the saved switches authoritative and mounts components normally.
 
 ## Upgrading from v0.1.0 standalone plugins
 
-`v0.1.0` shipped `dsbot-sidebar-enhance`, `dsbot-group-tree`, and `dsbot-todolist` as three separate packages sharing the same routes and storage locations. Remove the legacy entries first so they do not conflict with `dsbot-addons`, then add the unified plugin:
+`v0.1.0` shipped `dsbot-sidebar-enhance`, `dsbot-group-tree`, and `dsbot-todolist` as three separate packages sharing the same routes and storage locations. Remove those package names first so the combined entries do not conflict with `dsbot-addons`, then add the unified plugin:
 
 ```bash
 dsh plugin --profile web remove dsbot-sidebar-enhance dsbot-group-tree dsbot-todolist
@@ -179,7 +178,7 @@ All routes register through `ctx.connection.fetch.register` (enforcing DSH `admi
 
 **Can I use only Todolist or Group Tree without Sidebar Enhance?**
 
-Yes. Keep `dsbot-addons` installed and switch off **Sidebar Enhance** under **Settings → dsbot-addons** (or set `components.sidebarEnhance: false` in `cordis.patch.yml`). Its observers and routes unload while the settings page and other two components continue running.
+Yes. Keep the `dsbot-addons` shell entry installed and switch off **Sidebar Enhance** under **Settings → dsbot-addons** (or leave the `dsbot-addons/sidebar-enhance` entry unloaded in `cordis.patch.yml`). Its observers and routes unload while the settings page and other two components continue running.
 
 **Will disabling a component delete my todos, section colors, or group lineage?**
 

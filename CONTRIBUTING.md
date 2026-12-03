@@ -36,6 +36,8 @@ src/client/*.js -> scripts/build-client.mjs -> lib/client.js + client.js.map
 
 Do not hand-edit generated output or resolve a generated-file conflict independently of its sources.
 
+`package.json` exposes the three component entries as subpath exports (`./sidebar-enhance`, `./group-tree`, `./todolist`); `cordis.patch.yml` registers the shell and those three as four Cordis entries.
+
 ## Development workflow
 
 1. Use Node.js 22 or newer. No `npm install` is required.

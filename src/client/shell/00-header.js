@@ -80,6 +80,8 @@ function addonsCopy() {
         intro: "三个组件同装同卸：关掉的组件会立刻移除界面、样式与监听，重新打开即刻挂回。",
         enabled: "已启用",
         disabled: "已停用",
+        hostDisabled: "已在 DSH 宿主禁用",
+        hostDisabledHint: "该组件的 DSH 条目未加载；请在 Profile 中启用后再使用此开关。",
         entry: "入口",
         on: "启用",
         off: "停用",
@@ -87,6 +89,8 @@ function addonsCopy() {
         stale: "设置已被别处修改，已重新同步。",
         sidebarOffTitle: "侧边栏增强当前已停用",
         sidebarOffBody: "到「组件」页打开 Sidebar Enhance 后，这里会恢复全部设置卡。",
+        sidebarHostOffTitle: "侧边栏增强已在 DSH 宿主停用",
+        sidebarHostOffBody: "在 DSH Profile 中启用 dsbot-addons/sidebar-enhance 条目后，这里会恢复全部设置卡。",
         goComponents: "前往组件",
       }
     : {
@@ -96,6 +100,8 @@ function addonsCopy() {
         intro: "All three components ship together: switching one off removes its UI, styles, and listeners immediately; switching it on mounts it back.",
         enabled: "Enabled",
         disabled: "Disabled",
+        hostDisabled: "Disabled in DSH host",
+        hostDisabledHint: "This component's DSH entry is not loaded; enable it in the profile to use this switch.",
         entry: "Entry",
         on: "Enable",
         off: "Disable",
@@ -103,6 +109,8 @@ function addonsCopy() {
         stale: "Settings changed elsewhere; reloaded.",
         sidebarOffTitle: "Sidebar Enhance is switched off",
         sidebarOffBody: "Enable Sidebar Enhance on the Components tab to bring its settings cards back.",
+        sidebarHostOffTitle: "Sidebar Enhance is disabled in the DSH host",
+        sidebarHostOffBody: "Enable the dsbot-addons/sidebar-enhance entry in the DSH profile to bring its settings cards back.",
         goComponents: "Go to Components",
       };
 }

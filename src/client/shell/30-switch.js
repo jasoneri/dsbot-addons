@@ -52,10 +52,14 @@ function addonsCreateSwitches(ctx, modules, keys, onChange) {
     return true;
   }
 
-  function setEnabled(components) {
+  /** Mounting needs both the user switch and a host entry that is not
+   *  explicitly inactive. A missing hostActive map means "unknown", which is
+   *  treated as allowed: only an explicit false from the host unmounts. */
+  function setEnabled(components, hostActive) {
     for (var i = 0; i < keys.length; i++) {
       var key = keys[i];
-      if (components && components[key]) mount(key);
+      var hostOn = !(hostActive && hostActive[key] === false);
+      if (components && components[key] && hostOn) mount(key);
       else unmount(key);
     }
   }
@@ -113,7 +117,7 @@ function addonsToggleComponent(key, on) {
   components[key] = on;
   addonsSetSwitchState({ components: components, saving: true, error: null });
   addonsWriteLocal(components);
-  addonsSwitches.setEnabled(components);
+  addonsSwitches.setEnabled(components, addonsSwitchState.hostActive);
   var patch = {};
   patch[key] = on;
   addonsComponentsRequest("PUT", { rev: previous.rev, components: patch }).then(function (result) {
@@ -136,11 +140,11 @@ function addonsToggleComponent(key, on) {
     addonsSetSwitchState({ components: previous.components, rev: previous.rev, saving: false,
       error: addonsCopy().saveFailed + result.status });
     addonsWriteLocal(previous.components);
-    addonsSwitches.setEnabled(previous.components);
+    addonsSwitches.setEnabled(previous.components, addonsSwitchState.hostActive);
   }).catch(function (error) {
     addonsSetSwitchState({ components: previous.components, rev: previous.rev, saving: false,
       error: addonsCopy().saveFailed + String(error && error.message ? error.message : error) });
     addonsWriteLocal(previous.components);
-    addonsSwitches.setEnabled(previous.components);
+    addonsSwitches.setEnabled(previous.components, addonsSwitchState.hostActive);
   });
 }

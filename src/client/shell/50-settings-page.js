@@ -31,21 +31,25 @@ function AddonsSidebarTab(props) {
   const React = require("react");
   const state = React.useSyncExternalStore(addonsSubscribeSwitch, addonsGetSwitchState);
   const copy = addonsCopy();
-  if (state.components.sidebarEnhance) {
+  const hostOn = !state.hostActive || state.hostActive.sidebarEnhance !== false;
+  if (state.components.sidebarEnhance && hostOn) {
     const mod = addonsComponentModules()["sidebar-enhance"];
     if (mod && typeof mod.settingsPanel === "function") {
       return React.createElement(mod.settingsPanel, props || {});
     }
     return null;
   }
+  const hostBlocked = !!state.components.sidebarEnhance && !hostOn;
   return React.createElement(
     "div",
     { className: "se-addon-stack", "data-addons-tab": "sidebar-enhance" },
     React.createElement(
       "div",
       { className: "se-addon-card se-addon-off" },
-      React.createElement("div", { className: "se-addon-name" }, copy.sidebarOffTitle),
-      React.createElement("div", { className: "se-addon-desc" }, copy.sidebarOffBody),
+      React.createElement("div", { className: "se-addon-name" },
+        hostBlocked ? copy.sidebarHostOffTitle : copy.sidebarOffTitle),
+      React.createElement("div", { className: "se-addon-desc" },
+        hostBlocked ? copy.sidebarHostOffBody : copy.sidebarOffBody),
       React.createElement(
         "button",
         {

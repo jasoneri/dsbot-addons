@@ -7,6 +7,10 @@
 var addonsSwitchState = {
   rev: 0,
   components: { sidebarEnhance: true, groupTree: true, todolist: true },
+  /* Host liveness reported by GET. Only an explicit false disables mounting;
+   * a missing field, an unreachable route, or an offline browser keeps every
+   * component eligible so a stale read never tears the page down. */
+  hostActive: { sidebarEnhance: true, groupTree: true, todolist: true },
   source: "local",
   saving: false,
   error: null,
@@ -54,6 +58,17 @@ function addonsNormalizeComponents(raw) {
     } else {
       out[key] = ADDONS_DEFAULT_COMPONENTS[key];
     }
+  }
+  return out;
+}
+
+/** Dense host-liveness map with graceful degradation: absent or non-boolean
+ *  values mean "not known to be disabled", which mounts the component. */
+function addonsNormalizeHostActive(raw) {
+  var out = {};
+  for (var i = 0; i < ADDONS_COMPONENT_KEYS.length; i++) {
+    var key = ADDONS_COMPONENT_KEYS[i];
+    out[key] = raw !== null && typeof raw === "object" && raw[key] === false ? false : true;
   }
   return out;
 }
@@ -118,14 +133,16 @@ function addonsLoadFromServer(switches) {
   return addonsComponentsRequest("GET", null).then(function (result) {
     if (result.status !== 200 || !result.body || result.body.ok !== true) return false;
     var components = addonsNormalizeComponents(result.body.components);
+    var hostActive = addonsNormalizeHostActive(result.body.hostActive);
     addonsSetSwitchState({
       rev: typeof result.body.rev === "number" ? result.body.rev : 0,
       components: components,
+      hostActive: hostActive,
       source: "server",
       error: null,
     });
     addonsWriteLocal(components);
-    if (switches && addonsSwitches === switches) switches.setEnabled(components);
+    if (switches && addonsSwitches === switches) switches.setEnabled(components, hostActive);
     return true;
   }).catch(function () {
     return false;

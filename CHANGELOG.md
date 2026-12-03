@@ -16,6 +16,7 @@ The project follows [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - **Packaging:** the three components ship as one `dsbot-addons` plugin installed once. Every existing route and data path is preserved, so current profiles keep their data without migration.
+- **Host entries:** DSH loads the package as four Cordis entries: the `dsbot-addons` shell plus `dsbot-addons/sidebar-enhance`, `dsbot-addons/group-tree`, and `dsbot-addons/todolist`; the Components tab marks a component as disabled in the DSH host when its entry is not loaded and keeps it unmounted.
 - **Group Tree:** the fork and merge context-menu actions now share one row of two half-width buttons (fork left, merge right) when the room has a parent; without a parent the menu keeps the single fork row.
 - **Todolist:** group-chat summaries no longer pause the live room; instead the plugin silently distills group breakpoints into captured snapshots that can be resumed with one click.
 

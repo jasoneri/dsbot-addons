@@ -11,7 +11,7 @@ function apply(ctx) {
   addonsSetSwitchState({ components: components });
 
   var switches = addonsEnsureSwitches(ctx);
-  switches.setEnabled(components);
+  switches.setEnabled(components, addonsSwitchState.hostActive);
 
   addonsAcquireStyles();
   addonsRegisterSettings(ctx);

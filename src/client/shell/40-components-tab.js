@@ -2,7 +2,7 @@
 /* Components tab: one row per component with its entry hint and a live
  * switch. The switch is wired to the fibre lifecycle, not to a reload: the
  * state flips immediately and the component mounts or disposes in place. */
-function AddonsSwitchButton(React, on, disabled, label, onClick) {
+function AddonsSwitchButton(React, on, disabled, label, onClick, title) {
   return React.createElement(
     "button",
     {
@@ -10,6 +10,7 @@ function AddonsSwitchButton(React, on, disabled, label, onClick) {
       role: "switch",
       "aria-checked": on ? "true" : "false",
       "aria-label": label,
+      title: title || undefined,
       disabled: !!disabled,
       className: "se-addon-switch" + (on ? " se-addon-switch-on" : ""),
       onClick: onClick,
@@ -24,6 +25,7 @@ function AddonsComponentsTab() {
   const copy = addonsCopy();
   const rows = ADDONS_COMPONENT_DEFS.map(function (def) {
     const on = !!state.components[def.key];
+    const hostOn = !state.hostActive || state.hostActive[def.key] !== false;
     const title = addonsText(def.title);
     return React.createElement(
       "div",
@@ -32,6 +34,7 @@ function AddonsComponentsTab() {
         className: "se-addon-row" + (on ? " se-addon-row-on" : ""),
         "data-addons-component": def.key,
         "data-addons-enabled": on ? "true" : "false",
+        "data-addons-host-active": hostOn ? "true" : "false",
       },
       React.createElement(
         "div",
@@ -42,8 +45,11 @@ function AddonsComponentsTab() {
           React.createElement("span", { className: "se-addon-name" }, title),
           React.createElement(
             "span",
-            { className: "se-addon-state" + (on ? " se-addon-state-on" : "") },
-            on ? copy.enabled : copy.disabled
+            {
+              className: "se-addon-state" +
+                (!hostOn ? " se-addon-state-host" : on ? " se-addon-state-on" : ""),
+            },
+            !hostOn ? copy.hostDisabled : on ? copy.enabled : copy.disabled
           )
         ),
         React.createElement("div", { className: "se-addon-desc" }, addonsText(def.summary)),
@@ -53,9 +59,9 @@ function AddonsComponentsTab() {
           copy.entry + " · " + addonsText(def.entry)
         )
       ),
-      AddonsSwitchButton(React, on, state.saving, title, function () {
+      AddonsSwitchButton(React, on, state.saving || !hostOn, title, function () {
         addonsToggleComponent(def.key, !on);
-      })
+      }, hostOn ? null : copy.hostDisabledHint)
     );
   });
   return React.createElement(

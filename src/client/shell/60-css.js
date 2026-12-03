@@ -29,6 +29,7 @@ var ADDONS_SHELL_CSS = [
   ".se-addon-state{font-size:11px;line-height:1.4;padding:1px 6px;border-radius:999px;" +
     "background:rgba(127,127,127,.12);color:var(--dsw-alias-label-tertiary,#8b93a1)}",
   ".se-addon-state-on{color:#1a7f37;background:rgba(26,127,55,.1)}",
+  ".se-addon-state-host{color:#9a3412;background:rgba(154,52,18,.12)}",
   ".se-addon-desc{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,#6b7280);margin-top:3px}",
   ".se-addon-entry{font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary,#8b93a1);margin-top:4px}",
   ".se-addon-error{font-size:12px;line-height:1.5;color:#b42318;background:rgba(180,35,24,.08);" +

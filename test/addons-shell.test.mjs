@@ -290,6 +290,58 @@ test('addons shell: switches mount one fibre per enabled component and dispose o
   assert.equal(disposals.todolist, 1)
 })
 
+test('addons shell: explicit host inactivity gates mounting while unknown host state stays mounted', async () => {
+  const { addonsCreateSwitches } = await switchCore()
+  const { ctx, state } = mockCtx()
+  const disposals = { sidebarEnhance: 0, groupTree: 0, todolist: 0 }
+  const modules = {
+    sidebarEnhance: {
+      inject: ['slots'],
+      apply: () => () => { disposals.sidebarEnhance += 1 },
+    },
+    groupTree: {
+      inject: ['slots', 'uiWorkspace', 'sessions'],
+      apply: () => () => { disposals.groupTree += 1 },
+    },
+    todolist: {
+      inject: [],
+      apply: () => () => { disposals.todolist += 1 },
+    },
+  }
+  const keys = ['sidebarEnhance', 'groupTree', 'todolist']
+  const allOn = { sidebarEnhance: true, groupTree: true, todolist: true }
+  const switches = addonsCreateSwitches(ctx, modules, keys)
+
+  switches.setEnabled(allOn, { sidebarEnhance: false, groupTree: true, todolist: true })
+  assert.equal(state.live, 2, 'explicit hostActive=false must not mount its component')
+  assert.equal(switches.isMounted('sidebarEnhance'), false)
+  assert.equal(switches.isMounted('groupTree'), true)
+  assert.equal(switches.isMounted('todolist'), true)
+
+  switches.setEnabled(allOn)
+  assert.equal(state.live, 3, 'a missing hostActive map must keep switched-on components mounted')
+  assert.equal(switches.isMounted('sidebarEnhance'), true)
+
+  switches.setEnabled(allOn, {})
+  assert.equal(state.live, 3, 'an empty hostActive map degrades to host-active')
+
+  switches.setEnabled(allOn, { sidebarEnhance: false, groupTree: false, todolist: false })
+  assert.equal(state.live, 0, 'explicit false unmounts the component fibre cleanly')
+  assert.equal(disposals.sidebarEnhance, 1)
+  assert.equal(disposals.groupTree, 1)
+  assert.equal(disposals.todolist, 1)
+
+  switches.setEnabled({ sidebarEnhance: false, groupTree: true, todolist: true }, allOn)
+  assert.equal(state.live, 2, 'the user switch still wins when the host entry is active')
+  assert.equal(switches.isMounted('sidebarEnhance'), false)
+
+  switches.disposeAll()
+  assert.equal(state.live, 0)
+  assert.equal(disposals.sidebarEnhance, 1)
+  assert.equal(disposals.groupTree, 2)
+  assert.equal(disposals.todolist, 2)
+})
+
 test('addons shell: the built bundle loads as one dsbot-addons module exposing the shell inject list', async () => {
   const source = await readFile(clientUrl, 'utf8')
   let definition = null

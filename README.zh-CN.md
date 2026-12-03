@@ -9,7 +9,7 @@
 <a href="https://github.com/Fei-Craft/DS-Bot"><img src="https://img.shields.io/badge/host-DS--Bot%20%7C%20DSH%20Web-4D6BFE?style=flat-square" alt="适配 DS-Bot 与 DSH Web"></a>
 </p>
 
-零运行时依赖、单包三组件的 DSH Web 增强插件，专为 [DS-Bot](https://github.com/Fei-Craft/DS-Bot) 打造。
+零运行时依赖的单包 DSH Web 增强插件，一次安装即可获得三个组件；DSH 以四条 Cordis 条目加载它们。
 
 [组件一览](#组件一览) · [快速开始](#快速开始) · [组件开关与配置](#组件开关与配置) · [从 v0.1.0 升级](#从-v010-独立三插件升级) · [English](./README.md) · 中文
 
@@ -130,21 +130,20 @@ https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d5
 
 进入 **设置 → dsbot-addons**，在总览开关处即可实时启停三个组件，或在各自分页调整详细参数。关闭某组件后，其 UI 观察器与宿主路由会干净卸载，但已保存的配色、血缘数据库与待办数据完好保留在本地。
 
-**组件总览**标签页的每次切换都会立即生效：关闭组件会立刻 dispose 它的 Cordis 子 fiber 并清除其 DOM、样式与监听，重新开启会立刻挂载新的 fiber，全程无需重启 DSH。首帧从 `localStorage["dsbot-addons:components"]` 读取以避免闪烁，随后再与服务端状态对账。
+**组件总览**标签页的每次切换都会立即生效：关闭组件会立刻 dispose 它的 Cordis 子 fiber 并清除其 DOM、样式与监听，重新开启会立刻挂载新的 fiber，全程无需重启 DSH。组件仅在用户开关开启且对应 DSH 宿主条目已加载时挂载。首帧从 `localStorage["dsbot-addons:components"]` 读取以避免闪烁，随后再与服务端状态对账。
 
-### Profile 配置（`cordis.patch.yml`）
+### DSH 宿主条目（`cordis.patch.yml`）
 
-保持 `null`（默认）由 Web 设置页动态控制；也可在 profile 的 `cordis.patch.yml` 中写明布尔值从部署层锁定启停：
+本包会注册四条 Cordis 条目。壳条目拥有设置页、开关接口与唯一浏览器产物；每个组件条目拥有自己的路由与数据：
 
-```yaml
-- id: dsbot-addons
-  name: dsbot-addons
-  config:
-    components:
-      sidebarEnhance: true   # 设为 false 可从部署层锁定关闭其路由与前端挂载
-      groupTree: true
-      todolist: false
-```
+| Cordis id | 包名 | 负责内容 | 数据路径 |
+| --- | --- | --- | --- |
+| `dsbot-addons` | `dsbot-addons` | 设置页、组件总览与开关、`GET\|PUT /api/dsbot-addons/components`、浏览器产物 | `data/dsbot-addons/components.json` |
+| `dsbot-sidebar-enhance` | `dsbot-addons/sidebar-enhance` | 分组配色与跨端同步设置 | `data/dsbot-sidebar-enhance/{section-colors,settings}.json` |
+| `dsbot-group-tree` | `dsbot-addons/group-tree` | 切群、汇回与 SQLite 血缘账本 | `bot/memory`、`bot/dsbot-group-tree.sqlite` |
+| `dsbot-todolist` | `dsbot-addons/todolist` | 会话待办与断点提炼 | `data/dsbot-todolist/todos.json` |
+
+Profile 可以只加载其中一部分。某组件条目缺失时，它的**组件**行会显示**已在 DSH 宿主禁用**，保持不挂载且开关不可用；条目恢复后，已保存的用户开关重新生效。读取不到宿主状态时，客户端仍以已保存的开关为准并正常挂载组件。
 
 ## 从 v0.1.0 独立三插件升级
 
@@ -179,7 +178,7 @@ dsh plugin --profile web add file:.
 
 **我可以只用 Todolist 或 Group Tree，不开 Sidebar Enhance 吗？**
 
-可以。保持安装 `dsbot-addons`，在 **设置 → dsbot-addons** 中关掉 **Sidebar Enhance**（或在 `cordis.patch.yml` 写 `components.sidebarEnhance: false`）。该组件的路由和 DOM 逻辑会完整卸载，总设置页与另外两个组件照常可用。
+可以。保持安装 `dsbot-addons` 壳条目，在 **设置 → dsbot-addons** 中关掉 **Sidebar Enhance**（或在 `cordis.patch.yml` 中不加载 `dsbot-addons/sidebar-enhance` 条目）。该组件的路由和 DOM 逻辑会完整卸载，总设置页与另外两个组件照常可用。
 
 **关闭某个组件会删掉我以前的待办、配色或子群血缘记录吗？**
 
