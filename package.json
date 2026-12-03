@@ -6,6 +6,9 @@
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
+    "./sidebar-enhance": "./lib/components/sidebar-enhance/index.js",
+    "./group-tree": "./lib/components/group-tree/index.js",
+    "./todolist": "./lib/components/todolist/index.js",
     "./client": "./lib/client.js",
     "./package.json": "./package.json",
     "./cordis.patch.yml": "./cordis.patch.yml"

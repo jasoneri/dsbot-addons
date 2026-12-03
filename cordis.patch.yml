@@ -1,29 +1,37 @@
-# dsbot-addons: one installable DSH Web plugin for three host component groups.
+# dsbot-addons: one installable DSH Web plugin package with four Cordis entries.
 #
-# The single entry injects every profile-owned path the host modules need.
-# All routes are registered through ctx.connection.fetch.register, so the
-# host's admit() cookie authentication applies before dispatch. The browser
-# bundle is exposed through package.json's exports["./client"] and dsh.client
-# declarations and is discovered from this package, not from the old
-# per-component packages.
+# The package root is the shell face: it serves the component switches and
+# anchors the single browser bundle through dsh.client. Each component is a
+# separate Cordis entry addressed by package subpath, mirroring the
+# billion-context layout:
 #
-#   sidebarEnhance  section colors and synchronized sidebar settings
-#   groupTree       fork, merge, and lineage routes plus their SQLite file
-#   todolist        session todo lists plus their SQLite file beside dataPath
-#   componentsPath  the three enable switches
+#   dsbot-addons                  components switch route + client anchor
+#   dsbot-addons/sidebar-enhance  section colors and synchronized settings
+#   dsbot-addons/group-tree       fork, merge, and lineage plus SQLite
+#   dsbot-addons/todolist         session todo lists plus SQLite
 #
-# No path falls back to a process home directory; a missing injected path is
-# reported per request instead of silently writing elsewhere.
+# All routes use ctx.connection.fetch.register, so the host's admit() cookie
+# authentication applies before dispatch. The five component data paths below
+# are unchanged from the previous nested configuration; they stay under the
+# same profile-owned locations, so no data migration is involved. A missing
+# injected path is reported per request instead of falling back to a process
+# home directory.
 - insert:
     - id: dsbot-addons
       name: dsbot-addons
       config:
         componentsPath: !!js "ctx.get('profileContext').home + '/data/dsbot-addons/components.json'"
-        sidebarEnhance:
-          dataPath: !!js "ctx.get('profileContext').home + '/data/dsbot-sidebar-enhance/section-colors.json'"
-          settingsPath: !!js "ctx.get('profileContext').home + '/data/dsbot-sidebar-enhance/settings.json'"
-        groupTree:
-          memoryRoot: !!js "ctx.get('profileContext').home + '/bot/memory'"
-          dbPath: !!js "ctx.get('profileContext').home + '/bot/dsbot-group-tree.sqlite'"
-        todolist:
-          dataPath: !!js "ctx.get('profileContext').home + '/data/dsbot-todolist/todos.json'"
+    - id: dsbot-sidebar-enhance
+      name: dsbot-addons/sidebar-enhance
+      config:
+        dataPath: !!js "ctx.get('profileContext').home + '/data/dsbot-sidebar-enhance/section-colors.json'"
+        settingsPath: !!js "ctx.get('profileContext').home + '/data/dsbot-sidebar-enhance/settings.json'"
+    - id: dsbot-group-tree
+      name: dsbot-addons/group-tree
+      config:
+        memoryRoot: !!js "ctx.get('profileContext').home + '/bot/memory'"
+        dbPath: !!js "ctx.get('profileContext').home + '/bot/dsbot-group-tree.sqlite'"
+    - id: dsbot-todolist
+      name: dsbot-addons/todolist
+      config:
+        dataPath: !!js "ctx.get('profileContext').home + '/data/dsbot-todolist/todos.json'"

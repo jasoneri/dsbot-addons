@@ -3,9 +3,13 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { COMPONENT_KEYS, COMPONENTS_ROUTE, ROUTES, name } from '../lib/index.js'
-import { makeComponentsHandler } from '../lib/components-store.js'
+import { COMPONENT_KEYS, COMPONENTS_ROUTE, ROUTES, apply, name } from '../lib/index.js'
+import { clearHostActive, readHostActive } from '../lib/host-registry.js'
+import * as groupTree from '../lib/components/group-tree/index.js'
+import * as sidebarEnhance from '../lib/components/sidebar-enhance/index.js'
+import * as todolist from '../lib/components/todolist/index.js'
 
+const patchUrl = new URL('../cordis.patch.yml', import.meta.url)
 const clientUrl = new URL('../lib/client.js', import.meta.url)
 const ACTOR_HEADER = 'x-dsbot-addons-actor'
 
@@ -30,27 +34,77 @@ async function readJson(response) {
   return JSON.parse(await response.text())
 }
 
-test('addons shell: root orchestrator registers the eight component routes plus the switch route', () => {
+/** Minimal Cordis context: records registrations and collects effect disposers. */
+function fakeHostCtx() {
+  const registrations = []
+  const disposers = []
+  const ctx = {
+    effect(effect) {
+      const dispose = effect()
+      if (typeof dispose === 'function') disposers.push(dispose)
+      return dispose
+    },
+    get() { return undefined },
+    connection: {
+      fetch: {
+        register(route) {
+          registrations.push(route)
+          return () => {}
+        },
+      },
+    },
+  }
+  return {
+    ctx,
+    registrations,
+    dispose() {
+      while (disposers.length > 0) disposers.pop()()
+    },
+  }
+}
+
+test('addons shell: root entry owns only the components switch route and the four-entry roster', async () => {
   assert.equal(name, 'dsbot-addons')
   assert.deepEqual(COMPONENT_KEYS, ['sidebarEnhance', 'groupTree', 'todolist'])
   assert.equal(COMPONENTS_ROUTE, '/api/dsbot-addons/components')
-  assert.deepEqual(ROUTES, [
-    '/api/dsbot-sidebar-enhance/section-colors',
-    '/api/dsbot-sidebar-enhance/settings',
-    '/api/dsbot-group-tree/fork',
-    '/api/dsbot-group-tree/merge',
-    '/api/dsbot-group-tree/tree',
-    '/api/dsbot-todolist/todos',
-    '/api/dsbot-todolist/capture',
-    '/api/dsbot-todolist/resume-mark',
-    COMPONENTS_ROUTE,
-  ])
+  assert.deepEqual(ROUTES, [COMPONENTS_ROUTE])
+
+  const host = fakeHostCtx()
+  apply(host.ctx, { componentsPath: '/tmp/dsbot-addons-unused.json' })
+  assert.equal(host.registrations.length, 1)
+  assert.equal(host.registrations[0].path, COMPONENTS_ROUTE)
+  assert.deepEqual(host.registrations[0].methods, ['GET', 'PUT'])
+  assert.equal(host.registrations[0].requestBody, 'buffered')
+
+  const patch = await readFile(patchUrl, 'utf8')
+  assert.deepEqual(
+    [...patch.matchAll(/^\s+- id: (.+)$/gm)].map(match => match[1]),
+    ['dsbot-addons', 'dsbot-sidebar-enhance', 'dsbot-group-tree', 'dsbot-todolist'])
+  assert.deepEqual(
+    [...patch.matchAll(/^\s+name: (.+)$/gm)].map(match => match[1]),
+    ['dsbot-addons', 'dsbot-addons/sidebar-enhance', 'dsbot-addons/group-tree', 'dsbot-addons/todolist'])
+  for (const dataPath of [
+    "'/data/dsbot-sidebar-enhance/section-colors.json'",
+    "'/data/dsbot-sidebar-enhance/settings.json'",
+    "'/bot/memory'",
+    "'/bot/dsbot-group-tree.sqlite'",
+    "'/data/dsbot-todolist/todos.json'",
+    "'/data/dsbot-addons/components.json'",
+  ]) {
+    assert.ok(patch.includes(dataPath), `patch must keep ${dataPath}`)
+  }
 })
 
 test('addons shell: components route serves defaults, then guards actor, keys, revision and persistence', async t => {
+  for (const key of COMPONENT_KEYS) clearHostActive(key)
+  t.after(() => {
+    for (const key of COMPONENT_KEYS) clearHostActive(key)
+  })
   const directory = await temporaryDirectory(t)
   const componentsPath = join(directory, 'components.json')
-  const handler = makeComponentsHandler({ componentsPath })
+  const host = fakeHostCtx()
+  apply(host.ctx, { componentsPath })
+  const handler = host.registrations[0].fetch
 
   const initial = await handler(componentsRequest('GET'))
   assert.equal(initial.status, 200)
@@ -58,6 +112,7 @@ test('addons shell: components route serves defaults, then guards actor, keys, r
     ok: true,
     rev: 0,
     components: { sidebarEnhance: true, groupTree: true, todolist: true },
+    hostActive: { sidebarEnhance: false, groupTree: false, todolist: false },
   })
 
   const noActor = await handler(componentsRequest('PUT', {
@@ -96,10 +151,48 @@ test('addons shell: components route serves defaults, then guards actor, keys, r
   const state = await readJson(reloaded)
   assert.equal(state.rev, 1)
   assert.equal(state.components.sidebarEnhance, false)
+  assert.deepEqual(state.hostActive, { sidebarEnhance: false, groupTree: false, todolist: false })
   assert.deepEqual(JSON.parse(await readFile(componentsPath, 'utf8')), {
     rev: 1,
     components: { sidebarEnhance: false, groupTree: true, todolist: true },
   })
+})
+
+test('addons shell: subpath host entries mark and clear hostActive across apply and dispose', t => {
+  for (const key of COMPONENT_KEYS) clearHostActive(key)
+  t.after(() => {
+    for (const key of COMPONENT_KEYS) clearHostActive(key)
+  })
+
+  const sidebar = fakeHostCtx()
+  sidebarEnhance.apply(sidebar.ctx, {
+    dataPath: '/tmp/dsbot-addons-colors.json',
+    settingsPath: '/tmp/dsbot-addons-settings.json',
+  })
+  assert.equal(sidebar.registrations.length, 2)
+  assert.deepEqual(readHostActive(), { sidebarEnhance: true, groupTree: false, todolist: false })
+
+  const group = fakeHostCtx()
+  groupTree.apply(group.ctx, {
+    memoryRoot: '/tmp/dsbot-addons-memory',
+    dbPath: '/tmp/dsbot-addons-tree.sqlite',
+  })
+  assert.equal(group.registrations.length, 3)
+  assert.deepEqual(readHostActive(), { sidebarEnhance: true, groupTree: true, todolist: false })
+
+  const todo = fakeHostCtx()
+  todolist.apply(todo.ctx, { dataPath: '/tmp/dsbot-addons-todos.json' })
+  assert.equal(todo.registrations.length, 3)
+  assert.deepEqual(readHostActive(), { sidebarEnhance: true, groupTree: true, todolist: true })
+
+  sidebar.dispose()
+  assert.deepEqual(readHostActive(), { sidebarEnhance: false, groupTree: true, todolist: true })
+
+  group.dispose()
+  assert.deepEqual(readHostActive(), { sidebarEnhance: false, groupTree: false, todolist: true })
+
+  todo.dispose()
+  assert.deepEqual(readHostActive(), { sidebarEnhance: false, groupTree: false, todolist: false })
 })
 
 async function switchCore() {

@@ -37,6 +37,9 @@ test('release: root manifest exposes the zero-install public toolchain', () => {
   assert.equal(manifest.main, 'lib/index.js')
   assert.deepEqual(manifest.exports, {
     '.': './lib/index.js',
+    './sidebar-enhance': './lib/components/sidebar-enhance/index.js',
+    './group-tree': './lib/components/group-tree/index.js',
+    './todolist': './lib/components/todolist/index.js',
     './client': './lib/client.js',
     './package.json': './package.json',
     './cordis.patch.yml': './cordis.patch.yml',
