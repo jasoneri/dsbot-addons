@@ -5,27 +5,14 @@ The project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
+## [0.1.0] - 2026-12-05
 
-- **Components:** the `dsbot-addons` settings page lists all three components with live switches; switching a component off removes its interface, styles, and listeners immediately, and switching it back on mounts it again without a reload.
-- **Sidebar Enhance:** four always-visible scroll corners on the collapsed control column (list top and bottom, previous and next group head), each painted as a two-edge triangle.
-- **Sidebar Enhance:** Float in Focus lifts any session row into a free-floating rail-shaped panel that keeps the host section heads and name pills, survives collapsing the whole sidebar, and follows two settings for vertical position and maximum height.
-- **Sidebar Enhance:** the settings entry is now a single `dsbot-addons` page whose sections render as tabs, so sibling plugins can append their own tab.
-- **Sidebar Enhance:** context menus list at most six sections and scroll the rest; the cap is adjustable between four and ten rows in settings, and the section list scrolls on its own so "Move to new section…" and the actions below keep their place.
-
-### Changed
-
-- **Packaging:** the three components ship as one `dsbot-addons` plugin installed once. Every existing route and data path is preserved, so current profiles keep their data without migration.
-- **Host entries:** DSH loads the package as four Cordis entries: the `dsbot-addons` shell plus `dsbot-addons/sidebar-enhance`, `dsbot-addons/group-tree`, and `dsbot-addons/todolist`; the Components tab marks a component as disabled in the DSH host when its entry is not loaded and keeps it unmounted.
-- **Components:** closing a component entry in the DSH profile now removes its interface from open pages immediately, without a reload, through the live component-events stream.
-- **Group Tree:** the fork and merge context-menu actions now share one row of two half-width buttons (fork left, merge right) when the room has a parent; without a parent the menu keeps the single fork row.
-- **Todolist:** group-chat summaries no longer pause the live room; instead the plugin silently distills group breakpoints into captured snapshots that can be resumed with one click.
-
-## [0.1.0] - 2026-11-26
+First unified milestone release (`0.4.6_0.1.0`, aligned with DS-Bot `v0.4.6`).
 
 ### Added
 
-- **Sidebar Enhance:** readable collapsed-sidebar session and section pills, aggregate status badges, a synchronized 12-color palette, smart ranking, and responsive sidebar controls.
-- **Group Tree:** native group actions to fork and merge rooms, with a SQLite-backed lineage ledger, fine-line indented lineage views, cycle and depth protection, and review-first layered merges.
-- **Todolist:** a session-scoped todo flyout with persistent CAS writes, deletion undo, and single-flight group progress summaries that allow up to 180 seconds for a reply.
-- **Engineering foundation:** a shared dependency-free browser client builder with reproducibility checks and source maps, isolated `node:test` coverage, bilingual documentation, and local demo assets for all three plugins.
+- **Unified package & live component switches:** ships `sidebar-enhance`, `group-tree`, and `todolist` in one zero-dependency `dsbot-addons` plugin loaded as four Cordis entries, with a tabbed **Settings → dsbot-addons** view, atomic CAS `components.json` persistence, and real-time SSE host-liveness sync.
+- **Sidebar Enhance:** collapsed-rail session and section pills with spring animations, aggregate state badges, flowing output waveforms, a CAS-synced 12-color section palette, urgency status ranking, four always-visible scroll corners, section focus hiding/unread suppression, menu row cap (`4–10`), and a persistent Focus Float rail (`10–90%` Y position and max height).
+- **Group Tree:** paired context-menu actions (`Fork` / `Merge`), transactional sub-group creation with optional `ctx.llm` background briefs, a WAL SQLite `edges` lineage tree with cycle and depth guards, and preview-first layered merges.
+- **Todolist:** session-isolated WAL SQLite checklist flyout with 50-code-point validation, ephemeral deletion undo, silent out-of-band breakpoint capture via `ctx.llm`, and one-click `@admin` resume tracking.
+- **Engineering foundation:** dependency-free browser bundle builder (`npm run build` / `npm run check`) with source maps, isolated `node:test` coverage, bilingual documentation, and English Conventional Commit / SemVer release hooks.

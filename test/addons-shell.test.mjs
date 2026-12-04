@@ -514,9 +514,15 @@ function fakeEventSources() {
   return { FakeEventSource, instances }
 }
 
-async function loadShell({ EventSource: EventSourceImpl, fetchImpl } = {}) {
+async function loadShell({
+  EventSource: EventSourceImpl,
+  fetchImpl,
+  documentImpl,
+  reactImpl,
+  initialStorage,
+} = {}) {
   const source = await readFile(clientUrl, 'utf8')
-  const storage = new Map()
+  const storage = new Map(Object.entries(initialStorage || {}))
   let definition = null
   const windowMock = {
     localStorage: {
@@ -527,13 +533,23 @@ async function loadShell({ EventSource: EventSourceImpl, fetchImpl } = {}) {
       load(value) { definition = value },
     },
   }
-  new Function('window', 'EventSource', 'fetch', source)(
-    windowMock,
-    EventSourceImpl,
-    fetchImpl || (() => Promise.reject(new Error('offline'))),
-  )
+  if (documentImpl !== undefined) {
+    new Function('window', 'document', 'localStorage', 'EventSource', 'fetch', source)(
+      windowMock,
+      documentImpl,
+      windowMock.localStorage,
+      EventSourceImpl,
+      fetchImpl || (() => Promise.reject(new Error('offline'))),
+    )
+  } else {
+    new Function('window', 'EventSource', 'fetch', source)(
+      windowMock,
+      EventSourceImpl,
+      fetchImpl || (() => Promise.reject(new Error('offline'))),
+    )
+  }
   assert.ok(definition, 'bundle must call window.__ModuleLoader__.load')
-  return definition.factory(() => ({}))
+  return definition.factory(specifier => (specifier === 'react' && reactImpl ? reactImpl : {}))
 }
 
 function lifecycleCtx() {
@@ -742,4 +758,248 @@ test('addons shell: the built bundle loads as one dsbot-addons module exposing t
   assert.equal(typeof exported.apply, 'function')
   assert.deepEqual(exported.inject, ['slots'])
   assert.deepEqual(exported.ADDONS_COMPONENT_KEYS, ['sidebarEnhance', 'groupTree', 'todolist'])
+})
+
+function createTestReact() {
+  const instances = new Map()
+  let activeInstance = null
+  let hookCursor = 0
+
+  function flattenChildren(items, out = []) {
+    for (const item of items) {
+      if (Array.isArray(item)) flattenChildren(item, out)
+      else if (item !== null && item !== undefined && typeof item !== 'boolean') out.push(item)
+    }
+    return out
+  }
+
+  function createElement(type, props, ...children) {
+    return {
+      type,
+      props: props || {},
+      children: flattenChildren(children),
+    }
+  }
+
+  function useState(initial) {
+    const inst = activeInstance
+    const idx = hookCursor++
+    if (!(idx in inst.hooks)) {
+      inst.hooks[idx] = typeof initial === 'function' ? initial() : initial
+    }
+    const setState = next => {
+      const value = typeof next === 'function' ? next(inst.hooks[idx]) : next
+      if (!Object.is(value, inst.hooks[idx])) {
+        inst.hooks[idx] = value
+        inst.scheduleRender()
+      }
+    }
+    return [inst.hooks[idx], setState]
+  }
+
+  function useSyncExternalStore(subscribe, getSnapshot) {
+    const inst = activeInstance
+    const idx = hookCursor++
+    if (!(idx in inst.hooks)) {
+      const unsubscribe = subscribe(() => inst.scheduleRender())
+      inst.hooks[idx] = { unsubscribe }
+      if (typeof unsubscribe === 'function') inst.cleanups.push(unsubscribe)
+    }
+    return getSnapshot()
+  }
+
+  function useEffect(effect) {
+    const inst = activeInstance
+    const idx = hookCursor++
+    if (!(idx in inst.hooks)) {
+      inst.hooks[idx] = true
+      inst.pendingEffects.push(effect)
+    }
+  }
+
+  function useRef(initial) {
+    const inst = activeInstance
+    const idx = hookCursor++
+    if (!(idx in inst.hooks)) inst.hooks[idx] = { current: initial }
+    return inst.hooks[idx]
+  }
+
+  function mountRoot(RootComponent) {
+    let rootTree = null
+    const renderNode = (vnode, path, seenPaths) => {
+      if (vnode === null || vnode === undefined || typeof vnode !== 'object') return vnode
+      if (typeof vnode.type === 'function') {
+        seenPaths.add(path)
+        let inst = instances.get(path)
+        if (!inst || inst.type !== vnode.type) {
+          if (inst) inst.dispose()
+          const cleanups = []
+          inst = {
+            type: vnode.type,
+            hooks: [],
+            cleanups,
+            pendingEffects: [],
+            scheduleRender: () => render(),
+            dispose() {
+              while (cleanups.length > 0) cleanups.pop()()
+            },
+          }
+          instances.set(path, inst)
+        }
+        const prevInst = activeInstance
+        const prevCursor = hookCursor
+        activeInstance = inst
+        hookCursor = 0
+        let rendered
+        try {
+          rendered = vnode.type({ ...vnode.props, children: vnode.children })
+        } finally {
+          activeInstance = prevInst
+          hookCursor = prevCursor
+        }
+        while (inst.pendingEffects.length > 0) {
+          const cleanup = inst.pendingEffects.shift()()
+          if (typeof cleanup === 'function') inst.cleanups.push(cleanup)
+        }
+        return renderNode(rendered, `${path}>fn`, seenPaths)
+      }
+      return {
+        tag: vnode.type,
+        props: vnode.props,
+        children: vnode.children.map((child, idx) => renderNode(child, `${path}/${idx}`, seenPaths)),
+      }
+    }
+
+    const render = () => {
+      const seenPaths = new Set()
+      rootTree = renderNode(createElement(RootComponent, null), 'root', seenPaths)
+      for (const [path, inst] of [...instances.entries()]) {
+        if (!seenPaths.has(path)) {
+          inst.dispose()
+          instances.delete(path)
+        }
+      }
+      return rootTree
+    }
+
+    render()
+    return {
+      get tree() { return rootTree },
+      render,
+      unmount() {
+        for (const inst of instances.values()) inst.dispose()
+        instances.clear()
+      },
+    }
+  }
+
+  return {
+    react: { createElement, useState, useSyncExternalStore, useEffect, useRef },
+    mountRoot,
+  }
+}
+
+function findNodes(node, predicate, out = []) {
+  if (!node || typeof node !== 'object') return out
+  if (predicate(node)) out.push(node)
+  for (const child of node.children || []) findNodes(child, predicate, out)
+  return out
+}
+
+const hasAttr = (node, name) => Boolean(node.props && Object.hasOwn(node.props, name))
+
+test('addons shell: settings page renders components tab, sidebar-enhance settings panel, and icon', async () => {
+  const { FakeEventSource, instances } = fakeEventSources()
+  const { react, mountRoot } = createTestReact()
+  const slotEntries = []
+  const exported = await loadShell({
+    EventSource: FakeEventSource,
+    reactImpl: react,
+    documentImpl: { documentElement: { lang: 'zh-CN' }, head: null },
+    fetchImpl: url => Promise.resolve(new Response(JSON.stringify(
+      url === '/api/dsbot-addons/components'
+        ? {
+            ok: true,
+            rev: 0,
+            components: { sidebarEnhance: true, groupTree: true, todolist: true },
+            hostActive: { sidebarEnhance: true, groupTree: true, todolist: true },
+          }
+        : { ok: true, rev: 0, colors: {}, settings: {} },
+    ), { status: 200, headers: { 'content-type': 'application/json' } })),
+  })
+
+  const { ctx } = lifecycleCtx()
+  ctx.slots = {
+    inject(name, factory) { return factory() },
+    register(meta, component) {
+      slotEntries.push({ meta, component })
+      return () => {}
+    },
+  }
+  const disposeRoot = exported.apply(ctx)
+
+  const sectionEntry = slotEntries.find(entry => entry.meta.name === 'settings.section')
+  const iconEntry = slotEntries.find(entry => entry.meta.name === 'settings.section.icon')
+  assert.ok(sectionEntry, 'settings.section slot must be registered')
+  assert.ok(iconEntry, 'settings.section.icon slot must be registered')
+
+  // Icon uses SidebarEnhanceIcon (rect + line + rect), not the fallback path icon.
+  const iconMount = mountRoot(iconEntry.component)
+  assert.equal(findNodes(iconMount.tree, n => n.tag === 'line').length, 1)
+  assert.equal(findNodes(iconMount.tree, n => n.tag === 'rect').length, 2)
+  assert.equal(findNodes(iconMount.tree, n => n.tag === 'path').length, 0)
+  iconMount.unmount()
+
+  // Settings page starts on Components tab and lists all three components.
+  const pageMount = mountRoot(sectionEntry.component)
+  assert.equal(findNodes(pageMount.tree, n => n.props?.['data-addons-tab'] === 'components').length, 1)
+  assert.deepEqual(
+    findNodes(pageMount.tree, n => Boolean(n.props?.['data-addons-component'])).map(n => n.props['data-addons-component']),
+    ['sidebarEnhance', 'groupTree', 'todolist'],
+  )
+
+  // Switching to the Sidebar Enhance tab renders its full settings panel rather than null.
+  const sidebarTabBtn = findNodes(pageMount.tree, n => n.props?.['data-se-addon-tab'] === 'sidebar-enhance')[0]
+  assert.ok(sidebarTabBtn, 'sidebar-enhance tab button must exist')
+  sidebarTabBtn.props.onClick()
+  assert.equal(
+    findNodes(pageMount.tree, n => n.props?.['data-se-addon-tab'] === 'sidebar-enhance')[0].props['aria-selected'],
+    'true',
+  )
+  assert.equal(findNodes(pageMount.tree, n => hasAttr(n, 'data-ranking-switch')).length, 1)
+  assert.equal(findNodes(pageMount.tree, n => n.props?.['data-se-menu-cap-range'] === '1').length, 1)
+  assert.equal(findNodes(pageMount.tree, n => n.props?.['data-se-focus-float-group'] === '1').length, 1)
+  assert.equal(findNodes(pageMount.tree, n => hasAttr(n, 'data-focus-float-switch')).length, 1)
+  assert.equal(findNodes(pageMount.tree, n => n.props?.['data-focus-float-range'] === 'y').length, 1)
+  assert.equal(findNodes(pageMount.tree, n => n.props?.['data-focus-float-range'] === 'maxh').length, 1)
+
+  // Disabling sidebarEnhance via SSE swaps the panel for the disabled notice card.
+  instances[0].emit('snapshot', {
+    rev: 1,
+    components: { sidebarEnhance: false, groupTree: true, todolist: true },
+    hostActive: { sidebarEnhance: true, groupTree: true, todolist: true },
+  })
+  assert.equal(findNodes(pageMount.tree, n => n.props?.['data-addons-tab'] === 'sidebar-enhance').length, 1)
+  assert.equal(findNodes(pageMount.tree, n => hasAttr(n, 'data-ranking-switch')).length, 0)
+
+  // Host inactivity shows the host-disabled notice while user toggle remains true.
+  instances[0].emit('snapshot', {
+    rev: 2,
+    components: { sidebarEnhance: true, groupTree: true, todolist: true },
+    hostActive: { sidebarEnhance: false, groupTree: true, todolist: true },
+  })
+  assert.equal(findNodes(pageMount.tree, n => n.props?.['data-addons-tab'] === 'sidebar-enhance').length, 1)
+  assert.equal(findNodes(pageMount.tree, n => hasAttr(n, 'data-ranking-switch')).length, 0)
+
+  // Returning host liveness restores the Sidebar Enhance settings controls.
+  instances[0].emit('snapshot', {
+    rev: 3,
+    components: { sidebarEnhance: true, groupTree: true, todolist: true },
+    hostActive: { sidebarEnhance: true, groupTree: true, todolist: true },
+  })
+  assert.equal(findNodes(pageMount.tree, n => hasAttr(n, 'data-ranking-switch')).length, 1)
+  assert.equal(findNodes(pageMount.tree, n => n.props?.['data-se-focus-float-group'] === '1').length, 1)
+
+  pageMount.unmount()
+  disposeRoot()
 })

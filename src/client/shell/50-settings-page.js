@@ -9,7 +9,7 @@ var ADDONS_PAGE_LABEL = "dsbot-addons";
 
 function AddonsSettingsIcon() {
   const React = require("react");
-  const mod = addonsComponentModules()["sidebar-enhance"];
+  const mod = addonsComponentModules().sidebarEnhance;
   if (mod && typeof mod.settingsIcon === "function") {
     return React.createElement(mod.settingsIcon);
   }
@@ -33,7 +33,7 @@ function AddonsSidebarTab(props) {
   const copy = addonsCopy();
   const hostOn = !state.hostActive || state.hostActive.sidebarEnhance !== false;
   if (state.components.sidebarEnhance && hostOn) {
-    const mod = addonsComponentModules()["sidebar-enhance"];
+    const mod = addonsComponentModules().sidebarEnhance;
     if (mod && typeof mod.settingsPanel === "function") {
       return React.createElement(mod.settingsPanel, props || {});
     }

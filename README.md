@@ -3,15 +3,14 @@
 # dsbot-addons
 
 <p>
-<a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.2.0-blue?style=flat-square" alt="Version 0.2.0"></a>
+<a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.4.6__0.1.0-blue?style=flat-square" alt="Version 0.4.6_0.1.0"></a>
 <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="Apache-2.0 license"></a>
-<a href="./package.json"><img src="https://img.shields.io/badge/dependencies-none-339933?style=flat-square" alt="No runtime dependencies"></a>
-<a href="https://github.com/Fei-Craft/DS-Bot"><img src="https://img.shields.io/badge/host-DS--Bot%20%7C%20DSH%20Web-4D6BFE?style=flat-square" alt="Host DS-Bot and DSH Web"></a>
 </p>
 
-Three modular UI and workflow components installed once as one zero-dependency DSH Web plugin package, loaded by DSH as four Cordis entries.
+Sidebar enhancements and companion addons for [DS-Bot](https://github.com/Fei-Craft/DS-Bot).  
+Badge version aligns with <a href="https://github.com/Fei-Craft/DS-Bot"><img src="https://img.shields.io/badge/base-DS--Bot%20v0.4.6-4D6BFE?style=flat-square" alt="Based on DS-Bot v0.4.6"></a>
 
-[Components](#components-at-a-glance) · [Quick start](#quick-start) · [Configuration](#enabling-disabling--configuring-components) · [Upgrade from v0.1.0](#upgrading-from-v010-standalone-plugins) · English · [中文](./README.zh-CN.md)
+English · [中文](./README.zh-CN.md)
 
 </div>
 
@@ -101,7 +100,7 @@ Manage per-session checklists in a responsive flyout, silently capture group bre
 
 ## Quick start
 
-Requires Node.js 22+ and [DS-Bot](https://github.com/Fei-Craft/DS-Bot) on DSH Web (`>=0.2.2-rc.1`). Zero runtime npm dependencies.
+Requires Node.js 22+ and [DS-Bot](https://github.com/Fei-Craft/DS-Bot) on DSH Web. Zero runtime npm dependencies.
 
 1. Add the unified plugin from a published package or directly from this repository root:
 
@@ -185,14 +184,6 @@ Yes. Keep the `dsbot-addons` shell entry installed and switch off **Sidebar Enha
 **Will disabling a component delete my todos, section colors, or group lineage?**
 
 No. Disabling only unmounts active UI and HTTP handlers. Re-enabling immediately restores access to your existing SQLite databases and JSON stores.
-
-**Why did concurrent edits return HTTP 409?**
-
-State stores use optimistic revision compare-and-swap (`rev`), so a losing concurrent write is never silently dropped. The todolist and the sidebar settings stores replay the same intent once on the freshly read revision; the component switches reload the server state and show "Settings changed elsewhere; reloaded." so you can toggle again.
-
-**What happens if one of the old `v0.1.0` plugins is still active alongside `dsbot-addons`?**
-
-Remove the three `v0.1.0` package names before installing the root package. If both sets stay installed, they each register the same routes.
 
 ## Development
 

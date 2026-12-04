@@ -3,15 +3,14 @@
 # dsbot-addons
 
 <p>
-<a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.2.0-blue?style=flat-square" alt="版本 0.2.0"></a>
+<a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.4.6__0.1.0-blue?style=flat-square" alt="版本 0.4.6_0.1.0"></a>
 <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="Apache-2.0 许可证"></a>
-<a href="./package.json"><img src="https://img.shields.io/badge/dependencies-none-339933?style=flat-square" alt="零运行时依赖"></a>
-<a href="https://github.com/Fei-Craft/DS-Bot"><img src="https://img.shields.io/badge/host-DS--Bot%20%7C%20DSH%20Web-4D6BFE?style=flat-square" alt="适配 DS-Bot 与 DSH Web"></a>
 </p>
 
-零运行时依赖的单包 DSH Web 增强插件，一次安装即可获得三个组件；DSH 以四条 Cordis 条目加载它们。
+基于 [DS-Bot](https://github.com/Fei-Craft/DS-Bot) 的侧边栏增强等附件。  
+注意当前徽标版本对齐 <a href="https://github.com/Fei-Craft/DS-Bot"><img src="https://img.shields.io/badge/base-DS--Bot%20v0.4.6-4D6BFE?style=flat-square" alt="基于 DS-Bot v0.4.6"></a>
 
-[组件一览](#组件一览) · [快速开始](#快速开始) · [组件开关与配置](#组件开关与配置) · [从 v0.1.0 升级](#从-v010-独立三插件升级) · [English](./README.md) · 中文
+ [English](./README.md) · 中文
 
 </div>
 
@@ -101,7 +100,7 @@ https://gist.github.com/user-attachments/assets/0c4da172-7988-48b3-90dd-658947d5
 
 ## 快速开始
 
-需要 Node.js 22+ 与 DSH Web 上的 [DS-Bot](https://github.com/Fei-Craft/DS-Bot)（`>=0.2.2-rc.1`），全程零 npm 运行时依赖。
+需要 Node.js 22+ 与 DSH Web 上的 [DS-Bot](https://github.com/Fei-Craft/DS-Bot)，全程零 npm 运行时依赖。
 
 1. 直接通过仓库根目录或发布包安装统一插件：
 
@@ -185,14 +184,6 @@ dsh plugin --profile web add file:.
 **关闭某个组件会删掉我以前的待办、配色或子群血缘记录吗？**
 
 不会。关闭仅卸载运行中的前端组件与后端路由，本地 JSON 与 SQLite 文件原封不动；重新开启即可恢复全部记录。
-
-**为什么多窗口同时修改待办或配色时会偶发 `409` 提示？**
-
-状态持久化采用基于 `rev` 的乐观并发控制（CAS），并发写入落败的一方不会被静默覆盖：待办与侧边栏设置会先取回最新版本号再重放一次同一意图；组件开关则重新载入服务端状态并提示「设置已被别处修改，已重新同步。」，由你再切一次。
-
-**如果忘了删旧版 `v0.1.0` 插件就直接安装了 `dsbot-addons` 会怎样？**
-
-升级前先移除三个 `v0.1.0` 包名再安装根包。两套同时装着时，它们会各自注册同一批路由。
 
 ## 开发与验证
 

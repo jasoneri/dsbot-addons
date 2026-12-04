@@ -22,8 +22,8 @@ var ADDONS_TAB_KEY = "dsbot-addons:settings-tab";
 var ADDONS_COMPONENT_KEYS = ["sidebarEnhance", "groupTree", "todolist"];
 var ADDONS_DEFAULT_COMPONENTS = { sidebarEnhance: true, groupTree: true, todolist: true };
 
-/** Component order and copy for the Components tab. The directory name is the
- *  key the build uses in the generated module table. */
+/** Component order and copy for the Components tab. `key` matches the generated
+ *  module table (`__DSBOT_ADDONS_COMPONENTS__`) and switch API. */
 var ADDONS_COMPONENT_DEFS = [
   {
     key: "sidebarEnhance",
