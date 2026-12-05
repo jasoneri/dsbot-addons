@@ -545,6 +545,14 @@ async function loadSecMoveHarness(options = {}) {
       }
       return false
     }
+    get nextSibling() {
+      if (!this.parentNode) return null
+      const idx = this.parentNode.children.indexOf(this)
+      return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null
+    }
+    get nextElementSibling() {
+      return this.nextSibling
+    }
     set className(v) { this.setAttribute('class', v) }
     get className() { return this.getAttribute('class') || '' }
     setAttribute(k, v) { this.attributes.set(String(k), String(v)) }
@@ -682,6 +690,7 @@ async function loadSecMoveHarness(options = {}) {
       seMoveSync,
       seMoveReconcile,
       seMoveDisposeDom,
+      seMoveStateFor,
     }`,
   )(
     doc,
@@ -1014,4 +1023,108 @@ test('SEC-MOVE-ROW: dispose removes all move rows and restores native move butto
   assert.equal(nativeDown.hasAttribute('data-se-move-native-hidden'), false)
   assert.equal(nativeUp.parentNode, menu)
   assert.equal(nativeDown.parentNode, menu)
+})
+
+test('SEC-MOVE-ROW: 3 rapid clicks while 1st is in-flight coalesce into 1 follow-up request', async () => {
+  const h = await loadSecMoveHarness()
+  const menu = h.doc.createElement('div')
+  h.doc.body.appendChild(menu)
+
+  const reorderCalls = []
+  const resolvers = []
+  const sections = [{ id: 's1' }, { id: 's2' }, { id: 's3' }, { id: 's4' }]
+  const actions = {
+    reorderSections: (ids) => {
+      reorderCalls.push(ids)
+      return new Promise((resolve) => { resolvers.push(resolve) })
+    },
+  }
+  h.setTruth({ kind: 'section', sectionId: 's4', roster: { sections }, actions })
+  h.api.seMoveReconcile(menu)
+
+  const upBtn = menu.querySelector('[data-se-sec-move="up"]')
+  const downBtn = menu.querySelector('[data-se-sec-move="down"]')
+  upBtn.click()
+  upBtn.click()
+  upBtn.click()
+  assert.equal(reorderCalls.length, 1)
+  assert.deepEqual(reorderCalls[0], ['s1', 's2', 's4', 's3'])
+  assert.equal(upBtn.disabled, true)
+  assert.equal(downBtn.disabled, false)
+  assert.equal(upBtn.getAttribute('title'), '上移分组（1/4）')
+
+  resolvers.shift()()
+  await new Promise(r => setTimeout(r, 0))
+  assert.equal(reorderCalls.length, 2)
+  assert.deepEqual(reorderCalls[1], ['s4', 's1', 's2', 's3'])
+
+  resolvers.shift()()
+  await new Promise(r => setTimeout(r, 0))
+  assert.equal(reorderCalls.length, 2)
+})
+
+test('SEC-MOVE-ROW: running/dirty gate blocks stale Fiber seMoveSync from overwriting button state', async () => {
+  const h = await loadSecMoveHarness()
+  const menu = h.doc.createElement('div')
+  h.doc.body.appendChild(menu)
+
+  const resolvers = []
+  const staleSections = [{ id: 's1' }, { id: 's2' }, { id: 's3' }]
+  h.setTruth({
+    kind: 'section',
+    sectionId: 's2',
+    roster: { sections: staleSections },
+    actions: { reorderSections: () => new Promise(r => resolvers.push(r)) },
+  })
+  h.api.seMoveReconcile(menu)
+
+  const upBtn = menu.querySelector('[data-se-sec-move="up"]')
+  upBtn.click()
+  assert.equal(upBtn.disabled, true)
+  assert.equal(upBtn.getAttribute('title'), '上移分组（1/3）')
+
+  const st = h.api.seMoveStateFor(menu)
+  assert.equal(st.running, true)
+  h.api.seMoveSync(menu, staleSections)
+  assert.equal(upBtn.disabled, true)
+  assert.equal(upBtn.getAttribute('title'), '上移分组（1/3）')
+
+  resolvers.shift()()
+  await new Promise(r => setTimeout(r, 0))
+  st.dirty = true
+  h.api.seMoveSync(menu, staleSections)
+  assert.equal(upBtn.disabled, true)
+  assert.equal(upBtn.getAttribute('title'), '上移分组（1/3）')
+})
+
+test('SEC-MOVE-ROW: reconcile re-pins displaced row immediately before anchor between colors and danger', async () => {
+  const h = await loadSecMoveHarness()
+  const menu = h.doc.createElement('div')
+  const colors = h.doc.createElement('div')
+  colors.className = 'bt-menu-colors'
+  const sep = h.doc.createElement('div')
+  sep.className = 'bt-menu-sep'
+  const danger = h.doc.createElement('div')
+  danger.className = 'bt-danger'
+  menu.appendChild(colors)
+  menu.appendChild(sep)
+  menu.appendChild(danger)
+  h.doc.body.appendChild(menu)
+
+  h.setTruth({
+    kind: 'section',
+    sectionId: 's1',
+    roster: { sections: [{ id: 's1' }, { id: 's2' }] },
+    actions: { reorderSections: async () => {} },
+  })
+  h.api.seMoveReconcile(menu)
+  const row = menu.querySelector('[data-se-sec-move-row]')
+  menu.appendChild(row)
+  assert.ok(menu.children.indexOf(row) > menu.children.indexOf(danger))
+
+  assert.equal(h.api.seMoveReconcile(menu), 1)
+  const order = menu.children.indexOf(row)
+  assert.equal(order, menu.children.indexOf(sep) - 1)
+  assert.ok(menu.children.indexOf(colors) < order)
+  assert.ok(order < menu.children.indexOf(danger))
 })
