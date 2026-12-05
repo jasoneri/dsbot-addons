@@ -700,6 +700,8 @@ function seTeardownDom(core) {
       }
       // Remove focus-mode section hiding, tray, and quiet flags.
       try { seFocusTeardown(); } catch (eFocus) {}
+      // Remove paired section move rows and restore native move buttons.
+      try { seMoveDisposeDom(); } catch (eMove) {}
     }
     if (core.styleTag && core.styleTag.parentNode) core.styleTag.remove();
     // Only the last fibre out clears the accessor; a newer fibre may have

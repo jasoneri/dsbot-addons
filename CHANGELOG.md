@@ -5,6 +5,10 @@ The project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Sidebar Enhance: a paired up/down move row inside the section context menu reorders groups without closing the menu, keeps rapid clicks in order, and scrolls the moved group to the top of the sidebar list.
+
 ## [0.1.0] - 2026-12-05
 
 First unified milestone release (`0.4.6_0.1.0`, aligned with DS-Bot `v0.4.6`).

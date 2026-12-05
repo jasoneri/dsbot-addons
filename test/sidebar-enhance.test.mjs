@@ -502,3 +502,516 @@ test('sidebar host: settings GET/PUT CAS route persists the eight keys', async t
   const colorsGet = await colorsHandler(new Request('http://dsbot.test/api/dsbot-sidebar-enhance/section-colors'))
   assert.deepEqual(await colorsGet.json(), { ok: true, rev: 0, colors: {} })
 })
+
+async function loadSecMoveHarness(options = {}) {
+  const source = await readFile(clientUrl, 'utf8')
+  const startMarker = '// >>> SEC-MOVE-ROW'
+  const endMarker = '// <<< SEC-MOVE-ROW'
+  const start = source.indexOf(startMarker)
+  const end = source.indexOf(endMarker)
+  assert.notEqual(start, -1, 'SEC-MOVE-ROW start marker must exist')
+  assert.notEqual(end, -1, 'SEC-MOVE-ROW end marker must exist')
+  assert.equal(source.indexOf(startMarker, start + 1), -1)
+  assert.equal(source.indexOf(endMarker, end + 1), -1)
+  assert.ok(end > start)
+  const core = source.slice(start + startMarker.length, end)
+
+  class FakeEl {
+    constructor(tagName, ownerDoc) {
+      this.tagName = String(tagName || 'div').toUpperCase()
+      this.nodeType = 1
+      this.ownerDocument = ownerDoc
+      this.attributes = new Map()
+      this.children = []
+      this.parentNode = null
+      this.listeners = new Map()
+      this.disabled = false
+      this.hidden = false
+      this.textContent = ''
+      this.type = ''
+      this.rect = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }
+      this.scrollTop = 0
+      this.scrollHeight = 0
+      this.clientHeight = 0
+      this.classList = {
+        contains: (name) => String(this.getAttribute('class') || '').split(/\s+/).includes(name),
+      }
+    }
+    get isConnected() {
+      let cur = this
+      while (cur) {
+        if (cur === this.ownerDocument.body) return true
+        cur = cur.parentNode
+      }
+      return false
+    }
+    set className(v) { this.setAttribute('class', v) }
+    get className() { return this.getAttribute('class') || '' }
+    setAttribute(k, v) { this.attributes.set(String(k), String(v)) }
+    getAttribute(k) { return this.attributes.has(String(k)) ? this.attributes.get(String(k)) : null }
+    hasAttribute(k) { return this.attributes.has(String(k)) }
+    removeAttribute(k) { this.attributes.delete(String(k)) }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child)
+      child.parentNode = this
+      this.children.push(child)
+      return child
+    }
+    insertBefore(child, ref) {
+      if (!ref) return this.appendChild(child)
+      const idx = this.children.indexOf(ref)
+      if (idx === -1) return this.appendChild(child)
+      if (child.parentNode) child.parentNode.removeChild(child)
+      child.parentNode = this
+      this.children.splice(idx, 0, child)
+      return child
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child)
+      if (idx >= 0) {
+        this.children.splice(idx, 1)
+        child.parentNode = null
+      }
+      return child
+    }
+    remove() {
+      if (this.parentNode) this.parentNode.removeChild(this)
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || []
+      list.push(fn)
+      this.listeners.set(type, list)
+    }
+    dispatchEvent(evt) {
+      let cur = this
+      let stopped = false
+      const event = Object.assign({
+        target: this,
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true },
+        stopPropagation() { stopped = true },
+      }, evt || {})
+      while (cur) {
+        const list = cur.listeners.get(event.type) || []
+        for (const fn of list) fn.call(cur, event)
+        if (stopped) break
+        cur = cur.parentNode
+      }
+      return !event.defaultPrevented
+    }
+    click() {
+      if (this.disabled) return
+      this.dispatchEvent({ type: 'click' })
+    }
+    focus() {
+      this.ownerDocument.activeElement = this
+    }
+    getBoundingClientRect() {
+      return this.rect
+    }
+    scrollTo({ top }) {
+      this.scrollTop = top
+    }
+    _matchesSimple(sel) {
+      const s = sel.trim()
+      if (s === '[data-se-sec-move-row]') return this.hasAttribute('data-se-sec-move-row')
+      if (s === '[data-se-sec-move]') return this.hasAttribute('data-se-sec-move')
+      if (s === '[data-se-sec-move="up"]') return this.getAttribute('data-se-sec-move') === 'up'
+      if (s === '[data-se-sec-move="down"]') return this.getAttribute('data-se-sec-move') === 'down'
+      if (s === '[data-se-sec-move-rank]') return this.hasAttribute('data-se-sec-move-rank')
+      if (s === '[data-se-move-native-hidden]') return this.hasAttribute('data-se-move-native-hidden')
+      if (s === '.bt-menu-sep') return this.classList.contains('bt-menu-sep')
+      if (s === '.bt-menu-label') return this.classList.contains('bt-menu-label')
+      if (s === '.bt-rail-sec-div') return this.classList.contains('bt-rail-sec-div')
+      if (s === '.bt-rail-sec') return this.classList.contains('bt-rail-sec')
+      if (s === '.bt-sec') return this.classList.contains('bt-sec')
+      if (s === '.bt-menu-colors [role=menuitem]') {
+        return this.getAttribute('role') === 'menuitem' && this.parentNode && this.parentNode.classList.contains('bt-menu-colors')
+      }
+      if (s === 'path') return this.tagName === 'PATH'
+      return false
+    }
+    _matches(selector) {
+      return selector.split(',').some(part => this._matchesSimple(part))
+    }
+    querySelectorAll(selector) {
+      const out = []
+      const walk = (node) => {
+        for (const c of node.children) {
+          if (c._matches(selector)) out.push(c)
+          walk(c)
+        }
+      }
+      walk(this)
+      return out
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null
+    }
+  }
+
+  const doc = {
+    documentElement: { lang: options.lang ?? 'zh-CN' },
+    activeElement: null,
+    body: null,
+    createElement(tag) { return new FakeEl(tag, doc) },
+    createElementNS(_ns, tag) { return new FakeEl(tag, doc) },
+    querySelectorAll(sel) { return doc.body.querySelectorAll(sel) },
+    querySelector(sel) { return doc.body.querySelector(sel) },
+  }
+  doc.body = new FakeEl('body', doc)
+
+  let truthState = options.truth || null
+  let listEl = options.listEl || null
+  let jumpRefreshCalls = 0
+  const rafQueue = []
+
+  const apiObj = new Function(
+    'document',
+    'seMenuSecTruth',
+    'seScrollJumpList',
+    'seScrollJumpRefresh',
+    'requestAnimationFrame',
+    `${core}
+    return {
+      SE_MOVE_UP_D,
+      SE_MOVE_DOWN_D,
+      seMoveIsOccluded,
+      seMoveComputeScrollTop,
+      seMoveScrollSectionToTop,
+      seMoveSync,
+      seMoveReconcile,
+      seMoveDisposeDom,
+    }`,
+  )(
+    doc,
+    () => truthState,
+    () => listEl,
+    () => { jumpRefreshCalls += 1 },
+    (fn) => { rafQueue.push(fn); return rafQueue.length },
+  )
+
+  return {
+    doc,
+    FakeEl,
+    api: apiObj,
+    setTruth(next) { truthState = next },
+    setList(next) { listEl = next },
+    getJumpRefreshCalls() { return jumpRefreshCalls },
+    flushRaf() {
+      while (rafQueue.length > 0) rafQueue.shift()()
+    },
+  }
+}
+
+function makeNativeMoveBtn(doc, label) {
+  const btn = doc.createElement('button')
+  btn.setAttribute('role', 'menuitem')
+  btn.setAttribute('aria-label', label)
+  return btn
+}
+
+test('SEC-MOVE-ROW: renders paired row for >=2 sections, drops for <=1, distinguishes arrows, and hides native nodes without removal', async () => {
+  const h = await loadSecMoveHarness()
+  const menu = h.doc.createElement('div')
+  const nativeUp = makeNativeMoveBtn(h.doc, '上移分组')
+  const nativeDown = makeNativeMoveBtn(h.doc, '下移分组')
+  const sep = h.doc.createElement('div')
+  sep.className = 'bt-menu-sep'
+  const danger = h.doc.createElement('div')
+  danger.className = 'bt-danger'
+  menu.appendChild(nativeUp)
+  menu.appendChild(nativeDown)
+  menu.appendChild(sep)
+  menu.appendChild(danger)
+  h.doc.body.appendChild(menu)
+
+  h.setTruth({
+    kind: 'section',
+    sectionId: 'sec-b',
+    roster: { sections: [{ id: 'sec-a' }, { id: 'sec-b' }, { id: 'sec-c' }] },
+    actions: { reorderSections: async () => {} },
+  })
+
+  assert.equal(h.api.seMoveReconcile(menu), 1)
+  const row = menu.querySelector('[data-se-sec-move-row]')
+  assert.ok(row)
+  assert.equal(menu.children.indexOf(row), menu.children.indexOf(sep) - 1)
+  const upBtn = row.querySelector('[data-se-sec-move="up"]')
+  const downBtn = row.querySelector('[data-se-sec-move="down"]')
+  assert.equal(upBtn.querySelector('path').getAttribute('d'), h.api.SE_MOVE_UP_D)
+  assert.equal(downBtn.querySelector('path').getAttribute('d'), h.api.SE_MOVE_DOWN_D)
+  assert.notEqual(h.api.SE_MOVE_UP_D, h.api.SE_MOVE_DOWN_D)
+  assert.equal(nativeUp.parentNode, menu)
+  assert.equal(nativeDown.parentNode, menu)
+  assert.equal(nativeUp.hasAttribute('data-se-move-native-hidden'), true)
+  assert.equal(nativeDown.hasAttribute('data-se-move-native-hidden'), true)
+
+  h.setTruth({
+    kind: 'section',
+    sectionId: 'sec-a',
+    roster: { sections: [{ id: 'sec-a' }] },
+    actions: { reorderSections: async () => {} },
+  })
+  assert.equal(h.api.seMoveReconcile(menu), 1)
+  assert.equal(menu.querySelector('[data-se-sec-move-row]'), null)
+  assert.equal(nativeUp.parentNode, menu)
+})
+
+test('SEC-MOVE-ROW: row sits after the color palette and before the danger block', async () => {
+  const h = await loadSecMoveHarness()
+  const menu = h.doc.createElement('div')
+  const sepTop = h.doc.createElement('div')
+  sepTop.className = 'bt-menu-sep'
+  const palette = h.doc.createElement('div')
+  palette.className = 'bt-menu-colors'
+  const nativeUp = makeNativeMoveBtn(h.doc, '上移分组')
+  const sepDanger = h.doc.createElement('div')
+  sepDanger.className = 'bt-menu-sep'
+  const danger = h.doc.createElement('div')
+  danger.className = 'bt-danger'
+  menu.appendChild(sepTop)
+  menu.appendChild(palette)
+  menu.appendChild(nativeUp)
+  menu.appendChild(sepDanger)
+  menu.appendChild(danger)
+  h.doc.body.appendChild(menu)
+  h.setTruth({
+    kind: 'section',
+    sectionId: 's2',
+    roster: { sections: [{ id: 's1' }, { id: 's2' }] },
+    actions: { reorderSections: async () => {} },
+  })
+
+  h.api.seMoveReconcile(menu)
+  const row = menu.querySelector('[data-se-sec-move-row]')
+  assert.ok(row, 'paired row must render')
+  const kids = menu.children
+  // The row must live between the native move item and the danger separator:
+  // strictly after .bt-menu-colors, strictly before .bt-danger.
+  assert.ok(kids.indexOf(row) > kids.indexOf(palette),
+    'row must come after .bt-menu-colors')
+  assert.ok(kids.indexOf(row) < kids.indexOf(danger),
+    'row must come before .bt-danger')
+  assert.equal(kids.indexOf(sepDanger), kids.indexOf(row) + 1,
+    'row must occupy the slot immediately before the danger separator')
+  // Idempotent: a second pass must not move or duplicate the row.
+  h.api.seMoveReconcile(menu)
+  assert.equal(menu.querySelectorAll('[data-se-sec-move-row]').length, 1)
+  assert.equal(menu.children.indexOf(menu.querySelector('[data-se-sec-move-row]')), kids.indexOf(row))
+})
+
+test('SEC-MOVE-ROW: click reorders without closing menu, enforces boundary disabled, and moves focus on boundary hit', async () => {
+  const h = await loadSecMoveHarness()
+  const menu = h.doc.createElement('div')
+  let menuClosed = false
+  menu.addEventListener('click', () => { menuClosed = true })
+  h.doc.body.appendChild(menu)
+
+  const reorderCalls = []
+  let sections = [{ id: 'sec-a' }, { id: 'sec-b' }, { id: 'sec-c' }]
+  h.setTruth({
+    kind: 'section',
+    sectionId: 'sec-b',
+    roster: { sections },
+    actions: {
+      reorderSections: async (ids) => {
+        reorderCalls.push(ids)
+        sections = ids.map(id => ({ id }))
+        h.setTruth({
+          kind: 'section',
+          sectionId: 'sec-b',
+          roster: { sections },
+          actions: { reorderSections: async () => {} },
+        })
+      },
+    },
+  })
+
+  h.api.seMoveReconcile(menu)
+  const upBtn = menu.querySelector('[data-se-sec-move="up"]')
+  const downBtn = menu.querySelector('[data-se-sec-move="down"]')
+  assert.equal(upBtn.disabled, false)
+  assert.equal(downBtn.disabled, false)
+
+  upBtn.focus()
+  upBtn.click()
+  await new Promise(r => setTimeout(r, 0))
+
+  assert.equal(menuClosed, false)
+  assert.deepEqual(reorderCalls, [['sec-b', 'sec-a', 'sec-c']])
+  assert.equal(upBtn.disabled, true)
+  assert.equal(downBtn.disabled, false)
+  assert.equal(h.doc.activeElement, downBtn)
+})
+
+test('SEC-MOVE-ROW: rapid consecutive clicks serialize steps in order without dropping', async () => {
+  const h = await loadSecMoveHarness()
+  const menu = h.doc.createElement('div')
+  h.doc.body.appendChild(menu)
+
+  const reorderCalls = []
+  const resolvers = []
+  let sections = [{ id: 's1' }, { id: 's2' }, { id: 's3' }, { id: 's4' }]
+  const actions = {
+    reorderSections: (ids) => {
+      reorderCalls.push(ids)
+      return new Promise((resolve) => {
+        resolvers.push(() => {
+          sections = ids.map(id => ({ id }))
+          h.setTruth({ kind: 'section', sectionId: 's4', roster: { sections }, actions })
+          resolve()
+        })
+      })
+    },
+  }
+  h.setTruth({ kind: 'section', sectionId: 's4', roster: { sections }, actions })
+  h.api.seMoveReconcile(menu)
+
+  const upBtn = menu.querySelector('[data-se-sec-move="up"]')
+  upBtn.click()
+  upBtn.click()
+  await new Promise(r => setTimeout(r, 0))
+  assert.equal(reorderCalls.length, 1)
+  assert.deepEqual(reorderCalls[0], ['s1', 's2', 's4', 's3'])
+
+  resolvers.shift()()
+  await new Promise(r => setTimeout(r, 0))
+  assert.equal(reorderCalls.length, 2)
+  assert.deepEqual(reorderCalls[1], ['s1', 's4', 's2', 's3'])
+
+  resolvers.shift()()
+  await new Promise(r => setTimeout(r, 0))
+  assert.deepEqual(sections.map(s => s.id), ['s1', 's4', 's2', 's3'])
+})
+
+test('SEC-MOVE-ROW: idempotently hides newly mounted native buttons after React rerender', async () => {
+  const h = await loadSecMoveHarness()
+  const menu = h.doc.createElement('div')
+  const native1 = makeNativeMoveBtn(h.doc, 'Move section up')
+  menu.appendChild(native1)
+  h.doc.body.appendChild(menu)
+
+  h.setTruth({
+    kind: 'section',
+    sectionId: 's2',
+    roster: { sections: [{ id: 's1' }, { id: 's2' }] },
+    actions: { reorderSections: async () => {} },
+  })
+  h.api.seMoveReconcile(menu)
+  assert.equal(native1.hasAttribute('data-se-move-native-hidden'), true)
+
+  const native2 = makeNativeMoveBtn(h.doc, 'Move section down')
+  menu.insertBefore(native2, menu.querySelector('[data-se-sec-move-row]'))
+  assert.equal(native2.hasAttribute('data-se-move-native-hidden'), false)
+
+  h.api.seMoveReconcile(menu)
+  assert.equal(native2.hasAttribute('data-se-move-native-hidden'), true)
+  assert.equal(menu.querySelectorAll('[data-se-sec-move-row]').length, 1)
+})
+
+test('SEC-MOVE-ROW: occlusion A/B toggles rank badge and updates live position in button titles', async () => {
+  const h = await loadSecMoveHarness({ lang: 'zh-CN' })
+  const menu = h.doc.createElement('div')
+  const list = h.doc.createElement('div')
+  list.className = 'bt-list'
+  h.doc.body.appendChild(list)
+  h.doc.body.appendChild(menu)
+  h.setList(list)
+
+  list.rect = { left: 0, right: 200, top: 0, bottom: 600, width: 200, height: 600 }
+  menu.rect = { left: 210, right: 390, top: 20, bottom: 220, width: 180, height: 200 }
+  h.setTruth({
+    kind: 'section',
+    sectionId: 's2',
+    roster: { sections: [{ id: 's1' }, { id: 's2' }, { id: 's3' }] },
+    actions: { reorderSections: async () => {} },
+  })
+
+  h.api.seMoveReconcile(menu)
+  const rankEl = menu.querySelector('[data-se-sec-move-rank]')
+  const upBtn = menu.querySelector('[data-se-sec-move="up"]')
+  const downBtn = menu.querySelector('[data-se-sec-move="down"]')
+  assert.equal(rankEl.hidden, true)
+  assert.equal(rankEl.textContent, '')
+  assert.equal(upBtn.getAttribute('title'), '上移分组（2/3）')
+  assert.equal(downBtn.getAttribute('title'), '下移分组（2/3）')
+
+  menu.rect = { left: 120, right: 300, top: 20, bottom: 220, width: 180, height: 200 }
+  h.api.seMoveSync(menu)
+  assert.equal(rankEl.hidden, false)
+  assert.equal(rankEl.textContent, '2/3')
+})
+
+test('SEC-MOVE-ROW: scrolls .bt-list to moved section top with clamping, refreshes jump strip, and re-syncs', async () => {
+  const h = await loadSecMoveHarness()
+  const list = h.doc.createElement('div')
+  list.className = 'bt-list'
+  list.rect = { left: 0, right: 200, top: 100, bottom: 400, width: 200, height: 300 }
+  list.scrollTop = 50
+  list.scrollHeight = 1000
+  list.clientHeight = 300
+
+  const sec1 = h.doc.createElement('div')
+  sec1.className = 'bt-sec'
+  sec1.setAttribute('data-sec-id', 'sec:1')
+  sec1.rect = { left: 0, right: 200, top: 140, bottom: 180, width: 200, height: 40 }
+  const sec3 = h.doc.createElement('div')
+  sec3.className = 'bt-rail-sec-div'
+  sec3.setAttribute('data-sec-id', 'sec:3')
+  sec3.rect = { left: 0, right: 200, top: 920, bottom: 960, width: 200, height: 40 }
+  list.appendChild(sec1)
+  list.appendChild(sec3)
+  h.doc.body.appendChild(list)
+  h.setList(list)
+
+  const menu = h.doc.createElement('div')
+  h.doc.body.appendChild(menu)
+  let sections = [{ id: 'sec:1' }, { id: 'sec:2' }, { id: 'sec:3' }]
+  const actions = {
+    reorderSections: async (ids) => {
+      sections = ids.map(id => ({ id }))
+      h.setTruth({ kind: 'section', sectionId: 'sec:3', roster: { sections }, actions })
+    },
+  }
+  h.setTruth({ kind: 'section', sectionId: 'sec:3', roster: { sections }, actions })
+  h.api.seMoveReconcile(menu)
+
+  const upBtn = menu.querySelector('[data-se-sec-move="up"]')
+  upBtn.click()
+  await new Promise(r => setTimeout(r, 0))
+  const lateNative = makeNativeMoveBtn(h.doc, '上移分组')
+  menu.insertBefore(lateNative, menu.querySelector('[data-se-sec-move-row]'))
+
+  h.flushRaf()
+  assert.equal(list.scrollTop, 700)
+  assert.equal(h.getJumpRefreshCalls(), 1)
+  assert.equal(lateNative.hasAttribute('data-se-move-native-hidden'), true)
+})
+
+test('SEC-MOVE-ROW: dispose removes all move rows and restores native move buttons', async () => {
+  const h = await loadSecMoveHarness()
+  const menu = h.doc.createElement('div')
+  const nativeUp = makeNativeMoveBtn(h.doc, '上移分组')
+  const nativeDown = makeNativeMoveBtn(h.doc, '下移分组')
+  menu.appendChild(nativeUp)
+  menu.appendChild(nativeDown)
+  h.doc.body.appendChild(menu)
+
+  h.setTruth({
+    kind: 'section',
+    sectionId: 's1',
+    roster: { sections: [{ id: 's1' }, { id: 's2' }] },
+    actions: { reorderSections: async () => {} },
+  })
+  h.api.seMoveReconcile(menu)
+  assert.ok(menu.querySelector('[data-se-sec-move-row]'))
+  assert.equal(nativeUp.hasAttribute('data-se-move-native-hidden'), true)
+
+  h.api.seMoveDisposeDom()
+  assert.equal(menu.querySelector('[data-se-sec-move-row]'), null)
+  assert.equal(nativeUp.hasAttribute('data-se-move-native-hidden'), false)
+  assert.equal(nativeDown.hasAttribute('data-se-move-native-hidden'), false)
+  assert.equal(nativeUp.parentNode, menu)
+  assert.equal(nativeDown.parentNode, menu)
+})

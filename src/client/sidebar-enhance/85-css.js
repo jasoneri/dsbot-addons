@@ -147,6 +147,16 @@ const BASE_CSS = [
     "border:0;outline:0;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.28)}",
   ".bt-menu-colors[data-se-colors12] .bt-menu-color-dot[aria-pressed=true]{" +
     "box-shadow:inset 0 0 0 1px rgba(0,0,0,.28),0 0 0 2px var(--bt-ink,CanvasText)}",
+  /* Paired section move row (§3A): two half-width buttons in one row, same
+   * geometry as the group-tree fork/merge row. Native host move buttons are
+   * hidden by marking, never by removal. */
+  ".se-move-menu-row{display:flex;align-items:center;gap:2px}",
+  ".se-move-menu-row>button{flex:1 1 0;min-width:0}",
+  ".se-move-menu-row>button .bt-menu-label{flex:0 1 auto}",
+  ".se-move-menu-row>button:disabled{opacity:.38;color:var(--bt-ink-3);cursor:default}",
+  ".se-move-menu-row>button:disabled:hover{background:none}",
+  ".se-move-menu-rank{flex:0 0 auto;padding:0 4px;font-size:11px;line-height:16px;color:var(--bt-ink-3);font-variant-numeric:tabular-nums;user-select:none}",
+  "[data-se-move-native-hidden]{display:none!important}",
   /* Match the host's small color dot between the section chevron and title. */
   ".bt-side:not(.bt-rail) .bt-sec-dot[data-se-hex]{" +
     "display:inline-block;width:6px;height:6px;min-width:6px;border-radius:50%;" +

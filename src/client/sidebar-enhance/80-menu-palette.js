@@ -103,6 +103,385 @@ function seMenuPaintColors(menu, secId, truth) {
   } catch (e) { return 2; }
 }
 
+/* ---- 分组上移/下移：单行双钮（规格 §3A/§3B/§3D）----------------------------
+ * 插件在原生「上移分组/下移分组」的插槽上摆一行两枚半宽钮（与 group-tree
+ * fork/merge 行的几何一致），并把原生钮**只打标**隐藏（绝不 remove/replaceWith，
+ * 否则 React 托管子树会抛错）。每次菜单 reconcile 幂等重扫：React 在 index 跨
+ * 0 / 跨末尾时会新挂载原生钮，重扫必须重新打标。
+ *
+ * 点击不关菜单、不触发原生动作：pointerdown/mousedown/click 全部截停，
+ * 每个 open menu 用 promise 链串行，快点连击不乱序不丢步；每步重读
+ * seMenuSecTruth 拿最新 roster.sections / actions，越界或 actions 缺
+ * reorderSections 直接 abort。错误走 actions.reportError(err, "menu")。
+ * 焦点安全：被点按钮若刚变 disabled 且仍是 activeElement，焦点移到另一枚可用钮。 */
+// >>> SEC-MOVE-ROW
+var SE_MOVE_UP_D = "M8 13.5V4.5M4.5 7.5L8 4.5l3.5 3";
+var SE_MOVE_DOWN_D = "M8 2.5v9M4.5 8.5l3.5 3.5l3.5-3.5";
+/* 原生 move 钮的可见名（中英两套，匹配时忽略大小写）。 */
+var SE_MOVE_NATIVE_LABEL_RE = /(上移分组|下移分组|move section up|move section down)/i;
+var SE_MOVE_NATIVE_UP_RE = /(上移分组|move section up)/i;
+/* Native-sized arrow glyph, drawn with a single stroke path. */
+function seMoveIconSvg(dir) {
+  var NS = "http://www.w3.org/2000/svg";
+  var svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  var p = document.createElementNS(NS, "path");
+  p.setAttribute("d", dir === "down" ? SE_MOVE_DOWN_D : SE_MOVE_UP_D);
+  p.setAttribute("stroke", "currentColor");
+  p.setAttribute("stroke-width", "1.5");
+  p.setAttribute("stroke-linecap", "round");
+  p.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(p);
+  return svg;
+}
+/* Collect the host's own move buttons: menu items between the color palette
+ * and the first .bt-danger, matched by role/data attributes or visible label. */
+function seMoveNativeButtons(menu) {
+  var out = [];
+  var seen = {};
+  try {
+    if (!menu || !menu.querySelectorAll) return out;
+    var add = function (list) {
+      if (!list) return;
+      for (var j = 0; j < list.length; j++) {
+        var b = list[j];
+        if (!b || b.nodeType !== 1) continue;
+        if (b.hasAttribute("data-se-sec-move") || b.hasAttribute("data-se-sec-item") ||
+            b.hasAttribute("data-se-hex") || b.hasAttribute("data-se-move-native-hidden")) continue;
+        var label = b.getAttribute("aria-label") || b.getAttribute("title") || "";
+        if (!SE_MOVE_NATIVE_LABEL_RE.test(label)) {
+          var inner = b.querySelector ? b.querySelector(".bt-menu-label") : null;
+          label = String(label || (inner && inner.textContent) || "");
+        }
+        label = String(label).trim();
+        if (!SE_MOVE_NATIVE_LABEL_RE.test(label)) continue;
+        var dir = SE_MOVE_NATIVE_UP_RE.test(label) ? "up" : "down";
+        if (!seen[dir]) { seen[dir] = true; out.push(b); }
+      }
+    };
+    add(menu.querySelectorAll(".bt-menu-colors [role=menuitem]"));
+    /* Direct children up to .bt-danger: the native move items sit there,
+     * between the palette and the danger separator block. */
+    for (var i = 0; i < menu.children.length; i++) {
+      var c = menu.children[i];
+      if (c.classList && c.classList.contains("bt-danger")) break;
+      if (c.nodeType === 1 && c.hasAttribute && c.hasAttribute("role") &&
+          c.getAttribute("role") === "menuitem" && !c.hasAttribute("data-se-sec-move")) {
+        add([c]);
+      }
+    }
+    if (out.length > 1 && out[0].getAttribute && SE_MOVE_NATIVE_UP_RE.test(out[0].getAttribute("aria-label") || "")) {
+      /* Document order is already up then down. */
+    } else if (out.length === 2) {
+      var up = null, down = null;
+      for (var k = 0; k < out.length; k++) {
+        if (SE_MOVE_NATIVE_UP_RE.test(out[k].getAttribute("aria-label") || "")) up = out[k];
+        else down = out[k];
+      }
+      if (up && down) out = [up, down];
+    }
+  } catch (e) {}
+  return out;
+}
+/* Read the section list the host menu currently exposes. */
+function seMoveSections(menu) {
+  try {
+    var truth = typeof seMenuSecTruth === "function" ? seMenuSecTruth(menu) : null;
+    var sections = truth && truth.roster && truth.roster.sections;
+    return Array.isArray(sections) ? sections : null;
+  } catch (e) { return null; }
+}
+/* Pure geometry check: menu overlaps the sidebar list horizontally by >8px. */
+function seMoveIsOccluded(menuRect, listRect) {
+  return Boolean(
+    menuRect && listRect && listRect.width > 0 &&
+    menuRect.left < listRect.right - 8 &&
+    menuRect.right > listRect.left + 8
+  );
+}
+/* Compute clamped scrollTop to bring section sid to the top of list. */
+function seMoveComputeScrollTop(list, sid) {
+  try {
+    if (!list || !sid || !list.querySelectorAll) return null;
+    var listRect = list.getBoundingClientRect ? list.getBoundingClientRect() : null;
+    if (!listRect) return null;
+    var els = list.querySelectorAll(".bt-rail-sec-div,.bt-rail-sec,.bt-sec");
+    var minTop = null;
+    var targetId = String(sid);
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!el || !el.getAttribute || el.getAttribute("data-sec-id") !== targetId) continue;
+      var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (!r || (r.width <= 0 && r.height <= 0)) continue;
+      var t = r.top - listRect.top + (list.scrollTop || 0);
+      if (minTop === null || t < minTop) minTop = t;
+    }
+    if (minTop === null) return null;
+    var maxTop = Math.max(0, (list.scrollHeight || 0) - (list.clientHeight || 0));
+    if (minTop < 0) return 0;
+    if (minTop > maxTop) return maxTop;
+    return minTop;
+  } catch (e) { return null; }
+}
+/* Scroll .bt-list so the moved section sits at the top, then refresh jump strip. */
+function seMoveScrollSectionToTop(sid) {
+  try {
+    var list = typeof seScrollJumpList === "function" ? seScrollJumpList() : null;
+    if (!list || list.isConnected === false) return;
+    var top = seMoveComputeScrollTop(list, sid);
+    if (top !== null) {
+      if (typeof list.scrollTo === "function") list.scrollTo({ top: top, behavior: "auto" });
+      else list.scrollTop = top;
+    }
+    if (typeof seScrollJumpRefresh === "function") seScrollJumpRefresh();
+  } catch (e) {}
+}
+/* Idempotent sync: mark native buttons hidden, refresh our row's disabled
+ * state, rank indicator (occluded A/B), and titles. Never removes a native node. */
+function seMoveSync(menu, sections) {
+  try {
+    if (!menu) return;
+    if (sections === undefined || sections === null) sections = seMoveSections(menu);
+    var truth = typeof seMenuSecTruth === "function" ? seMenuSecTruth(menu) : null;
+    var sid = truth && truth.sectionId;
+    var pos = -1;
+    if (sections && sid) {
+      for (var i = 0; i < sections.length; i++) {
+        if (sections[i] && String(sections[i].id) === String(sid)) { pos = i; break; }
+      }
+    }
+    var zh = (document.documentElement.lang || "").indexOf("zh") === 0;
+    var upOff = !sections || pos <= 0;
+    var downOff = !sections || pos < 0 || pos >= sections.length - 1;
+    var hasPos = Boolean(sections && sections.length > 0 && pos >= 0);
+    var posRatio = hasPos ? (pos + 1) + "/" + sections.length : "";
+    var list = typeof seScrollJumpList === "function" ? seScrollJumpList() : null;
+    var listRect = list && typeof list.getBoundingClientRect === "function" ? list.getBoundingClientRect() : null;
+    var menuRect = typeof menu.getBoundingClientRect === "function" ? menu.getBoundingClientRect() : null;
+    var occluded = seMoveIsOccluded(menuRect, listRect);
+    var row = menu.querySelector("[data-se-sec-move-row]");
+    if (row) {
+      var upBtn = row.querySelector('[data-se-sec-move="up"]');
+      var downBtn = row.querySelector('[data-se-sec-move="down"]');
+      var rankEl = row.querySelector("[data-se-sec-move-rank]");
+      if (rankEl) {
+        var showRank = Boolean(occluded && hasPos);
+        if (rankEl.hidden !== !showRank) rankEl.hidden = !showRank;
+        var nextRankText = showRank ? posRatio : "";
+        if (rankEl.textContent !== nextRankText) rankEl.textContent = nextRankText;
+      }
+      var posSuffix = hasPos ? (zh ? "（" + posRatio + "）" : " (" + posRatio + ")") : "";
+      if (upBtn) {
+        var upTitle = (zh ? "上移分组" : "Move section up") + posSuffix;
+        if (upBtn.disabled !== upOff) upBtn.disabled = upOff;
+        if (upBtn.getAttribute("title") !== upTitle) upBtn.setAttribute("title", upTitle);
+        if (upBtn.getAttribute("aria-label") !== upTitle) upBtn.setAttribute("aria-label", upTitle);
+      }
+      if (downBtn) {
+        var downTitle = (zh ? "下移分组" : "Move section down") + posSuffix;
+        if (downBtn.disabled !== downOff) downBtn.disabled = downOff;
+        if (downBtn.getAttribute("title") !== downTitle) downBtn.setAttribute("title", downTitle);
+        if (downBtn.getAttribute("aria-label") !== downTitle) downBtn.setAttribute("aria-label", downTitle);
+      }
+    }
+    var natives = seMoveNativeButtons(menu);
+    for (var n = 0; n < natives.length; n++) {
+      try {
+        /* Mark only: the host keeps ownership of these nodes. */
+        natives[n].setAttribute("data-se-move-native-hidden", "");
+      } catch (e2) {}
+    }
+  } catch (e) {}
+}
+/* Build the paired row; gestures stay inside the plugin (no menu dismissal). */
+function seMoveBuildRow(menu, zh) {
+  var row = document.createElement("div");
+  row.className = "se-move-menu-row";
+  row.setAttribute("role", "group");
+  row.setAttribute("data-se-sec-move-row", "");
+  row.setAttribute("aria-label", zh ? "移动分组" : "Move section");
+  var mk = function (dir, label) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("role", "menuitem");
+    btn.setAttribute("data-se-sec-move", dir);
+    btn.appendChild(seMoveIconSvg(dir));
+    var span = document.createElement("span");
+    span.className = "bt-menu-label";
+    span.textContent = label;
+    btn.appendChild(span);
+    btn.addEventListener("pointerdown", function (e) { try { e.stopPropagation(); } catch (e1) {} });
+    btn.addEventListener("mousedown", function (e) { try { e.stopPropagation(); } catch (e1) {} });
+    btn.addEventListener("click", function (e) {
+      try { e.preventDefault(); e.stopPropagation(); } catch (e1) {}
+      seMoveQueue(menu, function () { return seMoveStep(menu, dir, btn); });
+    });
+    return btn;
+  };
+  var rank = document.createElement("span");
+  rank.className = "se-move-menu-rank";
+  rank.setAttribute("data-se-sec-move-rank", "");
+  rank.setAttribute("aria-hidden", "true");
+  rank.hidden = true;
+  row.appendChild(mk("up", zh ? "移上" : "Up"));
+  row.appendChild(rank);
+  row.appendChild(mk("down", zh ? "移下" : "Down"));
+  return row;
+}
+/* Per-menu serialization: clicks queue behind whatever step is running. */
+var seMoveChains = null;
+function seMoveQueue(menu, step) {
+  try {
+    if (!menu) return step();
+    if (!seMoveChains) seMoveChains = typeof WeakMap === "function" ? new WeakMap() : null;
+    if (seMoveChains) {
+      var base = seMoveChains.get(menu);
+      var run = Promise.resolve(base).then(
+        function () { return step(); },
+        function () { return step(); }
+      );
+      seMoveChains.set(menu, run);
+      return run;
+    }
+    return step();
+  } catch (e) {
+    try { return step(); } catch (e2) { return Promise.resolve(); }
+  }
+}
+/* One serialized step: re-read truth, validate, splice one position, await. */
+function seMoveStep(menu, dir, btn) {
+  var zh = (document.documentElement.lang || "").indexOf("zh") === 0;
+  return (async function () {
+    try {
+      var truth = seMenuSecTruth(menu);
+      var actions = truth && truth.actions;
+      var sections = truth && truth.roster && truth.roster.sections;
+      var sid = truth && truth.sectionId;
+      if (!sections || !sid) return;
+      if (!actions || typeof actions.reorderSections !== "function") return;
+      var index = -1;
+      for (var i = 0; i < sections.length; i++) {
+        if (sections[i] && String(sections[i].id) === String(sid)) { index = i; break; }
+      }
+      if (index < 0) return;
+      var delta = dir === "up" ? -1 : 1;
+      var target = index + delta;
+      if (target < 0 || target >= sections.length) return;
+      var ids = [];
+      for (var s = 0; s < sections.length; s++) ids.push(sections[s].id);
+      var moved = ids.splice(index, 1)[0];
+      ids.splice(target, 0, moved);
+      try {
+        await actions.reorderSections(ids);
+      } catch (err) {
+        try { if (typeof actions.reportError === "function") actions.reportError(err, "menu"); } catch (e2) {}
+        return;
+      }
+      /* The section moved one slot: re-read the roster so boundary state
+       * reflects the new position, not the pre-move list. */
+      seMoveSync(menu, null);
+      /* Focus safety: a boundary click can disable the button we just used. */
+      try {
+        var row = menu.querySelector("[data-se-sec-move-row]");
+        var btns = row ? row.querySelectorAll("[data-se-sec-move]") : [];
+        var active = (typeof document !== "undefined" && document.activeElement) ? document.activeElement : null;
+        var usable = null;
+        for (var bi = 0; bi < btns.length; bi++) {
+          if (!btns[bi].disabled) { usable = btns[bi]; break; }
+        }
+        if (btn && btn.disabled && active === btn && usable) usable.focus();
+      } catch (e3) {}
+      /* After React commits the reordered list, scroll the moved section to
+       * the top of .bt-list and re-sync in case native buttons remounted. */
+      var sched = typeof requestAnimationFrame === "function"
+        ? requestAnimationFrame
+        : function (fn) { return setTimeout(fn, 0); };
+      sched(function () {
+        seMoveScrollSectionToTop(sid);
+        seMoveSync(menu, null);
+      });
+      /* zh is read once for a possible future message hook; the row's own
+       * labels are already language-aware and need no rewrite here. */
+      void zh;
+    } catch (e1) {}
+  })();
+}
+/* Insertion anchor: the .bt-menu-sep immediately preceding the first
+ * .bt-danger (the native move items' own slot, after the color palette).
+ * Fall back to the element directly after .bt-menu-colors; then append. */
+function seMoveInsertAnchor(menu) {
+  try {
+    if (!menu || !menu.children) return null;
+    var kids = menu.children;
+    var n = kids.length;
+    var di = -1;
+    for (var i = 0; i < n; i++) {
+      var k = kids[i];
+      if (k && k.classList && k.classList.contains("bt-danger")) { di = i; break; }
+    }
+    if (di > 0) {
+      for (var j = di - 1; j >= 0; j--) {
+        var s = kids[j];
+        if (s && s.classList && s.classList.contains("bt-menu-sep")) return s;
+      }
+    }
+    for (var c = 0; c < n; c++) {
+      var cc = kids[c];
+      if (cc && cc.classList && cc.classList.contains("bt-menu-colors")) {
+        if (c + 1 < n) return kids[c + 1];
+        return null;
+      }
+    }
+    return null;
+  } catch (e) { return null; }
+}
+/* Reconcile the row for this pass: build when the host exposes 2+ sections,
+ * remove it when it does not, and always re-mark native buttons. */
+function seMoveReconcile(menu, sections) {
+  try {
+    if (!menu || !menu.isConnected) return;
+    if (sections === undefined || sections === null) sections = seMoveSections(menu);
+    var row = menu.querySelector("[data-se-sec-move-row]");
+    if (sections && sections.length > 1) {
+      if (!row) {
+        var zh = (document.documentElement.lang || "").indexOf("zh") === 0;
+        row = seMoveBuildRow(menu, zh);
+        var anchor = seMoveInsertAnchor(menu);
+        if (anchor && anchor.parentNode === menu) menu.insertBefore(row, anchor);
+        else menu.appendChild(row);
+        seMoveSync(menu, sections);
+        return 1;
+      }
+      seMoveSync(menu, sections);
+      return 0;
+    }
+    if (row) {
+      try { row.remove(); } catch (e0) {}
+      return 1;
+    }
+    return 0;
+  } catch (e) {}
+}
+/* Teardown helper: drop all plugin move rows and restore native move buttons. */
+function seMoveDisposeDom() {
+  try {
+    if (typeof document === "undefined") return;
+    var rows = document.querySelectorAll("[data-se-sec-move-row]");
+    for (var i = 0; i < rows.length; i++) {
+      try { rows[i].remove(); } catch (e0) {}
+    }
+    var natives = document.querySelectorAll("[data-se-move-native-hidden]");
+    for (var j = 0; j < natives.length; j++) {
+      try { natives[j].removeAttribute("data-se-move-native-hidden"); } catch (e1) {}
+    }
+  } catch (e) {}
+}
+// <<< SEC-MOVE-ROW
+
 /* Add section visibility items and the extended palette to a host menu.
  * Return 1 after geometry changes, 2 for an up-to-date or non-section menu,
  * 3 for an ineligible target, and 0 while roster/actions truth is unavailable.
@@ -123,6 +502,9 @@ function seMenuAppendSecItems(menu, secId) {
     if (truth.sectionId && truth.sectionId !== sid) return 3;
     /* Paint the palette before reconciling visibility items in the same menu. */
     var paintR = seMenuPaintColors(menu, sid, truth);
+    /* Paired move row (A/B/D): build or drop the row and re-mark native
+     * move buttons in the same pass; a newly inserted row changes geometry. */
+    if (seMoveReconcile(menu) === 1) paintR = 1;
     var members = seMenuSecMembers(truth.roster, sid);
     var canHide = false, canShow = false;
     for (var i = 0; i < members.length; i++) {
