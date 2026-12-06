@@ -1477,7 +1477,7 @@ test('scroll-jump A1: preserves four-state visibility and data-se-sj-name / aria
   )
 })
 
-test('scroll-jump A1: rail layer bottom pins to the sidebar inner bottom edge', async () => {
+test('scroll-jump A1: rail layer bottom reaches the leftcol outer bottom edge', async () => {
   const h = await loadScrollJumpHarness()
   const leftcol = h.doc.createElement('div')
   leftcol.className = 'bt-leftcol'
@@ -1492,22 +1492,28 @@ test('scroll-jump A1: rail layer bottom pins to the sidebar inner bottom edge', 
   leftcol.appendChild(side)
   h.doc.body.appendChild(leftcol)
 
-  // 反例基线（旧版行为）：side 内底 = foot 底（padding 0）→ 层保持 foot 矩形
+  // 真实几何（宿主 rail 态）：foot.bottom = 858；黑隙 = leftcol 底部 padding
+  // max(24px, safe-area)（866→890 的 24px 在 side 之外）；border 仅 0.5px。
   foot.rect = { top: 834, bottom: 858, height: 24, left: 26, right: 62, width: 36 }
-  side.rect = { top: 0, bottom: 858, height: 858, left: 0, right: 88, width: 88 }
-  h.win.getComputedStyle = () => ({ paddingBottom: '0px' })
+  side.rect = { top: 0, bottom: 866, height: 866, left: 0, right: 88, width: 88 }
+  leftcol.rect = { top: 0, bottom: 890, height: 890, left: 0, right: 88, width: 88 }
+  h.win.getComputedStyle = (el) => ({ borderBottomWidth: '0.5px' })
+
   h.api.syncScrollJump()
   const layer = h.doc.querySelector('[data-se-scroll-jump-layer]')
   assert.ok(layer, 'layer must exist')
-  const before = parseInt(layer.style.height, 10)
-  assert.equal(before, 24, 'without bottom padding the layer keeps the foot height')
+  // 层底必须贴到 leftcol 视觉内底（890 − 0.5 border = 889.5 → round 890 处层底）
+  const topV = parseInt(layer.style.top, 10)
+  const botV = topV + parseInt(layer.style.height, 10)
+  assert.ok(botV >= 889, 'layer bottom must reach the leftcol bottom (>=889), got ' + botV)
+  assert.ok(parseInt(layer.style.height, 10) > 24, 'layer must grow over the padded gap')
 
-  // 正例：rail padding-bottom 24 → 层向下延伸贴 side 内底（890-24=866）
-  side.rect = { top: 0, bottom: 890, height: 890, left: 0, right: 88, width: 88 }
-  h.win.getComputedStyle = () => ({ paddingBottom: '24px' })
+  // 无黑隙退化：leftcol.bottom === foot.bottom → 几何回到 foot 矩形
+  leftcol.rect = { top: 0, bottom: 858, height: 858, left: 0, right: 88, width: 88 }
   h.api.syncScrollJump()
-  const after = parseInt(layer.style.height, 10)
-  assert.equal(after, 32, 'layer grows to pin at side inner bottom (890-24=866)')
+  const top2 = parseInt(layer.style.top, 10)
+  assert.equal(top2 + parseInt(layer.style.height, 10), 858,
+    'without a bottom gap the geometry stays the foot rect')
 })
 
 test('scroll-jump A1: dispose clears pending active timer and removes layer cleanly', async () => {
