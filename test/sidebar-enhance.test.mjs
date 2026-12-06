@@ -1399,11 +1399,12 @@ test('scroll-jump A1: 24x24 viewBox, rounded arc outline, round caps, and CSS-dr
   }
 })
 
-test('scroll-jump A1: idle state stays visible with --bt-border 1.5px and dark opacity 0.95', async () => {
+test('scroll-jump A1: idle state stays visible with --bt-line-2 1.5px and dark opacity 0.95', async () => {
   const h = await loadScrollJumpHarness()
   assert.match(h.cssCore, /opacity:\.85/)
   assert.match(h.cssCore, /body\[data-ds-dark-theme\][^}]*opacity:\.95/)
-  assert.match(h.cssCore, /path\[data-se-sj-outline\][\s\S]*?stroke:var\(--bt-border,currentColor\);stroke-width:1\.5/)
+  assert.match(h.cssCore, /path\[data-se-sj-outline\][\s\S]*?stroke:var\(--bt-line-2,currentColor\);stroke-width:1\.5/)
+  assert.doesNotMatch(h.cssCore, /bt-border|bt-surface/)
   assert.doesNotMatch(h.cssCore, /stroke-width:3\.5/)
   assert.match(h.cssCore, /backdrop-filter:blur\(6px\)/)
 })
@@ -1514,6 +1515,48 @@ test('scroll-jump A1: rail layer bottom reaches the leftcol outer bottom edge', 
   const top2 = parseInt(layer.style.top, 10)
   assert.equal(top2 + parseInt(layer.style.height, 10), 858,
     'without a bottom gap the geometry stays the foot rect')
+})
+
+test('scroll-jump A1: boundary scroll bursts hide at first frame with zero animate calls', async () => {
+  const h = await loadScrollJumpHarness()
+  const { list } = setupScrollJumpDom(h, { scrollTop: 200 })
+  h.api.syncScrollJump()
+  const layer = h.doc.querySelector('body > [data-se-scroll-jump-layer]')
+  assert.ok(layer)
+  const findBtn = (which) => {
+    for (const b of layer.children) {
+      if (b.getAttribute && b.getAttribute('data-se-scroll-jump') === which) return b
+    }
+    return null
+  }
+  const topBtn = findBtn('top')
+  const prevBtn = findBtn('prev')
+  assert.ok(topBtn && prevBtn, 'boundary buttons must exist in the layer')
+
+  // 记录 animate 调用：显隐路径必须零调用（点击回弹不在此路径）
+  let animateCalls = 0
+  topBtn.animate = () => { animateCalls += 1; return { cancel() {}, onfinish: null } }
+  prevBtn.animate = () => { animateCalls += 1; return { cancel() {}, onfinish: null } }
+
+  // 滚到顶：top/prev 应在【首帧】即 hidden=true（不再等 320ms onfinish）
+  list.scrollTop = 0
+  for (let i = 0; i < 10; i++) h.api.seScrollJumpOnScroll()
+  assert.equal(topBtn.hidden, true, 'top must be hidden at the first boundary frame')
+  assert.equal(prevBtn.hidden, true, 'prev must be hidden at the first boundary frame')
+  assert.equal(animateCalls, 0, 'visibility path must never call animate')
+
+  // 连续 10 次边界 scroll：状态不翻转（幂等收敛，无频闪）
+  for (let i = 0; i < 10; i++) {
+    h.api.seScrollJumpOnScroll()
+    assert.equal(topBtn.hidden, true, 'top stays hidden across burst, call ' + i)
+    assert.equal(prevBtn.hidden, true, 'prev stays hidden across burst, call ' + i)
+  }
+
+  // 离开边界回到中间：首帧恢复可见
+  list.scrollTop = 200
+  h.api.seScrollJumpOnScroll()
+  assert.equal(topBtn.hidden, false, 'top becomes visible again off the boundary')
+  assert.equal(animateCalls, 0, 'still zero animate calls on re-entry')
 })
 
 test('scroll-jump A1: dispose clears pending active timer and removes layer cleanly', async () => {

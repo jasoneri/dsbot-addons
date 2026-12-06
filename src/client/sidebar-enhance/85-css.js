@@ -103,12 +103,12 @@ const BASE_CSS = [
     "right:0;bottom:0;width:24px;height:22px}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "][hidden]{display:none}",
   /* 【视觉角标 A1 · 三态】24×24 圆角肘部（7px 内弯圆弧 + 1.5px round cap）：
-   * 常态 1.5px var(--bt-border) opacity .85（暗色 .95），glyph 隐；
+   * 常态 1.5px var(--bt-line-2) opacity .85（暗色 .95），glyph 隐；
    * 浮现态（滚动中/指针邻近 data-se-sj-active）1.5px var(--bt-ink) opacity 1，浮出 10px 方向 glyph；
    * hover/focus 2px var(--bt-accent) opacity 1，glyph 后显现 16×16 磨砂圆托。 */
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > .se-sj-backdrop{" +
     "position:absolute;width:16px;height:16px;border-radius:10px;pointer-events:none;" +
-    "background:color-mix(in srgb,var(--bt-surface,Canvas) 72%,transparent);" +
+    "background:color-mix(in srgb,var(--bt-card,Canvas) 72%,transparent);" +
     "backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);" +
     "opacity:0;transition:opacity 180ms ease}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top] > .se-sj-backdrop{left:3px;top:3px}",
@@ -119,7 +119,7 @@ const BASE_CSS = [
     "position:absolute;width:" + SE_SJ_TRIANGLE_SIZE + "px;height:" + SE_SJ_TRIANGLE_SIZE + "px;" +
     "pointer-events:none;color:inherit}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > svg path[data-se-sj-outline]{" +
-    "stroke:var(--bt-border,currentColor);stroke-width:1.5;transition:stroke 180ms ease,stroke-width 180ms ease}",
+    "stroke:var(--bt-line-2,currentColor);stroke-width:1.5;transition:stroke 180ms ease,stroke-width 180ms ease}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > svg g[data-se-sj-glyph]{" +
     "opacity:0;transition:opacity 180ms ease}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top] > svg{left:0;top:0}",

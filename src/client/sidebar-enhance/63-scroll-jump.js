@@ -199,53 +199,14 @@ function seScrollJumpActivateScroll() {
 }
 
 function seScrollJumpSetVisible(btn, show) {
+  /* 纯幂等显隐（用户 12-06 拍板的止血方案）：旧版把 hidden 拖到 320ms
+   * anim.onfinish 才置位，而可见性判定只看 !btn.hidden——滚到顶/底时 60Hz
+   * scroll 回调反复 cancel 上一帧淡出再重开，造成频闪。三态视觉（浮现/
+   * hover 的 opacity/scale）由 85-css 的 data-se-sj-active 过渡承担，这里
+   * 只做零延迟的布尔收敛，重复调用同一态不再产生任何视觉副作用。 */
   if (!btn) return;
-  btn.__seSjWantHidden = !show;
-  var currentlyVisible = !btn.hidden;
-  if (currentlyVisible === show) return;
-  if (btn.__seSjRevealAnim) {
-    try { btn.__seSjRevealAnim.cancel(); } catch (e0) {}
-    btn.__seSjRevealAnim = null;
-  }
-  var reduced = seScrollJumpReducedMotion();
-  var canAnimate = typeof btn.animate === "function";
-  if (show) {
-    btn.hidden = false;
-    if (canAnimate) {
-      try {
-        btn.__seSjRevealAnim = btn.animate(
-          reduced
-            ? [{ opacity: 0 }, { opacity: 1 }]
-            : [{ opacity: 0, transform: "scale(0.92)" }, { opacity: 1, transform: "scale(1)" }],
-          {
-            duration: reduced ? 160 : (typeof SE_SPRING_MS === "number" ? SE_SPRING_MS : 320),
-            easing: reduced ? "ease-out" : (typeof SE_SPRING_EASE === "string" ? SE_SPRING_EASE : "cubic-bezier(0.34,1.56,0.64,1)")
-          }
-        );
-      } catch (e1) {}
-    }
-  } else if (canAnimate && btn.isConnected) {
-    try {
-      var anim = btn.animate(
-        reduced
-          ? [{ opacity: 1 }, { opacity: 0 }]
-          : [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(0.92)" }],
-        {
-          duration: reduced ? 160 : (typeof SE_SPRING_MS === "number" ? SE_SPRING_MS : 320),
-          easing: reduced ? "ease-out" : (typeof SE_SPRING_EASE === "string" ? SE_SPRING_EASE : "cubic-bezier(0.34,1.56,0.64,1)")
-        }
-      );
-      btn.__seSjRevealAnim = anim;
-      anim.onfinish = function () {
-        if (btn.__seSjRevealAnim === anim) btn.__seSjRevealAnim = null;
-        if (btn.__seSjWantHidden) btn.hidden = true;
-      };
-    } catch (e2) {
-      btn.hidden = true;
-    }
-  } else {
-    btn.hidden = true;
-  }
+  var wantHidden = !show;
+  if (btn.hidden !== wantHidden) btn.hidden = wantHidden;
 }
 
 function seScrollJumpBounce(btn) {
