@@ -558,6 +558,15 @@ async function loadSecMoveHarness(options = {}) {
     setAttribute(k, v) { this.attributes.set(String(k), String(v)) }
     getAttribute(k) { return this.attributes.has(String(k)) ? this.attributes.get(String(k)) : null }
     hasAttribute(k) { return this.attributes.has(String(k)) }
+    closest(sel) {
+      const cls = String(sel).replace(/^\./, '')
+      let cur = this
+      while (cur) {
+        if (cur.classList && cur.classList.contains(cls)) return cur
+        cur = cur.parentNode
+      }
+      return null
+    }
     removeAttribute(k) { this.attributes.delete(String(k)) }
     appendChild(child) {
       if (child.parentNode) child.parentNode.removeChild(child)
@@ -1175,6 +1184,15 @@ async function loadScrollJumpHarness(options = {}) {
     setAttribute(k, v) { this.attributes.set(String(k), String(v)) }
     getAttribute(k) { return this.attributes.has(String(k)) ? this.attributes.get(String(k)) : null }
     hasAttribute(k) { return this.attributes.has(String(k)) }
+    closest(sel) {
+      const cls = String(sel).replace(/^\./, '')
+      let cur = this
+      while (cur) {
+        if (cur.classList && cur.classList.contains(cls)) return cur
+        cur = cur.parentNode
+      }
+      return null
+    }
     removeAttribute(k) { this.attributes.delete(String(k)) }
     appendChild(child) {
       if (child.parentNode) child.parentNode.removeChild(child)
@@ -1457,6 +1475,39 @@ test('scroll-jump A1: preserves four-state visibility and data-se-sj-name / aria
     [byAttr.top.hidden, byAttr.bottom.hidden, byAttr.prev.hidden, byAttr.next.hidden],
     [false, true, false, true],
   )
+})
+
+test('scroll-jump A1: rail layer bottom pins to the sidebar inner bottom edge', async () => {
+  const h = await loadScrollJumpHarness()
+  const leftcol = h.doc.createElement('div')
+  leftcol.className = 'bt-leftcol'
+  const side = h.doc.createElement('div')
+  side.className = 'bt-side bt-rail'
+  const list = h.doc.createElement('div')
+  list.className = 'bt-list'
+  const foot = h.doc.createElement('div')
+  foot.className = 'bt-leftcol-foot bt-leftcol-foot-rail'
+  side.appendChild(list)
+  side.appendChild(foot)
+  leftcol.appendChild(side)
+  h.doc.body.appendChild(leftcol)
+
+  // 反例基线（旧版行为）：side 内底 = foot 底（padding 0）→ 层保持 foot 矩形
+  foot.rect = { top: 834, bottom: 858, height: 24, left: 26, right: 62, width: 36 }
+  side.rect = { top: 0, bottom: 858, height: 858, left: 0, right: 88, width: 88 }
+  h.win.getComputedStyle = () => ({ paddingBottom: '0px' })
+  h.api.syncScrollJump()
+  const layer = h.doc.querySelector('[data-se-scroll-jump-layer]')
+  assert.ok(layer, 'layer must exist')
+  const before = parseInt(layer.style.height, 10)
+  assert.equal(before, 24, 'without bottom padding the layer keeps the foot height')
+
+  // 正例：rail padding-bottom 24 → 层向下延伸贴 side 内底（890-24=866）
+  side.rect = { top: 0, bottom: 890, height: 890, left: 0, right: 88, width: 88 }
+  h.win.getComputedStyle = () => ({ paddingBottom: '24px' })
+  h.api.syncScrollJump()
+  const after = parseInt(layer.style.height, 10)
+  assert.equal(after, 32, 'layer grows to pin at side inner bottom (890-24=866)')
 })
 
 test('scroll-jump A1: dispose clears pending active timer and removes layer cleanly', async () => {

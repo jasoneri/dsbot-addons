@@ -524,11 +524,28 @@ function seScrollJumpReposition() {
       height = Math.round(fr.height);
     } else {
       /* rail（v5 §2.2）：层矩形 = foot 矩形，横向扩到 88 宽整条带；
-       * 左缘 = foot 中心 − 44（实测 25.5 + 18 − 44 = −0.5 → 0）。 */
+       * 左缘 = foot 中心 − 44（实测 25.5 + 18 − 44 = −0.5 → 0）。
+       * 底边贴齐侧栏容器内底边（用户 12-06 亲测反馈：下排两角标悬空，
+       * 下方多一截黑隙）。foot 只量到 .bt-leftcol-foot 下缘，而 rail 态
+       * .bt-leftcol[data-left=rail] 的 padding-bottom 是
+       * max(24px, env(safe-area-inset-bottom))，.bt-side 另有 8px——层必须
+       * 覆盖这段 padding 才贴到视觉底边。取 side 内底（sideRect.bottom −
+       * side 自身 padding-bottom）与 foot.bottom 的较大者：padding 0 时
+       * 两者相等，行为与旧版一致；有 padding 时向下延伸，命中盒只增不减，
+       * 与 plug 圆钮（foot 上半区）距离只会更宽裕。 */
       width = SE_SJ_RAIL_W;
       left = Math.round(fr.left + fr.width / 2 - SE_SJ_RAIL_W / 2) || 0;
       top = Math.round(fr.top);
-      height = Math.round(fr.height);
+      var side = foot.closest ? foot.closest(".bt-side") : null;
+      var sr = side && side.isConnected ? side.getBoundingClientRect() : null;
+      var sideBottom = fr.bottom;
+      if (sr) {
+        var sb = window.getComputedStyle ? window.getComputedStyle(side) : null;
+        var padB = parseFloat(sb && sb.paddingBottom) || 0;
+        sideBottom = sr.bottom - padB;
+      }
+      var bottom = Math.max(Math.round(fr.bottom), Math.round(sideBottom));
+      height = Math.max(Math.round(fr.height), bottom - Math.round(fr.top));
     }
     if (seSjLastLeft !== left) {
       seSjLayer.style.left = left + "px";
