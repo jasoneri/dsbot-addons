@@ -1,4 +1,5 @@
 // @segment: scroll-jump
+// >>> SCROLL-JUMP
 /* ---- 侧栏 .bt-list 快捷导航钮（四角）· v4 --------------------------------
  * 几何基线：.trellis/spec/sidebar-enhance/scroll-jump-plan-v3.md（条位置、
  * 叠半、形态门禁继续有效）。v4 只把「两枚横排」扩成「四角四枚」。
@@ -109,8 +110,10 @@ var SE_SCROLLJUMP_FORM_ATTR = "data-se-sj-form";
  * 给升级 badge 让位，替代原先的 :has(> [data-se-scroll-jump-layer])——:has()
  * 不支持的宿主会整条规则丢弃，badge 又压回右上格，等于把 bug 留成环境依赖。 */
 var SE_SJ_RAIL_BODY_ATTR = "data-se-sj-rail";
-/* 视觉角标 28×28 贴各自命中格的**外角**（§3.1）。四枚共用同一尺寸。 */
-var SE_SJ_TRIANGLE_SIZE = 28;
+/* 视觉角标 24×24 贴各自命中格的**外角**（A1 柔化微弧角标）。四枚共用同一尺寸。 */
+var SE_SJ_TRIANGLE_SIZE = 24;
+var SE_SJ_ACTIVE_ATTR = "data-se-sj-active";
+var SE_SJ_ACTIVE_MS = 1500;
 var SE_SCROLLJUMP_TOP_D =
   "M6 4h12v2H6zm.707 11.707L11 11.414V20h2v-8.586l4.293 4.293l1.414-1.414L12 7.586l-6.707 6.707z";
 var SE_SCROLLJUMP_BOTTOM_D =
@@ -159,51 +162,156 @@ var seSjLastLeft = null;
 var seSjLastTop = null;
 var seSjLastWidth = null;
 var seSjLastBarH = null;
+var seSjScrollTimer = null;
+var seSjPointerInside = false;
+var seSjPointerRaf = null;
 /* 边缘容差 1px：宿主滚动可能带小数（平滑滚动中途），<=1 视为在顶。 */
 var SE_SJ_EDGE_EPS = 1;
 
+function seScrollJumpReducedMotion() {
+  try {
+    return typeof window !== "undefined" && typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch (e) { return false; }
+}
+
+function seScrollJumpSetActive(active) {
+  if (!seSjLayer) return;
+  if (active) {
+    if (!seSjLayer.hasAttribute(SE_SJ_ACTIVE_ATTR)) {
+      seSjLayer.setAttribute(SE_SJ_ACTIVE_ATTR, "");
+    }
+  } else if (seSjLayer.hasAttribute(SE_SJ_ACTIVE_ATTR)) {
+    seSjLayer.removeAttribute(SE_SJ_ACTIVE_ATTR);
+  }
+}
+
+function seScrollJumpActivateScroll() {
+  seScrollJumpSetActive(true);
+  if (seSjScrollTimer !== null) {
+    clearTimeout(seSjScrollTimer);
+    seSjScrollTimer = null;
+  }
+  seSjScrollTimer = setTimeout(function () {
+    seSjScrollTimer = null;
+    if (!seSjPointerInside) seScrollJumpSetActive(false);
+  }, SE_SJ_ACTIVE_MS);
+}
+
+function seScrollJumpSetVisible(btn, show) {
+  if (!btn) return;
+  btn.__seSjWantHidden = !show;
+  var currentlyVisible = !btn.hidden;
+  if (currentlyVisible === show) return;
+  if (btn.__seSjRevealAnim) {
+    try { btn.__seSjRevealAnim.cancel(); } catch (e0) {}
+    btn.__seSjRevealAnim = null;
+  }
+  var reduced = seScrollJumpReducedMotion();
+  var canAnimate = typeof btn.animate === "function";
+  if (show) {
+    btn.hidden = false;
+    if (canAnimate) {
+      try {
+        btn.__seSjRevealAnim = btn.animate(
+          reduced
+            ? [{ opacity: 0 }, { opacity: 1 }]
+            : [{ opacity: 0, transform: "scale(0.92)" }, { opacity: 1, transform: "scale(1)" }],
+          {
+            duration: reduced ? 160 : (typeof SE_SPRING_MS === "number" ? SE_SPRING_MS : 320),
+            easing: reduced ? "ease-out" : (typeof SE_SPRING_EASE === "string" ? SE_SPRING_EASE : "cubic-bezier(0.34,1.56,0.64,1)")
+          }
+        );
+      } catch (e1) {}
+    }
+  } else if (canAnimate && btn.isConnected) {
+    try {
+      var anim = btn.animate(
+        reduced
+          ? [{ opacity: 1 }, { opacity: 0 }]
+          : [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(0.92)" }],
+        {
+          duration: reduced ? 160 : (typeof SE_SPRING_MS === "number" ? SE_SPRING_MS : 320),
+          easing: reduced ? "ease-out" : (typeof SE_SPRING_EASE === "string" ? SE_SPRING_EASE : "cubic-bezier(0.34,1.56,0.64,1)")
+        }
+      );
+      btn.__seSjRevealAnim = anim;
+      anim.onfinish = function () {
+        if (btn.__seSjRevealAnim === anim) btn.__seSjRevealAnim = null;
+        if (btn.__seSjWantHidden) btn.hidden = true;
+      };
+    } catch (e2) {
+      btn.hidden = true;
+    }
+  } else {
+    btn.hidden = true;
+  }
+}
+
+function seScrollJumpBounce(btn) {
+  if (!btn || seScrollJumpReducedMotion() || typeof btn.animate !== "function") return;
+  if (btn.__seSjBounceAnim) {
+    try { btn.__seSjBounceAnim.cancel(); } catch (e0) {}
+    btn.__seSjBounceAnim = null;
+  }
+  try {
+    var down = btn.animate(
+      [{ transform: "scale(1)" }, { transform: "scale(0.88)" }],
+      { duration: 180, easing: "ease-out" }
+    );
+    btn.__seSjBounceAnim = down;
+    down.onfinish = function () {
+      if (btn.__seSjBounceAnim !== down) return;
+      try {
+        var up = btn.animate(
+          [{ transform: "scale(0.88)" }, { transform: "scale(1)" }],
+          {
+            duration: 200,
+            easing: typeof SE_SPRING_EASE === "string" ? SE_SPRING_EASE : "cubic-bezier(0.34,1.56,0.64,1)"
+          }
+        );
+        btn.__seSjBounceAnim = up;
+        up.onfinish = function () {
+          if (btn.__seSjBounceAnim === up) btn.__seSjBounceAnim = null;
+        };
+      } catch (e2) {}
+    };
+  } catch (e1) {}
+}
+
 function seScrollJumpIcon(which) {
-  /* 角标 = 等边三角去除斜边：只画构成该角的两条边，同一 stroke、2.5px、
-   * var(--bt-accent, currentColor)，focus-visible 再加粗到 3.5（85-css）。
-   * 四角对应：
-   *   top（左上）   = 左边 + 顶边：M1.25 26.75 V1.25 H26.75
-   *   bottom（左下）= 左边 + 底边：M1.25 1.25 V26.75 H26.75
-   *   prev（右上）  = 顶边 + 右边：M1.25 1.25 H26.75 V26.75
-   *   next（右下）  = 右边 + 底边：M26.75 1.25 V26.75 H1.25
-   * viewBox 0 0 28 28、svg 28×28；2.5 stroke 半宽 1.25，path 内缩 1.25
-   * 让描边正好贴住盒边界、不被裁半（svg 盒尺寸 = 视觉尺寸，便于量测）。 */
+  /* A1 柔化微弧角标（24×24，7px 四分之一圆弧内弯，1.5px round cap）：
+   * 描边颜色与线宽全部交由 85-css 三态控制，SVG 不写死 stroke/stroke-width。 */
   var SVG = "http://www.w3.org/2000/svg";
   var svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("width", "28");
-  svg.setAttribute("height", "28");
-  svg.setAttribute("viewBox", "0 0 28 28");
+  svg.setAttribute("width", "24");
+  svg.setAttribute("height", "24");
+  svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("fill", "none");
   svg.setAttribute("aria-hidden", "true");
   var OUTLINE_D = {
-    top: "M1.25 26.75 V1.25 H26.75",
-    bottom: "M1.25 1.25 V26.75 H26.75",
-    prev: "M1.25 1.25 H26.75 V26.75",
-    next: "M26.75 1.25 V26.75 H1.25"
+    top: "M0.75 23.25 V7.75 A7 7 0 0 1 7.75 0.75 H23.25",
+    bottom: "M0.75 0.75 V16.25 A7 7 0 0 0 7.75 23.25 H23.25",
+    prev: "M0.75 0.75 H16.25 A7 7 0 0 1 23.25 7.75 V23.25",
+    next: "M23.25 0.75 V16.25 A7 7 0 0 1 16.25 23.25 H0.75"
   };
   var outline = document.createElementNS(SVG, "path");
   outline.setAttribute("d", OUTLINE_D[which] || OUTLINE_D.top);
   outline.setAttribute("fill", "none");
-  outline.setAttribute("stroke", "var(--bt-accent, currentColor)");
-  outline.setAttribute("stroke-width", "2.5");
-  outline.setAttribute("stroke-linejoin", "miter");
+  outline.setAttribute("stroke-linecap", "round");
+  outline.setAttribute("stroke-linejoin", "round");
   outline.setAttribute("data-se-sj-outline", "");
   svg.appendChild(outline);
-  /* 箭头沿用 Boxicons v2 官方 24 坐标系，缩到 14×14（scale 0.5833），
-   * 摆进各自角标的内侧空档（3.5 起，避开 2.5 描边）。
-   * 组间跳用双箭头（chevrons），与「滚到顶/底」的单箭头区分。 */
+  /* 10px 方向箭头/双 chevron 摆进各自角标的内侧空档（避开 7px 圆弧与 1.5px 描边）。 */
   var GLYPH_TF = {
-    top: "translate(3.5 3.5) scale(0.5833)",
-    bottom: "translate(3.5 10.5) scale(0.5833)",
-    prev: "translate(10.5 3.5) scale(0.5833)",
-    next: "translate(10.5 10.5) scale(0.5833)"
+    top: "translate(6 6) scale(0.4167)",
+    bottom: "translate(6 8) scale(0.4167)",
+    prev: "translate(8 6) scale(0.4167)",
+    next: "translate(8 8) scale(0.4167)"
   };
   var g = document.createElementNS(SVG, "g");
   g.setAttribute("transform", GLYPH_TF[which] || GLYPH_TF.top);
+  g.setAttribute("data-se-sj-glyph", "");
   var p = document.createElementNS(SVG, "path");
   var glyphD;
   if (which === "top") glyphD = SE_SCROLLJUMP_TOP_D;
@@ -213,6 +321,8 @@ function seScrollJumpIcon(which) {
   p.setAttribute("d", glyphD);
   p.setAttribute("fill", "currentColor");
   p.setAttribute("stroke", "none");
+  p.setAttribute("stroke-linecap", "round");
+  p.setAttribute("stroke-linejoin", "round");
   g.appendChild(p);
   svg.appendChild(g);
   return svg;
@@ -229,12 +339,17 @@ function seScrollJumpMakeBtn(which) {
   btn.setAttribute(SE_SCROLLJUMP_ATTR, which);
   btn.setAttribute("data-se-sj-name", SE_SJ_LABELS[which] || which);
   btn.__seSjFibre = FIBRE;
+  var backdrop = document.createElement("span");
+  backdrop.className = "se-sj-backdrop";
+  backdrop.setAttribute("aria-hidden", "true");
+  btn.appendChild(backdrop);
   btn.appendChild(seScrollJumpIcon(which));
   btn.addEventListener("pointerdown", function (e) {
     try { e.stopPropagation(); } catch (e0) {}
   });
   btn.addEventListener("click", function (e) {
     try { e.preventDefault(); e.stopPropagation(); } catch (e1) {}
+    seScrollJumpBounce(btn);
     seScrollJumpGo(which);
   });
   return btn;
@@ -349,10 +464,10 @@ function seScrollJumpRefresh() {
     var nextT = seScrollJumpPickHead(tops, list.scrollTop, 1);
     var hasPrev = prevT !== null;
     var hasNext = nextT !== null && nextT <= maxTop + 0.5;
-    if (seSjTopBtn) seSjTopBtn.hidden = !overflow || atTop;
-    if (seSjBottomBtn) seSjBottomBtn.hidden = !overflow || atBottom;
-    if (seSjPrevBtn) seSjPrevBtn.hidden = !overflow || !hasPrev;
-    if (seSjNextBtn) seSjNextBtn.hidden = !overflow || !hasNext;
+    seScrollJumpSetVisible(seSjTopBtn, overflow && !atTop);
+    seScrollJumpSetVisible(seSjBottomBtn, overflow && !atBottom);
+    seScrollJumpSetVisible(seSjPrevBtn, overflow && hasPrev);
+    seScrollJumpSetVisible(seSjNextBtn, overflow && hasNext);
   } catch (e) {}
 }
 
@@ -434,7 +549,10 @@ function seScrollJumpReposition() {
   } catch (e) {}
 }
 
-function seScrollJumpOnScroll() { seScrollJumpRefresh(); }
+function seScrollJumpOnScroll() {
+  seScrollJumpRefresh();
+  seScrollJumpActivateScroll();
+}
 function seScrollJumpOnResize() {
   seScrollJumpReposition();
   seScrollJumpRefresh();
@@ -469,6 +587,17 @@ function seScrollJumpBindList(list) {
 
 function seScrollJumpDispose() {
   seScrollJumpBindList(null);
+  if (seSjScrollTimer !== null) {
+    clearTimeout(seSjScrollTimer);
+    seSjScrollTimer = null;
+  }
+  if (seSjPointerRaf !== null) {
+    try {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(seSjPointerRaf);
+    } catch (eR) {}
+    seSjPointerRaf = null;
+  }
+  seSjPointerInside = false;
   if (seSjResizeBound) {
     try { window.removeEventListener("resize", seScrollJumpOnResize); } catch (e) {}
     seSjResizeBound = false;
@@ -611,6 +740,25 @@ function syncScrollJump() {
       seSjLayer.appendChild(seSjPrevBtn);
       seSjLayer.appendChild(seSjBottomBtn);
       seSjLayer.appendChild(seSjNextBtn);
+      seSjLayer.addEventListener("pointerenter", function () {
+        seSjPointerInside = true;
+        seScrollJumpSetActive(true);
+      });
+      seSjLayer.addEventListener("pointermove", function () {
+        if (seSjPointerRaf !== null) return;
+        var sched = typeof requestAnimationFrame === "function"
+          ? requestAnimationFrame
+          : function (fn) { return setTimeout(fn, 0); };
+        seSjPointerRaf = sched(function () {
+          seSjPointerRaf = null;
+          seSjPointerInside = true;
+          seScrollJumpSetActive(true);
+        });
+      });
+      seSjLayer.addEventListener("pointerleave", function () {
+        seSjPointerInside = false;
+        if (seSjScrollTimer === null) seScrollJumpSetActive(false);
+      });
       document.body.appendChild(seSjLayer);
     }
     /* 条自带形态属性：85-css 的「rail 下排收窄」按它生效——条在 body 下，
@@ -653,3 +801,4 @@ function syncScrollJump() {
     seScrollJumpRefresh();
   } catch (e) {}
 }
+// <<< SCROLL-JUMP

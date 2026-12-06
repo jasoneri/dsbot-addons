@@ -1128,3 +1128,346 @@ test('SEC-MOVE-ROW: reconcile re-pins displaced row immediately before anchor be
   assert.ok(menu.children.indexOf(colors) < order)
   assert.ok(order < menu.children.indexOf(danger))
 })
+
+async function loadScrollJumpHarness(options = {}) {
+  const source = await readFile(clientUrl, 'utf8')
+  const sjStart = source.indexOf('// >>> SCROLL-JUMP')
+  assert.notEqual(sjStart, -1, 'SCROLL-JUMP start marker must exist')
+  const sjEnd = source.indexOf('// <<< SCROLL-JUMP', sjStart)
+  assert.notEqual(sjEnd, -1, 'SCROLL-JUMP end marker must exist')
+  const sjCore = source.slice(sjStart + '// >>> SCROLL-JUMP'.length, sjEnd)
+
+  const cssStart = source.indexOf('/* ---- scroll-jump v5')
+  assert.notEqual(cssStart, -1, 'scroll-jump css block must exist')
+  const cssEnd = source.indexOf('/* 【收件箱搬进弹出组', cssStart)
+  assert.notEqual(cssEnd, -1, 'scroll-jump css end must exist')
+  const cssCore = source.slice(cssStart, cssEnd)
+
+  class SjEl {
+    constructor(tagName, doc) {
+      this.tagName = String(tagName || 'div').toUpperCase()
+      this.nodeType = 1
+      this.ownerDocument = doc
+      this.attributes = new Map()
+      this.children = []
+      this.parentNode = null
+      this.listeners = new Map()
+      this.style = {}
+      this.hidden = false
+      this.rect = { left: 0, right: 88, top: 0, bottom: 148, width: 88, height: 148 }
+      this.scrollTop = 0
+      this.scrollHeight = 1000
+      this.clientHeight = 500
+      this.classList = {
+        contains: (name) => String(this.getAttribute('class') || '').split(/\s+/).includes(name),
+      }
+    }
+    get isConnected() {
+      let cur = this
+      while (cur) {
+        if (cur === this.ownerDocument.body) return true
+        cur = cur.parentNode
+      }
+      return false
+    }
+    set className(v) { this.setAttribute('class', v) }
+    get className() { return this.getAttribute('class') || '' }
+    setAttribute(k, v) { this.attributes.set(String(k), String(v)) }
+    getAttribute(k) { return this.attributes.has(String(k)) ? this.attributes.get(String(k)) : null }
+    hasAttribute(k) { return this.attributes.has(String(k)) }
+    removeAttribute(k) { this.attributes.delete(String(k)) }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child)
+      child.parentNode = this
+      this.children.push(child)
+      return child
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child)
+      if (idx >= 0) {
+        this.children.splice(idx, 1)
+        child.parentNode = null
+      }
+      return child
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || []
+      list.push(fn)
+      this.listeners.set(type, list)
+    }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type) || []
+      const idx = list.indexOf(fn)
+      if (idx >= 0) list.splice(idx, 1)
+    }
+    dispatchEvent(evt) {
+      const list = this.listeners.get(evt.type) || []
+      for (const fn of list.slice()) fn.call(this, evt)
+    }
+    getBoundingClientRect() { return this.rect }
+    scrollTo({ top }) { this.scrollTop = top }
+    _matchesSimple(sel) {
+      const s = sel.trim()
+      if (s === '.bt-leftcol > .bt-side') return this.classList.contains('bt-side') && this.parentNode && this.parentNode.classList.contains('bt-leftcol')
+      if (s === '.bt-side') return this.classList.contains('bt-side')
+      if (s === '.bt-leftcol-foot') return this.classList.contains('bt-leftcol-foot')
+      if (s === 'body > [data-se-scroll-jump-layer]') return this.hasAttribute('data-se-scroll-jump-layer') && this.parentNode === this.ownerDocument.body
+      if (s === '[data-se-scroll-jump-layer]') return this.hasAttribute('data-se-scroll-jump-layer')
+      if (s === '.bt-rail-sec-div[data-sec-id]') return this.classList.contains('bt-rail-sec-div') && this.hasAttribute('data-sec-id')
+      if (s === '.bt-rail-sec[data-sec-id]') return this.classList.contains('bt-rail-sec') && this.hasAttribute('data-sec-id')
+      if (s === '.bt-sec[data-sec-id]') return this.classList.contains('bt-sec') && this.hasAttribute('data-sec-id')
+      if (s === '[data-se-ung-head]') return this.hasAttribute('data-se-ung-head')
+      if (s === '.bt-sec-ungrouped') return this.classList.contains('bt-sec-ungrouped')
+      if (s === 'path[data-se-sj-outline]') return this.tagName === 'PATH' && this.hasAttribute('data-se-sj-outline')
+      if (s === 'svg') return this.tagName === 'SVG'
+      return false
+    }
+    querySelectorAll(selector) {
+      const parts = selector.split(',')
+      const out = []
+      const walk = (node) => {
+        for (const c of node.children) {
+          if (parts.some(p => c._matchesSimple(p))) out.push(c)
+          walk(c)
+        }
+      }
+      walk(this)
+      return out
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null
+    }
+  }
+
+  const doc = {
+    body: null,
+    createElement(tag) { return new SjEl(tag, doc) },
+    createElementNS(_ns, tag) { return new SjEl(tag, doc) },
+    querySelectorAll(sel) { return doc.body.querySelectorAll(sel) },
+    querySelector(sel) { return doc.body.querySelector(sel) },
+  }
+  doc.body = new SjEl('body', doc)
+
+  const win = {
+    listeners: new Map(),
+    addEventListener(t, fn) {
+      const list = this.listeners.get(t) || []
+      list.push(fn)
+      this.listeners.set(t, list)
+    },
+    removeEventListener(t, fn) {
+      const list = this.listeners.get(t) || []
+      const idx = list.indexOf(fn)
+      if (idx >= 0) list.splice(idx, 1)
+    },
+    getComputedStyle(el) {
+      return { flexDirection: el.classList.contains('bt-leftcol-foot-rail') ? 'column' : 'row' }
+    },
+    matchMedia() { return { matches: Boolean(options.reducedMotion) } },
+  }
+
+  let nextTimerId = 1
+  const timers = new Map()
+  const clearedTimers = []
+  const fakeSetTimeout = (fn, ms) => {
+    const id = nextTimerId++
+    timers.set(id, { fn, ms })
+    return id
+  }
+  const fakeClearTimeout = (id) => {
+    if (timers.has(id)) {
+      timers.delete(id)
+      clearedTimers.push(id)
+    }
+  }
+
+  const apiObj = new Function(
+    'document',
+    'window',
+    'FIBRE',
+    'SE_UNG_HEAD_ATTR',
+    'SE_SPRING_MS',
+    'SE_SPRING_EASE',
+    'setTimeout',
+    'clearTimeout',
+    'requestAnimationFrame',
+    'cancelAnimationFrame',
+    `${sjCore}
+    return {
+      SE_SJ_TRIANGLE_SIZE,
+      SE_SJ_ACTIVE_ATTR,
+      SE_SJ_ACTIVE_MS,
+      seScrollJumpIcon,
+      syncScrollJump,
+      seScrollJumpRefresh,
+      seScrollJumpOnScroll,
+      seScrollJumpDispose,
+    }`,
+  )(
+    doc,
+    win,
+    'test-fibre',
+    'data-se-ung-head',
+    320,
+    'cubic-bezier(0.34,1.56,0.64,1)',
+    fakeSetTimeout,
+    fakeClearTimeout,
+    (fn) => { fn(); return 1 },
+    () => {},
+  )
+
+  return {
+    doc,
+    win,
+    SjEl,
+    api: apiObj,
+    cssCore,
+    timers,
+    clearedTimers,
+    runTimers() {
+      for (const [id, entry] of [...timers.entries()]) {
+        timers.delete(id)
+        entry.fn()
+      }
+    },
+  }
+}
+
+function setupScrollJumpDom(h, opts = {}) {
+  const leftcol = h.doc.createElement('div')
+  leftcol.className = 'bt-leftcol'
+  const side = h.doc.createElement('div')
+  side.className = 'bt-side bt-rail'
+  const list = h.doc.createElement('div')
+  list.className = 'bt-list'
+  list.rect = { left: 0, right: 88, top: 40, bottom: 600, width: 88, height: 560 }
+  list.scrollHeight = opts.scrollHeight ?? 1200
+  list.clientHeight = opts.clientHeight ?? 560
+  list.scrollTop = opts.scrollTop ?? 0
+  for (const [id, top] of (opts.sections || [['s1', 40], ['s2', 400], ['s3', 800]])) {
+    const sec = h.doc.createElement('div')
+    sec.className = 'bt-rail-sec-div'
+    sec.setAttribute('data-sec-id', id)
+    sec.rect = { left: 0, right: 88, top, bottom: top + 30, width: 88, height: 30 }
+    list.appendChild(sec)
+  }
+  const foot = h.doc.createElement('div')
+  foot.className = 'bt-leftcol-foot bt-leftcol-foot-rail'
+  foot.rect = { left: 26, right: 62, top: 600, bottom: 748, width: 36, height: 148 }
+  side.appendChild(list)
+  side.appendChild(foot)
+  leftcol.appendChild(side)
+  h.doc.body.appendChild(leftcol)
+  return { side, list, foot }
+}
+
+test('scroll-jump A1: 24x24 viewBox, rounded arc outline, round caps, and CSS-driven color', async () => {
+  const h = await loadScrollJumpHarness()
+  assert.equal(h.api.SE_SJ_TRIANGLE_SIZE, 24)
+  for (const which of ['top', 'bottom', 'prev', 'next']) {
+    const svg = h.api.seScrollJumpIcon(which)
+    assert.equal(svg.getAttribute('viewBox'), '0 0 24 24')
+    assert.equal(svg.getAttribute('width'), '24')
+    assert.equal(svg.getAttribute('height'), '24')
+    const outline = svg.querySelector('path[data-se-sj-outline]')
+    assert.ok(outline)
+    const d = outline.getAttribute('d')
+    assert.match(d, /\bA7 7\b/, `${which} outline must use 7px arc`)
+    assert.equal(outline.getAttribute('stroke-linecap'), 'round')
+    assert.equal(outline.getAttribute('stroke-linejoin'), 'round')
+    assert.notEqual(outline.getAttribute('stroke-linejoin'), 'miter')
+    assert.equal(outline.getAttribute('stroke'), null)
+    assert.equal(outline.getAttribute('stroke-width'), null)
+  }
+})
+
+test('scroll-jump A1: idle state stays visible with --bt-border 1.5px and dark opacity 0.95', async () => {
+  const h = await loadScrollJumpHarness()
+  assert.match(h.cssCore, /opacity:\.85/)
+  assert.match(h.cssCore, /body\[data-ds-dark-theme\][^}]*opacity:\.95/)
+  assert.match(h.cssCore, /path\[data-se-sj-outline\][\s\S]*?stroke:var\(--bt-border,currentColor\);stroke-width:1\.5/)
+  assert.doesNotMatch(h.cssCore, /stroke-width:3\.5/)
+  assert.match(h.cssCore, /backdrop-filter:blur\(6px\)/)
+})
+
+test('scroll-jump A1: scroll activates data-se-sj-active and clears after 1500ms timeout', async () => {
+  const h = await loadScrollJumpHarness()
+  setupScrollJumpDom(h, { scrollTop: 200 })
+  h.api.syncScrollJump()
+  const layer = h.doc.querySelector('body > [data-se-scroll-jump-layer]')
+  assert.ok(layer)
+  assert.equal(layer.hasAttribute(h.api.SE_SJ_ACTIVE_ATTR), false)
+
+  h.api.seScrollJumpOnScroll()
+  assert.equal(layer.hasAttribute(h.api.SE_SJ_ACTIVE_ATTR), true)
+  assert.equal(h.timers.size, 1)
+  assert.equal([...h.timers.values()][0].ms, 1500)
+
+  h.runTimers()
+  assert.equal(layer.hasAttribute(h.api.SE_SJ_ACTIVE_ATTR), false)
+})
+
+test('scroll-jump A1: pointerenter sets active and pointerleave clears active when not scrolling', async () => {
+  const h = await loadScrollJumpHarness()
+  setupScrollJumpDom(h, { scrollTop: 200 })
+  h.api.syncScrollJump()
+  const layer = h.doc.querySelector('body > [data-se-scroll-jump-layer]')
+  assert.equal(layer.hasAttribute(h.api.SE_SJ_ACTIVE_ATTR), false)
+
+  layer.dispatchEvent({ type: 'pointerenter' })
+  assert.equal(layer.hasAttribute(h.api.SE_SJ_ACTIVE_ATTR), true)
+
+  layer.dispatchEvent({ type: 'pointerleave' })
+  assert.equal(layer.hasAttribute(h.api.SE_SJ_ACTIVE_ATTR), false)
+})
+
+test('scroll-jump A1: preserves four-state visibility and data-se-sj-name / aria-label / title contracts', async () => {
+  const h = await loadScrollJumpHarness()
+  const { list } = setupScrollJumpDom(h, { scrollHeight: 500, clientHeight: 560, scrollTop: 0 })
+  h.api.syncScrollJump()
+  const layer = h.doc.querySelector('body > [data-se-scroll-jump-layer]')
+  const byAttr = Object.fromEntries(layer.children.map(b => [b.getAttribute('data-se-scroll-jump'), b]))
+
+  assert.equal(byAttr.top.getAttribute('data-se-sj-name'), 'scroll-bt-list-top')
+  assert.equal(byAttr.top.getAttribute('aria-label'), 'scroll-bt-list-top')
+  assert.equal(byAttr.top.getAttribute('title'), '滚动到 bt-list 顶部')
+  assert.equal(byAttr.bottom.getAttribute('data-se-sj-name'), 'scroll-bt-list-bottom')
+  assert.equal(byAttr.prev.getAttribute('data-se-sj-name'), 'scroll-previous-group')
+  assert.equal(byAttr.next.getAttribute('data-se-sj-name'), 'scroll-next-group')
+
+  assert.deepEqual(
+    [byAttr.top.hidden, byAttr.bottom.hidden, byAttr.prev.hidden, byAttr.next.hidden],
+    [true, true, true, true],
+  )
+
+  list.scrollHeight = 1200
+  list.scrollTop = 0
+  h.api.seScrollJumpRefresh()
+  assert.deepEqual(
+    [byAttr.top.hidden, byAttr.bottom.hidden, byAttr.prev.hidden, byAttr.next.hidden],
+    [true, false, true, false],
+  )
+
+  list.scrollTop = 640
+  for (const sec of list.querySelectorAll('.bt-rail-sec-div[data-sec-id]')) {
+    sec.rect = { ...sec.rect, top: sec.rect.top - 640, bottom: sec.rect.bottom - 640 }
+  }
+  h.api.seScrollJumpRefresh()
+  assert.deepEqual(
+    [byAttr.top.hidden, byAttr.bottom.hidden, byAttr.prev.hidden, byAttr.next.hidden],
+    [false, true, false, true],
+  )
+})
+
+test('scroll-jump A1: dispose clears pending active timer and removes layer cleanly', async () => {
+  const h = await loadScrollJumpHarness()
+  setupScrollJumpDom(h, { scrollTop: 200 })
+  h.api.syncScrollJump()
+  h.api.seScrollJumpOnScroll()
+  assert.equal(h.timers.size, 1)
+
+  h.api.seScrollJumpDispose()
+  assert.equal(h.timers.size, 0)
+  assert.equal(h.clearedTimers.length, 1)
+  assert.equal(h.doc.querySelector('[data-se-scroll-jump-layer]'), null)
+})

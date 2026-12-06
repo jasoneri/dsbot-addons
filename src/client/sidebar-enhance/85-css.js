@@ -74,16 +74,18 @@ const BASE_CSS = [
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]{" +
     "position:absolute;box-sizing:border-box;overflow:visible;" +
     "padding:0;margin:0;border:0;background:transparent;cursor:pointer;" +
-    "color:var(--bt-ink,CanvasText);pointer-events:auto;opacity:.78;" +
-    "display:block}",
+    "color:var(--bt-ink,CanvasText);pointer-events:auto;opacity:.85;" +
+    "display:block;transition:opacity 180ms ease}",
+  "body[data-ds-dark-theme] > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]{" +
+    "opacity:.95}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top]{" +
-    "left:0;top:0;width:50%;height:50%}",
+    "left:0;top:0;width:50%;height:50%;transform-origin:left top}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=prev]{" +
-    "right:0;top:0;width:50%;height:50%}",
+    "right:0;top:0;width:50%;height:50%;transform-origin:right top}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom]{" +
-    "left:0;bottom:0;width:50%;height:50%}",
+    "left:0;bottom:0;width:50%;height:50%;transform-origin:left bottom}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=next]{" +
-    "right:0;bottom:0;width:50%;height:50%}",
+    "right:0;bottom:0;width:50%;height:50%;transform-origin:right bottom}",
   /* rail 四格显式几何：上排 36×22 贴外角（落在 foot padding-top 24 空带里，
    * 与首钮零重叠）；下排 24×22 缩到 plug 圆钮外侧净空（左格 x 0..24、
    * 右格 x 64..88，中间 x 24..64 恒空）。命中区严格这些矩形，不随 glyph 变。 */
@@ -100,27 +102,48 @@ const BASE_CSS = [
     " .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=next]{" +
     "right:0;bottom:0;width:24px;height:22px}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "][hidden]{display:none}",
-  /* 【视觉角标 = SVG stroke path】28×28 贴各自命中格的**外角**：
-   *   左上 left+top、右上 right+top、左下 left+bottom、右下 right+bottom。
-   * 只画构成该角的两条边（等边三角去斜边，2026-11-30 用户令）；常态 2.5px
-   * var(--bt-accent)，focus-visible 加粗到 3.5。下排钮只有 ≈24.6 宽，svg 28
-   * 宽会越出格 ≈3.4px——overflow:visible + pointer-events:none，纯视觉、
-   * 不影响命中。 */
+  /* 【视觉角标 A1 · 三态】24×24 圆角肘部（7px 内弯圆弧 + 1.5px round cap）：
+   * 常态 1.5px var(--bt-border) opacity .85（暗色 .95），glyph 隐；
+   * 浮现态（滚动中/指针邻近 data-se-sj-active）1.5px var(--bt-ink) opacity 1，浮出 10px 方向 glyph；
+   * hover/focus 2px var(--bt-accent) opacity 1，glyph 后显现 16×16 磨砂圆托。 */
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > .se-sj-backdrop{" +
+    "position:absolute;width:16px;height:16px;border-radius:10px;pointer-events:none;" +
+    "background:color-mix(in srgb,var(--bt-surface,Canvas) 72%,transparent);" +
+    "backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);" +
+    "opacity:0;transition:opacity 180ms ease}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top] > .se-sj-backdrop{left:3px;top:3px}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=prev] > .se-sj-backdrop{right:3px;top:3px}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom] > .se-sj-backdrop{left:3px;bottom:3px}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=next] > .se-sj-backdrop{right:3px;bottom:3px}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > svg{" +
     "position:absolute;width:" + SE_SJ_TRIANGLE_SIZE + "px;height:" + SE_SJ_TRIANGLE_SIZE + "px;" +
     "pointer-events:none;color:inherit}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > svg path[data-se-sj-outline]{" +
+    "stroke:var(--bt-border,currentColor);stroke-width:1.5;transition:stroke 180ms ease,stroke-width 180ms ease}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > svg g[data-se-sj-glyph]{" +
+    "opacity:0;transition:opacity 180ms ease}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=top] > svg{left:0;top:0}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=prev] > svg{right:0;top:0}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=bottom] > svg{left:0;bottom:0}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "=next] > svg{right:0;bottom:0}",
-  /* hover / focus：抬 opacity（无 transition）；focus-visible 把轮廓 stroke
-   * 加粗到 3.5（键盘可见性）。2026-11-29 用户令：斜边不渲染，垂直边
-   * 常态 2.5px 且用 var(--bt-accent) 强调色；focus 在此之上再 +1px。 */
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "][" + SE_SJ_ACTIVE_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]{" +
+    "opacity:1}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "][" + SE_SJ_ACTIVE_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > svg path[data-se-sj-outline]{" +
+    "stroke:var(--bt-ink,currentColor)}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "][" + SE_SJ_ACTIVE_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "] > svg g[data-se-sj-glyph]{" +
+    "opacity:1}",
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:hover," +
   "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:focus-visible{" +
-    "opacity:1;outline:none}",
-  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:focus-visible" +
-    " svg path[data-se-sj-outline]{stroke-width:3.5}",
+    "opacity:1;outline:none;color:var(--bt-accent,currentColor)}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:hover > .se-sj-backdrop," +
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:focus-visible > .se-sj-backdrop{" +
+    "opacity:1}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:hover > svg path[data-se-sj-outline]," +
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:focus-visible > svg path[data-se-sj-outline]{" +
+    "stroke:var(--bt-accent,currentColor);stroke-width:2}",
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:hover > svg g[data-se-sj-glyph]," +
+  "body > [" + SE_SCROLLJUMP_LAYER_ATTR + "] .se-scroll-jump[" + SE_SCROLLJUMP_ATTR + "]:focus-visible > svg g[data-se-sj-glyph]{" +
+    "opacity:1}",
   /* 【收件箱搬进弹出组（§4）】rail foot 里那枚由本插件打标隐藏：display:none
    * 不占 flex 高度（foot 才能从 4 钮降成 3 钮），且不像摘节点那样让 React
    * unmount 抛 NotFoundError。宽屏 foot 无此标记，收件箱留在 .bt-side-top。 */
