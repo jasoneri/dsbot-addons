@@ -497,7 +497,7 @@ async function loadReceiptCore() {
       assert.equal(source.indexOf(RECEIPT_CORE_END, end + 1), -1, 'end marker must be unique')
       assert.ok(end > start, 'receipt core markers must be ordered')
       const core = source.slice(start + RECEIPT_CORE_START.length, end)
-      return new Function(`${core}\nreturn { TDL_RECEIPT_ACTIONS, tdlReceiptCard, tdlReceiptRun, tdlReceiptBuild, tdlReceiptUpdate }`)()
+      return new Function(`${core}\nreturn { TDL_RECEIPT_ACTIONS, tdlReceiptCard, tdlReceiptRun, tdlReceiptAccept, tdlReceiptBuild, tdlReceiptUpdate }`)()
     })()
   }
   return receiptCorePromise
@@ -642,4 +642,77 @@ test('todolist receipt: one 收下 click produces exactly one clipped accept', a
   assert.equal(receipt.tdlReceiptRun('', card, deps), false, 'a missing action must not run a default')
   assert.equal(receipt.tdlReceiptRun('bogus', card, deps), false)
   assert.equal(events.length, 1)
+})
+
+test('todolist receipt: 收下 never duplicates a row already in the list', async () => {
+  const receipt = await loadReceiptCore()
+  const items = [{ id: 'i-1', text: '修复登录超时' }]
+  const puts = []
+  let refs = null
+  const deps = {
+    liveItem: () => items[0],
+    liveContext: () => null,
+    accept: card => receipt.tdlReceiptAccept(card, items, refs, {
+      add: text => {
+        puts.push(text)
+        items.push({ id: 'i-' + (items.length + 1), text })
+      },
+    }, clip50),
+  }
+  refs = receipt.tdlReceiptBuild(fakeDocument(), items[0], null, deps, clip50)
+  refs.buttons.accept.dispatch('click')
+  assert.deepEqual(puts, [], 'same words already in this scope must not be written')
+  assert.equal(items.length, 1, 'no duplicate item may appear')
+  assert.equal(refs.note.hidden, false)
+  assert.equal(refs.note.textContent, '已在清单')
+})
+
+test('todolist receipt: 收下 adds exactly one clipped item when the words are new', async () => {
+  const receipt = await loadReceiptCore()
+  const items = [{ id: 'i-1', text: '另一条待办' }]
+  const puts = []
+  let refs = null
+  const candidate = { id: 'i-2', text: '把发布顺序和回滚检查写成一句话交给群管理员确认后再执行'.repeat(2) }
+  const deps = {
+    liveItem: () => candidate,
+    liveContext: () => null,
+    accept: card => receipt.tdlReceiptAccept(card, items, refs, {
+      add: text => {
+        puts.push(text)
+        items.push({ id: 'i-3', text })
+      },
+    }, clip50),
+  }
+  refs = receipt.tdlReceiptBuild(fakeDocument(), candidate, null, deps, clip50)
+  refs.buttons.accept.dispatch('click')
+  assert.equal(puts.length, 1, 'new words must produce exactly one write')
+  assert.equal(items.length, 2, 'exactly one new item')
+  assert.equal([...puts[0]].length, MAX_TEXT, 'accepted text must sit at the 50-code-point cap')
+  assert.equal(refs.note.hidden, true)
+  assert.equal(refs.note.textContent, '')
+})
+
+test('todolist receipt: a done item never recommends a reply that cannot act', async () => {
+  const receipt = await loadReceiptCore()
+  const context = { meta: { kind: 'completed' } }
+  const done = { id: 'i-9', text: '已经收尾的活', done: true }
+  const card = receipt.tdlReceiptCard(done, context, clip50)
+  assert.equal(card.ask, '改一句', '完成 on a done item would re-save an unchanged row')
+  const built = receipt.tdlReceiptBuild(fakeDocument(), done, context, {}, clip50)
+  assert.equal(built.buttons.complete.hasAttribute('data-rec'), false, 'no recommended mark on 完成')
+  assert.equal(built.buttons.edit.getAttribute('data-rec'), '', '改一句 is the live reply')
+  assert.equal(built.lines.ask.value.textContent, '改一句')
+
+  const doneWithNext = receipt.tdlReceiptCard(
+    done,
+    { nextAction: '回到群里继续', meta: { kind: 'in_progress' } },
+    clip50,
+  )
+  assert.equal(doneWithNext.ask, '改一句', '推进 is disabled for done items')
+
+  // Positive control: the same completed snapshot on an open item still recommends 完成.
+  const open = { id: 'i-10', text: '已经收尾的活', done: false }
+  assert.equal(receipt.tdlReceiptCard(open, context, clip50).ask, '完成')
+  const openBuilt = receipt.tdlReceiptBuild(fakeDocument(), open, context, {}, clip50)
+  assert.equal(openBuilt.buttons.complete.getAttribute('data-rec'), '')
 })

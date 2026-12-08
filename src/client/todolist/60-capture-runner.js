@@ -293,6 +293,9 @@
       else if (nextAction) ask = "推进";
       else if (kind === "completed") ask = "完成";
       else ask = "推进";
+      // A done item cannot act again: 完成 would re-save an unchanged row and
+      // 推进 is disabled. The only live reply left is rewording.
+      if (item && item.done && (ask === "完成" || ask === "推进")) ask = "改一句";
       return { text, stuck, ask, kind, hasContext: has };
     }
 
@@ -303,6 +306,25 @@
       const action = TDL_RECEIPT_ACTIONS.find((entry) => entry.id === String(actionId || ""));
       if (!action || typeof d[action.id] !== "function") return false;
       d[action.id](card);
+      return true;
+    }
+
+    // 收下 accepts the candidate into the list, but never clones the row the
+    // card sits in. When the same words already exist in this scope, nothing
+    // is written and the card says so inline.
+    function tdlReceiptAccept(card, items, refs, deps, clip) {
+      const cut = typeof clip === "function"
+        ? clip
+        : (s) => [...String(s == null ? "" : s).trim()].slice(0, 50).join("");
+      const text = cut(card && card.text != null ? card.text : "");
+      const list = Array.isArray(items) ? items : [];
+      const exists = !!text && list.some((entry) => cut(entry && entry.text != null ? entry.text : "") === text);
+      if (exists) {
+        if (refs && typeof refs.setNote === "function") refs.setNote("已在清单");
+        return false;
+      }
+      if (!text || !deps || typeof deps.add !== "function") return false;
+      deps.add(text);
       return true;
     }
 
@@ -328,6 +350,15 @@
       line("原话 ", "text");
       line("卡在哪 ", "stuck");
       line("要你点什么 ", "ask");
+      const note = doc.createElement("p");
+      note.className = "tdl-ctx-foot tdl-receipt-note";
+      note.hidden = true;
+      note.setAttribute("role", "status");
+      const setNote = (text) => {
+        const value = String(text == null ? "" : text);
+        note.textContent = value;
+        note.hidden = !value;
+      };
       const strip = doc.createElement("div");
       strip.className = "tdl-receipt-actions";
       const buttons = {};
@@ -339,6 +370,7 @@
         button.addEventListener("click", (e) => {
           if (e && typeof e.preventDefault === "function") e.preventDefault();
           if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+          setNote("");
           const live = deps && typeof deps.liveItem === "function" ? deps.liveItem() : item;
           const liveContext = deps && typeof deps.liveContext === "function" ? deps.liveContext() : context;
           tdlReceiptRun(action.id, tdlReceiptCard(live, liveContext, clip), deps);
@@ -347,7 +379,8 @@
         strip.appendChild(button);
       }
       root.appendChild(strip);
-      const refs = { root, lines, strip, buttons };
+      root.appendChild(note);
+      const refs = { root, lines, strip, buttons, note, setNote };
       tdlReceiptUpdate(refs, tdlReceiptCard(item, context, clip));
       return refs;
     }

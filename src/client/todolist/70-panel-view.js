@@ -532,8 +532,10 @@
           liveItem: () => cur,
           liveContext: () => store.contexts[String(item.id)] || null,
           accept: (card) => {
-            if (store.scopeState !== "ready" || !card || !card.text) return;
-            mutateAndSave(addItem(card.text));
+            if (store.scopeState !== "ready") return;
+            tdlReceiptAccept(card, store.items, receipt, {
+              add: (text) => mutateAndSave(addItem(text)),
+            }, clipText);
           },
           resume: () => {
             if (cur.done || !canResume(cur)) {
