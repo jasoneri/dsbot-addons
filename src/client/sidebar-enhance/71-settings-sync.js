@@ -31,7 +31,9 @@ var SE_SETTINGS_KEYS = {
   "dsh-sidebar-enhance:hidden-sections": "hidden-sections",
   "dsh-sidebar-enhance:suppress-collapsed-unread": "suppress-collapsed-unread",
   "dsh-sidebar-enhance:menu-sec-cap": "menu-sec-cap",
-  "dsh-sidebar-rank:enabled": "rank-enabled"
+  "dsh-sidebar-rank:enabled": "rank-enabled",
+  "dsh-sidebar-enhance:workspace-lenses": "workspace-lenses",
+  "dsh-sidebar-enhance:workspace-lens-active": "workspace-lens-active"
 };
 
 /* Parse a stored local value into its server-schema form, or null when the
@@ -52,6 +54,9 @@ function seSettingParseLocal(key) {
     var n = Math.round(Number(raw));
     return isFinite(n) ? n : null;
   }
+  if (serverKey === "workspace-lens-active") {
+    return String(raw).trim();
+  }
   try {
     var arr = JSON.parse(raw);
     return Array.isArray(arr) ? arr : null;
@@ -68,6 +73,8 @@ function seSettingWriteLocal(key, value) {
   } else if (serverKey === "focus-float-y" || serverKey === "focus-float-height" ||
       serverKey === "menu-sec-cap") {
     raw = String(Math.round(value));
+  } else if (serverKey === "workspace-lens-active") {
+    raw = value == null ? "" : String(value).trim();
   } else {
     raw = JSON.stringify(Array.isArray(value) ? value : []);
   }
@@ -236,14 +243,33 @@ function seSettingPush(key, value) {
   seSettingServerPush(serverKey, value);
 }
 
+function seSettingPushBatch(localMap) {
+  if (!localMap || typeof localMap !== "object") return;
+  var patch = {};
+  var count = 0;
+  for (var key in localMap) {
+    if (!Object.prototype.hasOwnProperty.call(localMap, key)) continue;
+    var serverKey = SE_SETTINGS_KEYS[key];
+    if (!serverKey) continue;
+    patch[serverKey] = localMap[key];
+    count++;
+  }
+  if (!count) return;
+  var run = function () { return seSettingPutOnce(patch); };
+  var p = seSettingPushChain.then(run, run);
+  seSettingPushChain = p.then(function () {}, function () {});
+}
+
 /* Every reader keeps an in-module raw-string cache; after the server adopts
  * new values those caches must drop so the next read sees the fresh data. */
 function seSettingReReadAll() {
   try { seFfCachedRoomsRaw = null; } catch (e0) {}
   try { seFocusCachedIdsRaw = null; } catch (e1) {}
+  try { seLensCachedRaw = null; } catch (e1b) {}
   try { seFfApplyHeight(seFfEl); } catch (e2) {}
   try { seFfLayout(); } catch (e2b) {}
   try { if (typeof syncFocusFloat === "function") syncFocusFloat(); } catch (e3) {}
+  try { if (typeof syncWorkspaceLens === "function") syncWorkspaceLens(); } catch (e3b) {}
   try { if (typeof seFocusNotifyChange === "function") seFocusNotifyChange(); } catch (e4) {}
   try { if (typeof seMenuKickPass === "function") seMenuKickPass(); } catch (e5) {}
   try { if (typeof rankSchedule === "function") rankSchedule(); } catch (e6) {}

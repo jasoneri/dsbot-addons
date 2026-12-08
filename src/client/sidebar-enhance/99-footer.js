@@ -38,4 +38,10 @@ module.exports = {
   settingsPanel: SidebarEnhanceSection,
   settingsIcon: SidebarEnhanceIcon,
   settingsCopy: seSettingsCopy,
+  seLensNormalizeList,
+  seLensSaveSnapshot,
+  seLensRename,
+  seLensDelete,
+  seLensNext,
+  seLensApplyAtomic,
 };

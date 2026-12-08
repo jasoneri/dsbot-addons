@@ -1571,3 +1571,132 @@ test('scroll-jump A1: dispose clears pending active timer and removes layer clea
   assert.equal(h.clearedTimers.length, 1)
   assert.equal(h.doc.querySelector('[data-se-scroll-jump-layer]'), null)
 })
+
+async function lensApi() {
+  const source = await readFile(clientUrl, 'utf8')
+  const startMarker = '// >>> LENS-CORE'
+  const endMarker = '// <<< LENS-CORE'
+  const start = source.indexOf(startMarker)
+  const end = source.indexOf(endMarker)
+  assert.notEqual(start, -1, 'LENS-CORE start marker must exist')
+  assert.notEqual(end, -1, 'LENS-CORE end marker must exist')
+  const core = source.slice(start, end)
+  return new Function(
+    `${core}\nreturn { seLensNormalizeList, seLensSaveSnapshot, seLensRename, seLensDelete, seLensNext, seLensApplyAtomic }`
+  )()
+}
+
+test('workspace-lens: CRUD save/rename/delete/next preserves snapshot shape', async () => {
+  const lens = await lensApi()
+  const r1 = lens.seLensSaveSnapshot([], 'Deep Focus', {
+    hiddenSections: ['sec-a', 'sec-a', 'sec-b'],
+    focusFloatGroups: ['room-1'],
+    defaultRoomId: 'room-1',
+  })
+  assert.equal(r1.ok, true)
+  assert.deepEqual(r1.list, [{
+    name: 'Deep Focus',
+    hiddenSections: ['sec-a', 'sec-b'],
+    focusFloatGroups: ['room-1'],
+    defaultRoomId: 'room-1',
+  }])
+
+  const r2 = lens.seLensSaveSnapshot(r1.list, 'Ops', {
+    hiddenSections: [],
+    focusFloatGroups: ['room-2'],
+  })
+  assert.equal(r2.ok, true)
+  assert.equal(r2.list.length, 2)
+
+  // Cycle next from Deep Focus -> Ops -> Deep Focus
+  assert.equal(lens.seLensNext(r2.list, 'Deep Focus').name, 'Ops')
+  assert.equal(lens.seLensNext(r2.list, 'Ops').name, 'Deep Focus')
+
+  // Rename active workspace
+  const ren = lens.seLensRename(r2.list, 'Deep Focus', 'Focus Mode', 'Deep Focus')
+  assert.equal(ren.ok, true)
+  assert.equal(ren.activeName, 'Focus Mode')
+  assert.equal(ren.list[0].name, 'Focus Mode')
+
+  // Reject duplicate rename
+  const dup = lens.seLensRename(ren.list, 'Ops', 'Focus Mode', 'Focus Mode')
+  assert.equal(dup.ok, false)
+  assert.equal(dup.reason, 'duplicate-name')
+
+  // Delete active workspace clears activeName
+  const del = lens.seLensDelete(ren.list, 'Focus Mode', 'Focus Mode')
+  assert.equal(del.ok, true)
+  assert.equal(del.activeName, '')
+  assert.equal(del.list.length, 1)
+})
+
+test('workspace-lens: atomic apply updates both hiddenSections and focusFloatGroups and rolls back on failure', async () => {
+  const lens = await lensApi()
+  const list = [{
+    name: 'Dev',
+    hiddenSections: ['sec-1'],
+    focusFloatGroups: ['room-9'],
+    defaultRoomId: 'room-9',
+  }]
+
+  // 1) Happy path: single atomic write + openRoom
+  let state = { hiddenSections: ['sec-0'], focusFloatGroups: ['room-0'], activeName: 'Init' }
+  let writes = 0
+  let opened = null
+  const okRes = lens.seLensApplyAtomic({
+    list,
+    targetName: 'Dev',
+    readCurrent: () => ({ ...state }),
+    writeAtomic: (next) => {
+      writes++
+      state = { ...next }
+      return true
+    },
+    openRoom: (rid) => { opened = rid },
+  })
+  assert.equal(okRes.ok, true)
+  assert.equal(writes, 1)
+  assert.deepEqual(state, { hiddenSections: ['sec-1'], focusFloatGroups: ['room-9'], activeName: 'Dev' })
+  assert.equal(opened, 'room-9')
+
+  // 2) Failure path: write throws on target -> must roll back to previous state and not openRoom
+  let failOpened = null
+  let attempts = 0
+  const failRes = lens.seLensApplyAtomic({
+    list,
+    targetName: 'Dev',
+    readCurrent: () => ({ hiddenSections: ['sec-0'], focusFloatGroups: ['room-0'], activeName: 'Init' }),
+    writeAtomic: (next) => {
+      attempts++
+      if (attempts === 1) throw new Error('disk full')
+      state = { ...next }
+      return true
+    },
+    openRoom: (rid) => { failOpened = rid },
+  })
+  assert.equal(failRes.ok, false)
+  assert.equal(failRes.reason, 'write-failed')
+  assert.equal(failRes.rolledBack, true)
+  assert.deepEqual(state, { hiddenSections: ['sec-0'], focusFloatGroups: ['room-0'], activeName: 'Init' })
+  assert.equal(failOpened, null)
+})
+
+test('workspace-lens: backend normalizeSettings validates workspace-lenses and rejects malformed entries', async () => {
+  const { normalizeSettings } = await import('../lib/components/sidebar-enhance/index.js')
+  const valid = normalizeSettings({
+    'workspace-lens-active': 'Focus',
+    'workspace-lenses': [
+      { name: 'Focus', hiddenSections: ['sec-1'], focusFloatGroups: ['room-1'], defaultRoomId: 'room-1' },
+    ],
+  })
+  assert.deepEqual(valid, {
+    'workspace-lens-active': 'Focus',
+    'workspace-lenses': [
+      { name: 'Focus', hiddenSections: ['sec-1'], focusFloatGroups: ['room-1'], defaultRoomId: 'room-1' },
+    ],
+  })
+  const invalid = normalizeSettings({
+    'workspace-lenses': [{ name: '', hiddenSections: [], focusFloatGroups: [] }],
+  })
+  assert.equal(invalid, null)
+})

@@ -604,7 +604,19 @@ const BASE_CSS = [
     "fill:none;stroke:var(--tp-ecg,#598c74);stroke-width:1.6px;stroke-linecap:round;stroke-linejoin:round;filter:none}",
   "@media (prefers-reduced-motion:reduce){" +
     "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .bt-pill-ecg-track{animation:none}" +
-    "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .status-btn-group > .bt-ask-btn{transform:rotate(-15deg)}}"
+    "body > [" + SE_FOCUS_FLOAT_ATTR + "] [" + PILL_ATTR + "] .status-btn-group > .bt-ask-btn{transform:rotate(-15deg)}}",
+  /* ---- Workspace Lens Capsule (72-workspace-lens) ----------------------- */
+  "body > [" + SE_LENS_PILL_ATTR + "]{" +
+    "position:fixed;top:10px;z-index:29;display:inline-flex;align-items:center;gap:6px;" +
+    "height:28px;max-width:160px;padding:0 11px;border-radius:999px;" +
+    "background:var(--bt-glass-bg,var(--bt-card,Canvas));" +
+    "-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);" +
+    "border:.5px solid var(--bt-glass-rim,var(--bt-line-2,rgba(128,128,128,.35)));" +
+    "box-shadow:var(--bt-glass-shadow,0 4px 14px rgba(0,0,0,.18));" +
+    "color:var(--bt-ink,CanvasText);font:inherit;font-size:12px;font-weight:500;" +
+    "cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+  "body > [" + SE_LENS_PILL_ATTR + "]:hover{background:var(--bt-hover,var(--bt-card,Canvas))}",
+  "body > [" + SE_LENS_MENU_ATTR + "]{position:fixed;z-index:9999}"
 ].join("\n");
 
 /**
