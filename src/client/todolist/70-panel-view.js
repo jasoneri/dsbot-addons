@@ -531,6 +531,7 @@
         const receiptDeps = {
           liveItem: () => cur,
           liveContext: () => store.contexts[String(item.id)] || null,
+          liveItems: () => store.items,
           accept: (card) => {
             if (store.scopeState !== "ready") return;
             tdlReceiptAccept(card, store.items, receipt, {
@@ -557,7 +558,7 @@
             removeRow(cur);
           },
         };
-        receipt = tdlReceiptBuild(document, cur, store.contexts[String(item.id)] || null, receiptDeps, clipText);
+        receipt = tdlReceiptBuild(document, cur, store.contexts[String(item.id)] || null, receiptDeps, clipText, store.items);
         ctxCard = receipt.root;
         receiptDetail = document.createElement("div");
         receiptDetail.className = "tdl-receipt-detail";
@@ -565,7 +566,8 @@
 
         syncReceiptCard = () => {
           const context = store.contexts[String(item.id)] || null;
-          tdlReceiptUpdate(receipt, tdlReceiptCard(cur, context, clipText));
+          const card = tdlReceiptCard(cur, context, clipText, store.items);
+          tdlReceiptUpdate(receipt, card);
           receiptDetail.textContent = "";
           if (context) {
             const rows = [
@@ -601,7 +603,7 @@
           }
           const writable = store.scopeState === "ready";
           const button = receipt.buttons;
-          if (button.accept) button.accept.disabled = !writable;
+          if (button.accept) button.accept.disabled = !writable || !!card.inList;
           if (button.complete) button.complete.disabled = !writable;
           if (button.edit) button.edit.disabled = !writable;
           if (button.remove) button.remove.disabled = !writable;
@@ -609,6 +611,14 @@
             button.resume.disabled = !!cur.done || !canResume(cur);
             const why = canResume(cur) ? "恢复推进" : "请切到具体会话后再恢复推进";
             if (button.resume.getAttribute("title") !== why) button.resume.setAttribute("title", why);
+          }
+          // A disabled button must never keep the recommended mark, and the
+          // disabled state must be exposed to assistive tech.
+          for (const entry of Object.values(button)) {
+            if (!entry) continue;
+            if (entry.disabled) entry.setAttribute("aria-disabled", "true");
+            else entry.removeAttribute("aria-disabled");
+            if (entry.disabled && entry.hasAttribute("data-rec")) entry.removeAttribute("data-rec");
           }
         };
 
