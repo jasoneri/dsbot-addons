@@ -252,6 +252,18 @@
 .tdl-ctx-foot{margin:4px 0 0;color:var(--bt-ink-3);font-variant-numeric:tabular-nums;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
+/* Receipt card: three plain-language lines above the five-reply strip. */
+.tdl-receipt-detail{margin:0}
+.tdl-receipt-detail:empty{display:none}
+.tdl-receipt-actions{display:flex;flex-wrap:wrap;gap:4px;margin:5px 0 1px}
+.bt-menu .tdl-receipt-btn{width:auto;min-width:0;min-height:0;height:22px;margin:0;padding:0 8px;
+  box-sizing:border-box;border:1px solid var(--bt-line);border-radius:5px;background:var(--bt-card);
+  color:var(--bt-ink-2);font-size:11px;line-height:20px;cursor:pointer}
+.bt-menu .tdl-receipt-btn:hover:not(:disabled){background:var(--bt-hover);color:var(--bt-ink)}
+.bt-menu .tdl-receipt-btn:focus-visible{outline:2px solid var(--bt-accent);outline-offset:1px}
+.bt-menu .tdl-receipt-btn[data-rec]{border-color:color-mix(in srgb,var(--bt-accent) 55%,transparent);color:var(--bt-accent)}
+.bt-menu .tdl-receipt-btn:disabled{opacity:.5;cursor:default}
+
 /* One live region avoids competing announcements; keep it in the accessibility tree. */
 .tdl-status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
   clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}

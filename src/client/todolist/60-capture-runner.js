@@ -250,8 +250,123 @@
       const context = store.contexts[String(item.id)];
       if (!context) return { text: "", kind: "", aria: "" };
       const kind = String((context.meta && context.meta.kind) || "");
-      if (kind === "pending_decision") return { text: "◆ 待拍板", kind, aria: "待拍板" };
-      if (kind === "in_progress") return { text: "▸ 断点", kind, aria: "进行中断点" };
-      if (kind === "completed") return { text: "✓ 已闭环", kind, aria: "已闭环" };
-      return { text: "◇ 快照", kind: kind || "snapshot", aria: "含上下文快照" };
+      if (kind === "pending_decision") return { text: tdlReceiptBadge(kind), kind, aria: "待拍板" };
+      if (kind === "in_progress") return { text: tdlReceiptBadge(kind), kind, aria: "进行中断点" };
+      if (kind === "completed") return { text: tdlReceiptBadge(kind), kind, aria: "已闭环" };
+      return { text: tdlReceiptBadge(kind), kind: kind || "snapshot", aria: "含上下文快照" };
     }
+
+    // >>> TDL-RECEIPT-CORE
+    // Plain-language receipt for one todo: the original words, where it is
+    // stuck, and which reply the user is asked for. Every value is copied from
+    // the existing item or its stored snapshot; nothing is inferred, summarized
+    // or written while the card is built.
+    const TDL_RECEIPT_ACTIONS = [
+      { id: "accept", label: "收下" },
+      { id: "resume", label: "推进" },
+      { id: "complete", label: "完成" },
+      { id: "edit", label: "改一句" },
+      { id: "remove", label: "不要" },
+    ];
+
+    // One source for the badge copy so the row badge and the card never drift.
+    function tdlReceiptBadge(kind) {
+      if (kind === "pending_decision") return "◆ 待拍板";
+      if (kind === "in_progress") return "▸ 断点";
+      if (kind === "completed") return "✓ 已闭环";
+      return "◇ 快照";
+    }
+
+    // Three display lines plus the recommended reply label. A hand-written item
+    // has no snapshot, so its second line says exactly that instead of guessing.
+    function tdlReceiptCard(item, context, clip) {
+      const cut = typeof clip === "function"
+        ? clip
+        : (s) => [...String(s == null ? "" : s).trim()].slice(0, 50).join("");
+      const text = cut(item && item.text != null ? item.text : "");
+      const has = !!context && typeof context === "object";
+      const kind = has ? String((context.meta && context.meta.kind) || "") : "";
+      const nextAction = has && context.nextAction != null ? String(context.nextAction).trim() : "";
+      const stuck = has ? (nextAction || tdlReceiptBadge(kind)) : "还没记下现场";
+      let ask;
+      if (!has) ask = "收下";
+      else if (nextAction) ask = "推进";
+      else if (kind === "completed") ask = "完成";
+      else ask = "推进";
+      return { text, stuck, ask, kind, hasContext: has };
+    }
+
+    // One explicit reply dispatches exactly one existing verb. There is no
+    // default action: an unknown or missing action does nothing at all.
+    function tdlReceiptRun(actionId, card, deps) {
+      const d = deps || {};
+      const action = TDL_RECEIPT_ACTIONS.find((entry) => entry.id === String(actionId || ""));
+      if (!action || typeof d[action.id] !== "function") return false;
+      d[action.id](card);
+      return true;
+    }
+
+    // Build the card once; refreshes go through tdlReceiptUpdate so listeners
+    // and focus survive re-renders. Building never calls a verb or the network.
+    function tdlReceiptBuild(doc, item, context, deps, clip) {
+      const root = doc.createElement("div");
+      root.className = "tdl-ctx-card tdl-receipt";
+      const lines = {};
+      const line = (key, name) => {
+        const row = doc.createElement("p");
+        row.className = "tdl-ctx-line tdl-receipt-line";
+        const k = doc.createElement("span");
+        k.className = "tdl-ctx-key";
+        k.textContent = key;
+        const value = doc.createElement("span");
+        value.className = "tdl-ctx-val";
+        row.appendChild(k);
+        row.appendChild(value);
+        lines[name] = { row, value };
+        root.appendChild(row);
+      };
+      line("原话 ", "text");
+      line("卡在哪 ", "stuck");
+      line("要你点什么 ", "ask");
+      const strip = doc.createElement("div");
+      strip.className = "tdl-receipt-actions";
+      const buttons = {};
+      for (const action of TDL_RECEIPT_ACTIONS) {
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.className = "bt-mini tdl-receipt-btn";
+        button.textContent = action.label;
+        button.addEventListener("click", (e) => {
+          if (e && typeof e.preventDefault === "function") e.preventDefault();
+          if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+          const live = deps && typeof deps.liveItem === "function" ? deps.liveItem() : item;
+          const liveContext = deps && typeof deps.liveContext === "function" ? deps.liveContext() : context;
+          tdlReceiptRun(action.id, tdlReceiptCard(live, liveContext, clip), deps);
+        });
+        buttons[action.id] = button;
+        strip.appendChild(button);
+      }
+      root.appendChild(strip);
+      const refs = { root, lines, strip, buttons };
+      tdlReceiptUpdate(refs, tdlReceiptCard(item, context, clip));
+      return refs;
+    }
+
+    // Only text and the recommended mark change between renders.
+    function tdlReceiptUpdate(refs, card) {
+      if (!refs || !card) return;
+      const put = (node, value) => {
+        if (node && node.textContent !== value) node.textContent = value;
+      };
+      put(refs.lines.text.value, card.text);
+      put(refs.lines.stuck.value, card.stuck);
+      put(refs.lines.ask.value, card.ask);
+      for (const action of TDL_RECEIPT_ACTIONS) {
+        const button = refs.buttons[action.id];
+        if (!button) continue;
+        const recommended = action.label === card.ask;
+        if (recommended && !button.hasAttribute("data-rec")) button.setAttribute("data-rec", "");
+        else if (!recommended && button.hasAttribute("data-rec")) button.removeAttribute("data-rec");
+      }
+    }
+    // <<< TDL-RECEIPT-CORE

@@ -86,6 +86,7 @@ Manage per-session checklists in a responsive flyout, silently capture group bre
 - **Session-isolated SQLite CAS flyout** — Places a checklist trigger beside the top bar, enforcing 50 Unicode code points per item, deletion undo, and optimistic `rev` concurrency replay.
 - **Silent Capture to To-do** — Distills at most one actionable item (`done: false` for pending decisions/blockers, `done: true` for completed milestones) via `ctx.llm` without pausing bots or posting into chat.
 - **One-click `@admin` resume** — Attaches a resume action (`Shift+Click` for immediate send) that dispatches a typed handoff packet via `/api/bot` without altering `room.goal`.
+- **Three-line receipt & five replies** — Every expanded todo shows the original words, where it is stuck, and the reply it asks for, plus accept, resume, complete, reword, and drop-with-undo actions; showing the receipt writes nothing on its own.
 
 <details>
 <summary>All Todolist behaviors & boundaries</summary>
