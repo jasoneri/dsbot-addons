@@ -1700,3 +1700,63 @@ test('workspace-lens: backend normalizeSettings validates workspace-lenses and r
   })
   assert.equal(invalid, null)
 })
+
+test('workspace-lens: settings CAS route persists presets and server adopt notifies settings UI', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsbot-lens-sync-test-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const dataPath = join(directory, 'section-colors.json')
+  const settingsPath = join(directory, 'settings.json')
+  const registrations = []
+  const ctx = {
+    effect(effect) { return effect() },
+    connection: { fetch: { register(route) { registrations.push(route); return () => {} } } },
+  }
+  apply(ctx, { dataPath, settingsPath })
+  const handler = registrations[1].fetch
+  const settingsUrl = 'http://dsbot.test/api/dsbot-sidebar-enhance/settings'
+  const put = (body) => handler(new Request(settingsUrl, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', [ACTOR_HEADER]: 'user' },
+    body: JSON.stringify(body),
+  }))
+
+  const saved = await put({
+    rev: 0,
+    settings: {
+      'workspace-lenses': [
+        { name: 'Focus', hiddenSections: ['sec-1'], focusFloatGroups: ['room-1'], defaultRoomId: 'room-1' },
+      ],
+      'workspace-lens-active': 'Focus',
+    },
+  })
+  assert.equal(saved.status, 200)
+  const fetched = await (await handler(new Request(settingsUrl))).json()
+  assert.equal(fetched.rev, 1)
+  assert.equal(fetched.settings['workspace-lens-active'], 'Focus')
+  assert.equal(fetched.settings['workspace-lenses'].length, 1)
+
+  // Client settings-sync: empty active lens stays stable and seSettingReReadAll notifies Settings UI.
+  const syncSrc = await readFile(new URL('../src/client/sidebar-enhance/71-settings-sync.js', import.meta.url), 'utf8')
+  const store = new Map([['dsh-sidebar-enhance:workspace-lens-active', '']])
+  let lensNotified = 0
+  let lensSynced = 0
+  const env = new Function('window', 'setTimeout', 'syncWorkspaceLens', 'seLensNotifyChange', `${syncSrc}
+    return { seSettingParseLocal, seSettingServerAdopt, seSettingReReadAll }
+  `)(
+    {
+      localStorage: {
+        getItem: k => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(k, String(v)) },
+      },
+      dispatchEvent: () => {},
+    },
+    () => {},
+    () => { lensSynced++ },
+    () => { lensNotified++ },
+  )
+  assert.equal(env.seSettingParseLocal('dsh-sidebar-enhance:workspace-lens-active'), '')
+  assert.equal(env.seSettingServerAdopt({ 'workspace-lens-active': '' }), false)
+  env.seSettingReReadAll()
+  assert.equal(lensSynced, 1)
+  assert.equal(lensNotified, 1)
+})

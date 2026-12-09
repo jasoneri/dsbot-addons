@@ -8,6 +8,7 @@ The project follows [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Sidebar Enhance: a paired up/down move row inside the section context menu reorders groups without closing the menu, keeps rapid clicks in order, and scrolls the moved group to the top of the sidebar list.
+- Sidebar Enhance: Workspace Lens lets you save hidden sections, Focus Float rooms, and an optional default room as named presets in Settings and switch between them atomically from a sidebar capsule.
 - Todolist: every expanded todo now shows a three-line plain-language receipt (original words, where it is stuck, and the suggested reply) with a five-button reply strip: accept, resume, complete, reword, or drop with undo. Showing the receipt writes nothing on its own.
 
 ## [0.1.0] - 2026-12-05
