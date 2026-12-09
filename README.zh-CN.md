@@ -3,12 +3,12 @@
 # dsbot-addons
 
 <p>
-<a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.4.6__0.1.0-blue?style=flat-square" alt="版本 0.4.6_0.1.0"></a>
+<a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.4.9--0.1.0-blue?style=flat-square" alt="版本 0.4.9-0.1.0"></a>
 <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="Apache-2.0 许可证"></a>
 </p>
 
 基于 [DS-Bot](https://github.com/Fei-Craft/DS-Bot) 的侧边栏增强等附件。  
-注意当前徽标版本对齐 <a href="https://github.com/Fei-Craft/DS-Bot"><img src="https://img.shields.io/badge/base-DS--Bot%20v0.4.6-4D6BFE?style=flat-square" alt="基于 DS-Bot v0.4.6"></a>
+注意当前徽标版本对齐 <a href="https://github.com/Fei-Craft/DS-Bot"><img src="https://img.shields.io/badge/base-DS--Bot%20v0.4.9-4D6BFE?style=flat-square" alt="基于 DS-Bot v0.4.9"></a>
 
  [English](./README.md) · 中文
 
