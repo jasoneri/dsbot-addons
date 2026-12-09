@@ -29,6 +29,9 @@ const SE_HIDDEN_POPOVER_ATTR = "data-se-hidden-popover";
 /** Focus-float body layer & extracted-row marker stamped by 64-focus-float. */
 const SE_FOCUS_FLOAT_ATTR = "data-se-focus-float";
 const SE_FF_EXTRACTED_ATTR = "data-se-ff-extracted";
+/** Workspace Lens capsule & popover stamped by 72-workspace-lens. */
+const SE_LENS_PILL_ATTR = "data-se-lens-pill";
+const SE_LENS_MENU_ATTR = "data-se-lens-menu";
 
 /** The observer watches `class`; identity writes must not schedule another pass. */
 function setAttrOnce(el, name, value) {
@@ -96,13 +99,17 @@ function recIsOwnMutation(rec) {
       el.hasAttribute(SE_HIDDEN_TRAY_ATTR) ||
       el.hasAttribute(SE_HIDDEN_POPOVER_ATTR) ||
       /* Focus float body layer. */
-      el.hasAttribute(SE_FOCUS_FLOAT_ATTR)
+      el.hasAttribute(SE_FOCUS_FLOAT_ATTR) ||
+      el.hasAttribute(SE_LENS_PILL_ATTR) ||
+      el.hasAttribute(SE_LENS_MENU_ATTR)
     )) return true;
     if (el.closest && el.closest("[" + SE_SCROLLJUMP_LAYER_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_UPD_LAYER_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_HIDDEN_TRAY_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_HIDDEN_POPOVER_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_FOCUS_FLOAT_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_LENS_PILL_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_LENS_MENU_ATTR + "]")) return true;
     /* 宿主 rail 升级钮被浮层吸收时加的类（我们写的），其 class 变化不能反过来
      * 触发 pass，否则形成自激。 */
     if (el.classList && el.classList.contains("se-upd-absorbed")) return true;
