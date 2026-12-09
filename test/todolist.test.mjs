@@ -477,3 +477,317 @@ test('todolist POST /capture runs 1-shot repair, persists a pending snapshot, ad
   const secondCap = await (await capture(postRoute('/api/dsbot-todolist/capture', 'room-1', {}))).json()
   assert.equal(secondCap.status, 'no-progress')
 })
+
+// ---- receipt card (UX-1) -------------------------------------------------
+
+const clientBundleUrl = new URL('../lib/client.js', import.meta.url)
+const RECEIPT_CORE_START = '// >>> TDL-RECEIPT-CORE'
+const RECEIPT_CORE_END = '// <<< TDL-RECEIPT-CORE'
+
+let receiptCorePromise = null
+async function loadReceiptCore() {
+  if (!receiptCorePromise) {
+    receiptCorePromise = (async () => {
+      const source = await readFile(clientBundleUrl, 'utf8')
+      const start = source.indexOf(RECEIPT_CORE_START)
+      const end = source.indexOf(RECEIPT_CORE_END)
+      assert.notEqual(start, -1, 'TDL-RECEIPT-CORE start marker must exist')
+      assert.notEqual(end, -1, 'TDL-RECEIPT-CORE end marker must exist')
+      assert.equal(source.indexOf(RECEIPT_CORE_START, start + 1), -1, 'start marker must be unique')
+      assert.equal(source.indexOf(RECEIPT_CORE_END, end + 1), -1, 'end marker must be unique')
+      assert.ok(end > start, 'receipt core markers must be ordered')
+      const core = source.slice(start + RECEIPT_CORE_START.length, end)
+      return new Function(`${core}\nreturn { TDL_RECEIPT_ACTIONS, tdlReceiptCard, tdlReceiptRun, tdlReceiptAccept, tdlReceiptBuild, tdlReceiptUpdate }`)()
+    })()
+  }
+  return receiptCorePromise
+}
+
+// Minimal element factory: enough for the receipt builder, and nothing that
+// can talk to the network. A verb can only run through the injected deps.
+function fakeDocument() {
+  function node(tag) {
+    return {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      attributes: new Map(),
+      listeners: new Map(),
+      textContent: '',
+      className: '',
+      type: '',
+      disabled: false,
+      appendChild(child) { this.children.push(child); return child },
+      setAttribute(name, value) { this.attributes.set(String(name), String(value)) },
+      getAttribute(name) {
+        const key = String(name)
+        return this.attributes.has(key) ? this.attributes.get(key) : null
+      },
+      hasAttribute(name) { return this.attributes.has(String(name)) },
+      removeAttribute(name) { this.attributes.delete(String(name)) },
+      addEventListener(type, listener) {
+        const list = this.listeners.get(type) || []
+        list.push(listener)
+        this.listeners.set(type, list)
+      },
+      dispatch(type) {
+        for (const listener of (this.listeners.get(type) || []).slice()) {
+          listener({ type, preventDefault() {}, stopPropagation() {} })
+        }
+      },
+    }
+  }
+  return { createElement: tag => node(tag) }
+}
+
+const clip50 = value => [...String(value == null ? '' : value).trim()].slice(0, MAX_TEXT).join('')
+
+test('todolist receipt: three plain-language lines stay filled and free of implementation words', async () => {
+  const receipt = await loadReceiptCore()
+  const item = { id: 'i-1', text: '发布脚本已备妥' }
+  const scenarios = [
+    { name: 'hand-written', context: null, stuck: '还没记下现场', ask: '改一句' },
+    {
+      name: 'pending decision with next step',
+      context: { nextAction: '用户回复编号后执行', meta: { kind: 'pending_decision' } },
+      stuck: '用户回复编号后执行',
+      ask: '推进',
+    },
+    { name: 'breakpoint without next step', context: { nextAction: '', meta: { kind: 'in_progress' } }, stuck: '▸ 断点', ask: '改一句' },
+    { name: 'completed milestone', context: { meta: { kind: 'completed' } }, stuck: '✓ 已闭环', ask: '改一句' },
+    { name: 'plain snapshot', context: { meta: {} }, stuck: '◇ 快照', ask: '改一句' },
+  ]
+  for (const scenario of scenarios) {
+    const card = receipt.tdlReceiptCard(item, scenario.context, clip50)
+    for (const [line, value] of [['原话', card.text], ['卡在哪', card.stuck], ['要你点什么', card.ask]]) {
+      assert.ok(value && value.length > 0, `${scenario.name}: ${line} must not be empty`)
+    }
+    const visible = `${card.text} | ${card.stuck} | ${card.ask}`
+    assert.doesNotMatch(visible, /rev|context|meta|kind|snapshot/i, `${scenario.name}: implementation word leaked`)
+    assert.equal(card.stuck, scenario.stuck, `${scenario.name}: stuck line`)
+    assert.equal(card.ask, scenario.ask, `${scenario.name}: recommendation`)
+    assert.ok(receipt.TDL_RECEIPT_ACTIONS.some(entry => entry.label === card.ask), `${scenario.name}: ask must name a strip label`)
+  }
+  const long = receipt.tdlReceiptCard({ id: 'i-2', text: '长'.repeat(60) }, null, clip50)
+  assert.equal([...long.text].length, MAX_TEXT, 'long original words must clip to the 50-code-point cap')
+  const trimmed = receipt.tdlReceiptCard({ id: 'i-3', text: '  一句原话  ' }, null, clip50)
+  assert.equal(trimmed.text, '一句原话')
+})
+
+test('todolist receipt: the reply strip renders exactly the five existing verbs', async () => {
+  const receipt = await loadReceiptCore()
+  const plain = receipt.tdlReceiptBuild(fakeDocument(), { id: 'i-1', text: '一句原话' }, null, {}, clip50)
+  assert.equal(plain.root.className, 'tdl-ctx-card tdl-receipt', 'must reuse the existing card classes')
+  assert.deepEqual(Object.keys(plain.buttons), ['accept', 'resume', 'complete', 'edit', 'remove'])
+  assert.deepEqual(
+    Object.values(plain.buttons).map(button => button.tagName),
+    ['BUTTON', 'BUTTON', 'BUTTON', 'BUTTON', 'BUTTON'],
+  )
+  assert.deepEqual(
+    Object.values(plain.buttons).map(button => button.textContent),
+    ['收下', '推进', '完成', '改一句', '不要'],
+  )
+  assert.equal(plain.buttons.accept.hasAttribute('data-rec'), false, '收下 must never be recommended')
+  assert.equal(plain.buttons.remove.hasAttribute('data-rec'), false, '不要 must never be recommended')
+  assert.equal(plain.buttons.edit.getAttribute('data-rec'), '', 'hand-written rows recommend 改一句')
+  assert.equal(plain.lines.ask.value.textContent, '改一句')
+
+  const captured = receipt.tdlReceiptBuild(
+    fakeDocument(),
+    { id: 'i-2', text: '一句原话' },
+    { nextAction: '回复编号', meta: { kind: 'pending_decision' } },
+    {},
+    clip50,
+  )
+  assert.equal(captured.buttons.resume.getAttribute('data-rec'), '', 'a next step recommends 推进')
+  assert.equal(captured.buttons.accept.hasAttribute('data-rec'), false)
+  assert.equal(captured.lines.ask.value.textContent, '推进')
+})
+
+test('todolist receipt: rendering the card performs no write and no verb', async () => {
+  const receipt = await loadReceiptCore()
+  const calls = []
+  const deps = {}
+  for (const id of ['accept', 'resume', 'complete', 'edit', 'remove']) deps[id] = () => calls.push(id)
+  const item = { id: 'i-1', text: '一句原话' }
+  const context = { nextAction: '回复编号', meta: { kind: 'pending_decision' } }
+
+  const built = receipt.tdlReceiptBuild(fakeDocument(), item, context, deps, clip50)
+  receipt.tdlReceiptUpdate(built, receipt.tdlReceiptCard(item, context, clip50))
+  receipt.tdlReceiptUpdate(built, receipt.tdlReceiptCard(item, null, clip50))
+  assert.deepEqual(calls, [], 'building and refreshing the card must not run any verb')
+
+  // Positive control: the same strip does fire on a real click, so the empty
+  // result above is a live observation rather than a vacuous one.
+  built.buttons.accept.dispatch('click')
+  assert.deepEqual(calls, ['accept'])
+})
+
+test('todolist receipt: one 收下 click produces exactly one clipped accept', async () => {
+  const receipt = await loadReceiptCore()
+  const events = []
+  const deps = {}
+  for (const id of ['accept', 'resume', 'complete', 'edit', 'remove']) {
+    deps[id] = card => events.push({ id, text: card && card.text })
+  }
+  const item = { id: 'i-1', text: '把发布顺序和回滚检查写成一句话交给群管理员确认后再执行'.repeat(2) }
+  const built = receipt.tdlReceiptBuild(fakeDocument(), item, null, deps, clip50)
+  assert.deepEqual(events, [])
+
+  built.buttons.accept.dispatch('click')
+  assert.equal(events.length, 1, 'one click must produce exactly one accept')
+  assert.equal(events[0].id, 'accept', 'no other verb may fire')
+  assert.equal([...events[0].text].length, MAX_TEXT, 'accepted text must sit exactly at the cap')
+  assert.ok([...events[0].text].length <= MAX_TEXT)
+
+  const card = receipt.tdlReceiptCard(item, null, clip50)
+  assert.equal(receipt.tdlReceiptRun('', card, deps), false, 'a missing action must not run a default')
+  assert.equal(receipt.tdlReceiptRun('bogus', card, deps), false)
+  assert.equal(events.length, 1)
+})
+
+test('todolist receipt: 收下 never duplicates a row already in the list', async () => {
+  const receipt = await loadReceiptCore()
+  const items = [{ id: 'i-1', text: '修复登录超时' }]
+  const puts = []
+  let refs = null
+  const deps = {
+    liveItem: () => items[0],
+    liveContext: () => null,
+    accept: card => receipt.tdlReceiptAccept(card, items, refs, {
+      add: text => {
+        puts.push(text)
+        items.push({ id: 'i-' + (items.length + 1), text })
+      },
+    }, clip50),
+  }
+  refs = receipt.tdlReceiptBuild(fakeDocument(), items[0], null, deps, clip50)
+  refs.buttons.accept.dispatch('click')
+  assert.deepEqual(puts, [], 'same words already in this scope must not be written')
+  assert.equal(items.length, 1, 'no duplicate item may appear')
+  assert.equal(refs.note.hidden, false)
+  assert.equal(refs.note.textContent, '已在清单')
+})
+
+test('todolist receipt: 收下 adds exactly one clipped item when the words are new', async () => {
+  const receipt = await loadReceiptCore()
+  const items = [{ id: 'i-1', text: '另一条待办' }]
+  const puts = []
+  let refs = null
+  const candidate = { id: 'i-2', text: '把发布顺序和回滚检查写成一句话交给群管理员确认后再执行'.repeat(2) }
+  const deps = {
+    liveItem: () => candidate,
+    liveContext: () => null,
+    accept: card => receipt.tdlReceiptAccept(card, items, refs, {
+      add: text => {
+        puts.push(text)
+        items.push({ id: 'i-3', text })
+      },
+    }, clip50),
+  }
+  refs = receipt.tdlReceiptBuild(fakeDocument(), candidate, null, deps, clip50)
+  refs.buttons.accept.dispatch('click')
+  assert.equal(puts.length, 1, 'new words must produce exactly one write')
+  assert.equal(items.length, 2, 'exactly one new item')
+  assert.equal([...puts[0]].length, MAX_TEXT, 'accepted text must sit at the 50-code-point cap')
+  assert.equal(refs.note.hidden, true)
+  assert.equal(refs.note.textContent, '')
+})
+
+test('todolist receipt: a done item never recommends a reply that cannot act', async () => {
+  const receipt = await loadReceiptCore()
+  const context = { meta: { kind: 'completed' } }
+  const done = { id: 'i-9', text: '已经收尾的活', done: true }
+  const card = receipt.tdlReceiptCard(done, context, clip50)
+  assert.equal(card.ask, '改一句', '完成 on a done item would re-save an unchanged row')
+  const built = receipt.tdlReceiptBuild(fakeDocument(), done, context, {}, clip50)
+  assert.equal(built.buttons.complete.hasAttribute('data-rec'), false, 'no recommended mark on 完成')
+  assert.equal(built.buttons.edit.getAttribute('data-rec'), '', '改一句 is the live reply')
+  assert.equal(built.buttons.accept.hasAttribute('data-rec'), false, '收下 is never recommended')
+  assert.equal(built.buttons.remove.hasAttribute('data-rec'), false, '不要 is never recommended')
+  assert.equal(built.buttons.resume.disabled, true, '推进 is disabled on a done row')
+  assert.equal(built.buttons.resume.hasAttribute('data-rec'), false, 'a disabled 推进 must not look recommended')
+  assert.equal(built.lines.ask.value.textContent, '改一句')
+
+  const doneWithNext = receipt.tdlReceiptCard(
+    done,
+    { nextAction: '回到群里继续', meta: { kind: 'in_progress' } },
+    clip50,
+  )
+  assert.equal(doneWithNext.ask, '改一句', '推进 is disabled for done items')
+
+  // Positive control: an open item with a recorded next step still recommends 推进.
+  const open = { id: 'i-10', text: '还没收尾的活', done: false }
+  const openBuilt = receipt.tdlReceiptBuild(
+    fakeDocument(),
+    open,
+    { nextAction: '回到群里继续', meta: { kind: 'in_progress' } },
+    {},
+    clip50,
+  )
+  assert.equal(openBuilt.buttons.resume.getAttribute('data-rec'), '')
+  assert.equal(openBuilt.buttons.complete.hasAttribute('data-rec'), false)
+  assert.equal(openBuilt.buttons.accept.hasAttribute('data-rec'), false)
+  assert.equal(openBuilt.buttons.remove.hasAttribute('data-rec'), false)
+})
+
+test('todolist receipt: 收下 is disabled and writes nothing when the words are in the list', async () => {
+  const receipt = await loadReceiptCore()
+  const items = [{ id: 'i-1', text: '修复登录超时' }]
+  const events = []
+  const deps = {
+    liveItem: () => items[0],
+    liveContext: () => null,
+    liveItems: () => items,
+    accept: () => events.push('accept'),
+  }
+  const built = receipt.tdlReceiptBuild(fakeDocument(), items[0], null, deps, clip50, items)
+  assert.equal(built.buttons.accept.disabled, true, 'same words in this scope must disable 收下')
+  assert.equal(built.buttons.accept.getAttribute('aria-disabled'), 'true')
+  assert.equal(built.note.hidden, false, 'the already-listed explanation must be visible')
+  assert.equal(built.note.textContent, '已在清单')
+  built.buttons.accept.dispatch('click')
+  assert.deepEqual(events, [], 'a disabled 收下 must not fire a verb')
+  assert.equal(items.length, 1, 'no duplicate may appear')
+})
+
+test('todolist receipt: the recommended mark never points at 收下, 不要, or a disabled button', async () => {
+  const receipt = await loadReceiptCore()
+  const items = [{ id: 'i-1', text: '写周报' }]
+  const states = [
+    { name: 'open without next step', item: { id: 'i-1', text: '写周报', done: false }, context: null },
+    { name: 'open with next step', item: { id: 'i-1', text: '写周报', done: false }, context: { nextAction: '继续写', meta: {} } },
+    { name: 'done with next step', item: { id: 'i-1', text: '写周报', done: true }, context: { nextAction: '继续写', meta: {} } },
+  ]
+  for (const state of states) {
+    const built = receipt.tdlReceiptBuild(fakeDocument(), state.item, state.context, {}, clip50, items)
+    const marked = Object.entries(built.buttons).filter(([, button]) => button.hasAttribute('data-rec'))
+    assert.ok(marked.length <= 1, `${state.name}: at most one recommended reply`)
+    for (const [id, button] of marked) {
+      assert.notEqual(id, 'accept', `${state.name}: 收下 must never be recommended`)
+      assert.notEqual(id, 'remove', `${state.name}: 不要 must never be recommended`)
+      assert.equal(button.disabled, false, `${state.name}: a disabled button must not be recommended`)
+    }
+    if (state.item.done) {
+      assert.equal(built.buttons.resume.disabled, true, `${state.name}: 推进 is disabled on a done row`)
+      assert.equal(built.buttons.resume.hasAttribute('data-rec'), false, `${state.name}: disabled 推进 must not look recommended`)
+    }
+  }
+})
+
+test('todolist receipt: 不要 asks before deleting exactly once', async () => {
+  const receipt = await loadReceiptCore()
+  let deletes = 0
+  const deps = { remove: () => { deletes += 1 } }
+  const built = receipt.tdlReceiptBuild(fakeDocument(), { id: 'i-1', text: '一句原话' }, null, deps, clip50)
+  assert.equal(built.confirm.hidden, true, 'the confirmation starts closed')
+  built.buttons.remove.dispatch('click')
+  assert.equal(deletes, 0, 'the first click must not write')
+  assert.equal(built.confirm.hidden, false, 'the first click only opens the confirmation')
+  built.confirmNo.dispatch('click')
+  assert.equal(deletes, 0, 'cancelling must not write')
+  assert.equal(built.confirm.hidden, true)
+  built.buttons.remove.dispatch('click')
+  built.confirmYes.dispatch('click')
+  assert.equal(deletes, 1, 'confirming deletes exactly once')
+  assert.equal(built.confirm.hidden, true)
+})

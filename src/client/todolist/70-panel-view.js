@@ -343,6 +343,21 @@
       } catch (_) { return ""; }
     }
 
+    // One delete path shared by the row trash button and the receipt strip, so
+    // both keep the same undo offer and snapshot restore.
+    function removeRow(item) {
+      editing.delete(item.id);
+      const ctx = captureCtx();
+      const deleted = { ...item };
+      const savedContext = store.contexts[String(item.id)] || null;
+      mutateAndSave(delItem(item.id)).then((ok) => {
+        if (!ok) return;
+        delete store.contexts[String(item.id)];
+        if (ctxLive(ctx)) showUndo(ctx, deleted, savedContext);
+        render();
+      });
+    }
+
     function buildRow(item) {
       const wrap = document.createElement("div");
       wrap.className = "tdl-row-wrap";
@@ -411,18 +426,7 @@
       const delLabelText = [...String(item.text || "")];
       del.setAttribute("aria-label", "删除待办：" + (delLabelText.length > 20 ? delLabelText.slice(0, 20).join("") + "…" : delLabelText.join("")));
       del.appendChild(lineIcon(TRASH_PATHS, 16));
-      del.addEventListener("click", () => {
-        editing.delete(item.id);
-        const ctx = captureCtx();
-        const deleted = { ...cur };
-        const savedContext = store.contexts[String(item.id)] || null;
-        mutateAndSave(delItem(item.id)).then((ok) => {
-          if (!ok) return;
-          delete store.contexts[String(item.id)];
-          if (ctxLive(ctx)) showUndo(ctx, deleted, savedContext);
-          render();
-        });
-      });
+      del.addEventListener("click", () => { removeRow(cur); });
 
       row.append(checkWrap, resumeBtn, label, badge, del);
 
@@ -449,6 +453,9 @@
       let resumeSend = null;
       let resumeCopy = null;
       let ctxCard = null;
+      let receipt = null;
+      let receiptDetail = null;
+      let syncReceiptCard = () => {};
       let renderMeta = () => {};
       let renderCtx = () => {};
 
@@ -486,45 +493,6 @@
         return p;
       };
 
-      // Snapshot card: progress, blocker, next step, artifacts, provenance.
-      const buildCtxCard = () => {
-        const context = store.contexts[String(item.id)];
-        if (!context) { ctxCard.hidden = true; return; }
-        ctxCard.hidden = false;
-        ctxCard.textContent = "";
-        const rows = [
-          ctxLine("进度 ", context.currentState),
-          ctxLine("卡点 ", context.blocker),
-          ctxLine("下一步 ", context.nextAction),
-        ];
-        for (const node of rows) if (node) ctxCard.appendChild(node);
-        const artifacts = Array.isArray(context.artifacts) ? context.artifacts.slice(0, 4) : [];
-        if (artifacts.length) {
-          const chips = document.createElement("div");
-          chips.className = "tdl-ctx-chips";
-          for (const artifact of artifacts) {
-            const chip = document.createElement("span");
-            chip.className = "bt-tag tdl-ctx-chip";
-            chip.textContent = String(artifact);
-            chip.setAttribute("title", String(artifact));
-            chips.appendChild(chip);
-          }
-          ctxCard.appendChild(chips);
-        }
-        const meta = context.meta || {};
-        const parts = [];
-        const savedAt = shortStamp(context.capturedAt || item.createdAt);
-        if (savedAt) parts.push("存自 " + savedAt);
-        if (Number.isFinite(meta.sourceTurn) && meta.sourceTurn > 0) parts.push("第 " + meta.sourceTurn + " 轮");
-        if (Number(meta.resumeCount) > 0) parts.push("已推进 " + meta.resumeCount + " 次");
-        if (parts.length) {
-          const foot = document.createElement("p");
-          foot.className = "tdl-ctx-foot";
-          foot.textContent = parts.join(" · ");
-          ctxCard.appendChild(foot);
-        }
-      };
-
       const ensureBody = () => {
         if (bodyBuilt) return;
         bodyBuilt = true;
@@ -557,9 +525,102 @@
         resumeSend.setAttribute("aria-label", "发送恢复推进");
         resumeBar.append(resumeTargetEl, resumeNote, resumeCopy, resumeSend);
 
-        ctxCard = document.createElement("div");
-        ctxCard.className = "tdl-ctx-card";
-        ctxCard.hidden = true;
+        // Receipt card: three plain-language lines plus the five-reply strip.
+        // It renders for every row, including hand-written items with no
+        // snapshot, and it never writes anything by merely appearing.
+        const receiptDeps = {
+          liveItem: () => cur,
+          liveContext: () => store.contexts[String(item.id)] || null,
+          liveItems: () => store.items,
+          accept: (card) => {
+            if (store.scopeState !== "ready") return;
+            tdlReceiptAccept(card, store.items, receipt, {
+              add: (text) => mutateAndSave(addItem(text)),
+            }, clipText);
+          },
+          resume: () => {
+            if (cur.done || !canResume(cur)) {
+              if (open) setPanelFeedback("info", "请切到具体会话后再恢复推进", { autoHideMs: 4000 });
+              return;
+            }
+            sendResume(cur, "", null);
+          },
+          complete: () => {
+            if (store.scopeState !== "ready") return;
+            mutateAndSave(setDone(cur.id, true));
+          },
+          edit: () => {
+            if (store.scopeState !== "ready" || !expandText) return;
+            try { expandText.focus(); expandText.select(); } catch (_) {}
+          },
+          remove: () => {
+            if (store.scopeState !== "ready") return;
+            removeRow(cur);
+          },
+        };
+        receipt = tdlReceiptBuild(document, cur, store.contexts[String(item.id)] || null, receiptDeps, clipText, store.items);
+        ctxCard = receipt.root;
+        receiptDetail = document.createElement("div");
+        receiptDetail.className = "tdl-receipt-detail";
+        ctxCard.appendChild(receiptDetail);
+
+        syncReceiptCard = () => {
+          const context = store.contexts[String(item.id)] || null;
+          const card = tdlReceiptCard(cur, context, clipText, store.items);
+          tdlReceiptUpdate(receipt, card);
+          receiptDetail.textContent = "";
+          if (context) {
+            const rows = [
+              ctxLine("进度 ", context.currentState),
+              ctxLine("卡点 ", context.blocker),
+            ];
+            for (const node of rows) if (node) receiptDetail.appendChild(node);
+            const artifacts = Array.isArray(context.artifacts) ? context.artifacts.slice(0, 4) : [];
+            if (artifacts.length) {
+              const chips = document.createElement("div");
+              chips.className = "tdl-ctx-chips";
+              for (const artifact of artifacts) {
+                const chip = document.createElement("span");
+                chip.className = "bt-tag tdl-ctx-chip";
+                chip.textContent = String(artifact);
+                chip.setAttribute("title", String(artifact));
+                chips.appendChild(chip);
+              }
+              receiptDetail.appendChild(chips);
+            }
+            const meta = context.meta || {};
+            const parts = [];
+            const savedAt = shortStamp(context.capturedAt || cur.createdAt);
+            if (savedAt) parts.push("存自 " + savedAt);
+            if (Number.isFinite(meta.sourceTurn) && meta.sourceTurn > 0) parts.push("第 " + meta.sourceTurn + " 轮");
+            if (Number(meta.resumeCount) > 0) parts.push("已推进 " + meta.resumeCount + " 次");
+            if (parts.length) {
+              const foot = document.createElement("p");
+              foot.className = "tdl-ctx-foot";
+              foot.textContent = parts.join(" · ");
+              receiptDetail.appendChild(foot);
+            }
+          }
+          const writable = store.scopeState === "ready";
+          const button = receipt.buttons;
+          if (button.accept) button.accept.disabled = !writable || !!card.inList;
+          if (button.complete) button.complete.disabled = !writable;
+          if (button.edit) button.edit.disabled = !writable;
+          if (button.remove) button.remove.disabled = !writable;
+          if (button.resume) {
+            button.resume.disabled = !!cur.done || !canResume(cur);
+            const why = canResume(cur) ? "恢复推进" : "请切到具体会话后再恢复推进";
+            if (button.resume.getAttribute("title") !== why) button.resume.setAttribute("title", why);
+          }
+          // A disabled button must never keep the recommended mark, and the
+          // disabled state must be exposed to assistive tech.
+          for (const entry of Object.values(button)) {
+            if (!entry) continue;
+            if (entry.disabled) entry.setAttribute("aria-disabled", "true");
+            else entry.removeAttribute("aria-disabled");
+            if (entry.disabled && entry.hasAttribute("data-rec")) entry.removeAttribute("data-rec");
+          }
+        };
 
         expandText = document.createElement("textarea");
         expandText.className = "tdl-expand-text";
@@ -582,7 +643,7 @@
         };
         renderMeta();
 
-        renderCtx = () => { buildCtxCard(); };
+        renderCtx = () => { syncReceiptCard(); };
 
         let targetState = "idle";
         const setTargetDisplay = (state, text) => {
@@ -692,7 +753,7 @@
           }
         });
 
-        expandBody.append(resumeBar, ctxCard, expandText, expandMeta);
+        expandBody.append(ctxCard, resumeBar, expandText, expandMeta);
         expandRow.insertBefore(jumpBtn, expandBody);
         jumpBtn.setAttribute("inert", "");
         expandBody.setAttribute("inert", "");
