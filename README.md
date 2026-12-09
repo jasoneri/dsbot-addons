@@ -3,12 +3,12 @@
 # dsbot-addons
 
 <p>
-<a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.4.6__0.1.0-blue?style=flat-square" alt="Version 0.4.6_0.1.0"></a>
+<a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.4.9--0.1.0-blue?style=flat-square" alt="Version 0.4.9-0.1.0"></a>
 <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="Apache-2.0 license"></a>
 </p>
 
 Sidebar enhancements and companion addons for [DS-Bot](https://github.com/Fei-Craft/DS-Bot).  
-Badge version aligns with <a href="https://github.com/Fei-Craft/DS-Bot"><img src="https://img.shields.io/badge/base-DS--Bot%20v0.4.6-4D6BFE?style=flat-square" alt="Based on DS-Bot v0.4.6"></a>
+Badge version aligns with <a href="https://github.com/Fei-Craft/DS-Bot"><img src="https://img.shields.io/badge/base-DS--Bot%20v0.4.9-4D6BFE?style=flat-square" alt="Based on DS-Bot v0.4.9"></a>
 
 English · [中文](./README.zh-CN.md)
 
