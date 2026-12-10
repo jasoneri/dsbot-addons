@@ -32,6 +32,12 @@ const SE_FF_EXTRACTED_ATTR = "data-se-ff-extracted";
 /** Workspace Lens capsule & popover stamped by 72-workspace-lens. */
 const SE_LENS_PILL_ATTR = "data-se-lens-pill";
 const SE_LENS_MENU_ATTR = "data-se-lens-menu";
+/** Signal-only collapse curtain markers stamped by 73-collapse-curtain. */
+const SE_CURTAIN_HIDDEN_ATTR = "data-se-curtain-hidden";
+const SE_CURTAIN_EMPTY_ATTR = "data-se-curtain-empty";
+const SE_CURTAIN_UNCHAIN_ATTR = "data-se-curtain-unchain";
+const SE_CURTAIN_DIVIDER_ATTR = "data-se-curtain-divider";
+const SE_CURTAIN_TOGGLE_ATTR = "data-se-curtain-toggle";
 
 /** The observer watches `class`; identity writes must not schedule another pass. */
 function setAttrOnce(el, name, value) {
@@ -58,7 +64,10 @@ function recIsOwnMutation(rec) {
     rec.attributeName === SE_SEC_HIDDEN_ATTR ||
     rec.attributeName === SE_FOCUS_QUIET_ATTR ||
     rec.attributeName === SE_PILL_QUIET_ATTR ||
-    rec.attributeName === SE_FF_EXTRACTED_ATTR
+    rec.attributeName === SE_FF_EXTRACTED_ATTR ||
+    rec.attributeName === SE_CURTAIN_HIDDEN_ATTR ||
+    rec.attributeName === SE_CURTAIN_EMPTY_ATTR ||
+    rec.attributeName === SE_CURTAIN_UNCHAIN_ATTR
   )) return true;
   var nodes = [n];
   if (rec.type === "childList") {
@@ -101,7 +110,9 @@ function recIsOwnMutation(rec) {
       /* Focus float body layer. */
       el.hasAttribute(SE_FOCUS_FLOAT_ATTR) ||
       el.hasAttribute(SE_LENS_PILL_ATTR) ||
-      el.hasAttribute(SE_LENS_MENU_ATTR)
+      el.hasAttribute(SE_LENS_MENU_ATTR) ||
+      el.hasAttribute(SE_CURTAIN_DIVIDER_ATTR) ||
+      el.hasAttribute(SE_CURTAIN_TOGGLE_ATTR)
     )) return true;
     if (el.closest && el.closest("[" + SE_SCROLLJUMP_LAYER_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_UPD_LAYER_ATTR + "]")) return true;
@@ -110,6 +121,8 @@ function recIsOwnMutation(rec) {
     if (el.closest && el.closest("[" + SE_FOCUS_FLOAT_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_LENS_PILL_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_LENS_MENU_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_CURTAIN_DIVIDER_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_CURTAIN_TOGGLE_ATTR + "]")) return true;
     /* 宿主 rail 升级钮被浮层吸收时加的类（我们写的），其 class 变化不能反过来
      * 触发 pass，否则形成自激。 */
     if (el.classList && el.classList.contains("se-upd-absorbed")) return true;

@@ -33,7 +33,8 @@ var SE_SETTINGS_KEYS = {
   "dsh-sidebar-enhance:menu-sec-cap": "menu-sec-cap",
   "dsh-sidebar-rank:enabled": "rank-enabled",
   "dsh-sidebar-enhance:workspace-lenses": "workspace-lenses",
-  "dsh-sidebar-enhance:workspace-lens-active": "workspace-lens-active"
+  "dsh-sidebar-enhance:workspace-lens-active": "workspace-lens-active",
+  "dsh-sidebar-enhance:collapse-curtain-enabled": "collapse-curtain-enabled"
 };
 
 /* Parse a stored local value into its server-schema form, or null when the
@@ -50,7 +51,7 @@ function seSettingParseLocal(key) {
   }
   if (raw === "") return null;
   if (serverKey === "focus-float-enabled" || serverKey === "suppress-collapsed-unread" ||
-      serverKey === "rank-enabled") {
+      serverKey === "rank-enabled" || serverKey === "collapse-curtain-enabled") {
     return raw !== "0";
   }
   if (serverKey === "focus-float-y" || serverKey === "focus-float-height" ||
@@ -69,7 +70,7 @@ function seSettingWriteLocal(key, value) {
   var serverKey = SE_SETTINGS_KEYS[key];
   var raw;
   if (serverKey === "focus-float-enabled" || serverKey === "suppress-collapsed-unread" ||
-      serverKey === "rank-enabled") {
+      serverKey === "rank-enabled" || serverKey === "collapse-curtain-enabled") {
     raw = value ? "1" : "0";
   } else if (serverKey === "focus-float-y" || serverKey === "focus-float-height" ||
       serverKey === "menu-sec-cap") {
@@ -272,6 +273,8 @@ function seSettingReReadAll() {
   try { if (typeof syncFocusFloat === "function") syncFocusFloat(); } catch (e3) {}
   try { if (typeof syncWorkspaceLens === "function") syncWorkspaceLens(); } catch (e3b) {}
   try { if (typeof seLensNotifyChange === "function") seLensNotifyChange(); } catch (e3c) {}
+  try { if (typeof syncCollapseCurtain === "function") syncCollapseCurtain(); } catch (e3d) {}
+  try { if (typeof seCurtainNotifyChange === "function") seCurtainNotifyChange(); } catch (e3e) {}
   try { if (typeof seFocusNotifyChange === "function") seFocusNotifyChange(); } catch (e4) {}
   try { if (typeof seMenuKickPass === "function") seMenuKickPass(); } catch (e5) {}
   try { if (typeof rankSchedule === "function") rankSchedule(); } catch (e6) {}

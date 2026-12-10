@@ -19,7 +19,9 @@ var SE_SETTINGS_ZH = {
   ffMaxLabel: "\u6700\u5927\u9ad8\u5ea6",
   ffMaxHint: "浮层最高到多高，10%~90%；群少时自动变矮。",
   menuCapLabel: "\u5206\u7ec4\u83dc\u5355\u4e0a\u9650",
-  menuCapHint: "右键菜单里分组最多显示几行，超出滚动。"
+  menuCapHint: "右键菜单里分组最多显示几行，超出滚动。",
+  curtainLabel: "群聊只看终态（降噪折叠帘）",
+  curtainHint: "折叠群聊中锚点之间的中间协作与工具进度，始终保留本人发言、图片/文件/回执、审批卡、每回合末条与流式输出。"
 };
 var SE_SETTINGS_EN = {
   section: "Sidebar Enhance",
@@ -40,7 +42,9 @@ var SE_SETTINGS_EN = {
   ffMaxLabel: "Max height",
   ffMaxHint: "Tallest the float may get, 10%\u201390%; it shrinks when there are few groups.",
   menuCapLabel: "Section rows in menus",
-  menuCapHint: "How many sections a context menu lists before it scrolls."
+  menuCapHint: "How many sections a context menu lists before it scrolls.",
+  curtainLabel: "Group signal-only collapse curtain",
+  curtainHint: "Collapse intermediate bot chatter and tool progress between anchors while keeping your messages, media/files/receipts, approval cards, final replies, and live streams."
 };
 
 /** Same language source as copy(): dsh-client-locale points <html lang> at the
@@ -168,17 +172,26 @@ function SidebarEnhanceSection(props) {
   const menuCap = capState[0];
   const setMenuCap = capState[1];
 
+  const curtainState = React.useState(seCurtainReadEnabled);
+  const curtainEnabled = curtainState[0];
+  const setCurtainEnabled = curtainState[1];
+
   React.useEffect(function () {
     const syncFocusCard = function () {
       setSuppressUnread(seFocusReadSuppressUnread());
       setHiddenCount(seFocusReadHiddenIds().length);
     };
+    const syncCurtainCard = function () {
+      setCurtainEnabled(seCurtainReadEnabled());
+    };
     try {
       window.addEventListener(SE_FOCUS_CHANGE_EVENT, syncFocusCard);
+      window.addEventListener(SE_CURTAIN_EVENT, syncCurtainCard);
     } catch (e) {}
     return function () {
       try {
         window.removeEventListener(SE_FOCUS_CHANGE_EVENT, syncFocusCard);
+        window.removeEventListener(SE_CURTAIN_EVENT, syncCurtainCard);
       } catch (e2) {}
     };
   }, []);
@@ -202,6 +215,12 @@ function SidebarEnhanceSection(props) {
   const restoreHidden = function () {
     seFocusShowAllSections();
     setHiddenCount(0);
+  };
+  const toggleCurtain = function () {
+    var next = !curtainEnabled;
+    seCurtainWriteEnabled(next);
+    setCurtainEnabled(next);
+    try { syncCollapseCurtain(); } catch (e) {}
   };
 
   return React.createElement(
@@ -232,6 +251,17 @@ function SidebarEnhanceSection(props) {
       { style: seSettingsRowStyle },
       React.createElement("span", { style: { fontSize: 13 } }, c.supLabel),
       SeSettingsSwitch(React, suppressUnread, toggleSuppress, c.supLabel, null)
+    ),
+    React.createElement(
+      "div",
+      { style: seSettingsRowStyle },
+      React.createElement(
+        "div",
+        { style: { paddingRight: 8 } },
+        React.createElement("div", { style: { fontSize: 13 } }, c.curtainLabel),
+        React.createElement("div", { style: seSettingsMutedStyle }, c.curtainHint)
+      ),
+      SeSettingsSwitch(React, curtainEnabled, toggleCurtain, c.curtainLabel, "data-se-curtain-switch")
     ),
     React.createElement(
       "div",

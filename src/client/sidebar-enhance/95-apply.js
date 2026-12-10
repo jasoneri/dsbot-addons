@@ -182,6 +182,11 @@ function seNewPassCore() {
     } catch {
       /* Workspace lens must not affect other layers. */
     }
+    try {
+      syncCollapseCurtain();
+    } catch {
+      /* Collapse curtain must not affect other layers. */
+    }
     seUnreadSnapshotEnd();
     seColorSnapshotEnd();
   };
@@ -291,7 +296,8 @@ function seSetupStorage(ctx, core) {
         e.key !== SE_FOCUS_FLOAT_ROOMS_KEY &&
         e.key !== SE_FOCUS_FLOAT_HEIGHT_KEY &&
         e.key !== SE_LENS_LIST_KEY &&
-        e.key !== SE_LENS_ACTIVE_KEY) return;
+        e.key !== SE_LENS_ACTIVE_KEY &&
+        e.key !== SE_CURTAIN_ENABLED_KEY) return;
     core.runNow();
   };
   const onFocusSignal = () => {
@@ -303,6 +309,7 @@ function seSetupStorage(ctx, core) {
       window.addEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
       window.addEventListener(SE_FOCUS_FLOAT_EVENT, onFocusSignal);
       window.addEventListener(SE_LENS_EVENT, onFocusSignal);
+      window.addEventListener(SE_CURTAIN_EVENT, onFocusSignal);
     }
   } catch {
     // A frozen window must not break boot; the observer still covers DOM.
@@ -314,6 +321,7 @@ function seSetupStorage(ctx, core) {
         window.removeEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
         window.removeEventListener(SE_FOCUS_FLOAT_EVENT, onFocusSignal);
         window.removeEventListener(SE_LENS_EVENT, onFocusSignal);
+        window.removeEventListener(SE_CURTAIN_EVENT, onFocusSignal);
       }
     } catch (e) {
       /* Listener cleanup is best-effort during host teardown. */
@@ -597,7 +605,7 @@ function seSetupObserver(ctx, core) {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["title", "lang", "class", "aria-label", "data-state", "data-left"],
+        attributeFilter: ["title", "lang", "class", "aria-label", "data-state", "data-left", "data-bt-room", "data-bt-running", "data-chat-running"],
         attributeOldValue: true,
       });
     };
@@ -637,6 +645,8 @@ function seTeardownDom(core) {
   try { seFocusFloatDispose(); } catch (eFf) {}
   /* Workspace Lens 胶囊清理。 */
   try { seLensDispose(); } catch (eLn) {}
+  /* Signal-only collapse curtain cleanup. */
+  try { seCurtainDispose(); } catch (eCu) {}
   if (window.__SE_SPRING_ACTIVE__) delete window.__SE_SPRING_ACTIVE__;
   if (window.__SE_SPRING_PENDING__) delete window.__SE_SPRING_PENDING__;
   /* Cancel optimistic animations; their map entries do not cross generations. */

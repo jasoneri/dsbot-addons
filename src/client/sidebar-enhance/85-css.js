@@ -616,7 +616,53 @@ const BASE_CSS = [
     "color:var(--bt-ink,CanvasText);font:inherit;font-size:12px;font-weight:500;" +
     "cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
   "body > [" + SE_LENS_PILL_ATTR + "]:hover{background:var(--bt-hover,var(--bt-card,Canvas))}",
-  "body > [" + SE_LENS_MENU_ATTR + "]{position:fixed;z-index:9999}"
+  "body > [" + SE_LENS_MENU_ATTR + "]{position:fixed;z-index:9999}",
+  /* ---- Signal-Only Collapse Curtain (73-collapse-curtain) --------------- */
+  "[" + SE_CURTAIN_HIDDEN_ATTR + '="true"]{display:none!important}',
+  "[" + SE_CURTAIN_EMPTY_ATTR + '="true"]{display:none!important}',
+  ".bt-group-msg[" + SE_CURTAIN_UNCHAIN_ATTR + '="true"]{margin-top:8px}',
+  ".bt-group-msg[" + SE_CURTAIN_UNCHAIN_ATTR + '="true"]>.bt-group-name{display:inline!important}',
+  ".bt-group-msg[" + SE_CURTAIN_UNCHAIN_ATTR + '="true"]>.bt-group-name:has(>.bt-lead){display:flex!important}',
+  "[" + SE_CURTAIN_DIVIDER_ATTR + "]{" +
+    "display:flex;align-items:center;gap:10px;width:100%;margin:8px 0;padding:2px 0;" +
+    "border:0;background:transparent;cursor:pointer;font:inherit;font-size:11.5px;line-height:16px;" +
+    "color:var(--bt-ink-3,#8b93a1);box-sizing:border-box;text-align:center}",
+  "[" + SE_CURTAIN_DIVIDER_ATTR + "]::before,[" + SE_CURTAIN_DIVIDER_ATTR + "]::after{" +
+    "content:\"\";flex:1;height:1px;background:var(--bt-line,rgba(128,128,128,.22))}",
+  "[" + SE_CURTAIN_DIVIDER_ATTR + "] .se-curtain-chip{" +
+    "display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:2px 10px;" +
+    "border-radius:999px;border:1px solid var(--bt-line,rgba(128,128,128,.22));" +
+    "background:color-mix(in srgb,var(--bt-card,Canvas) 60%,transparent);" +
+    "color:var(--bt-ink-3,#8b93a1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" +
+    "transition:color .12s ease,border-color .12s ease,background-color .12s ease}",
+  "[" + SE_CURTAIN_DIVIDER_ATTR + "]:hover .se-curtain-chip," +
+  "[" + SE_CURTAIN_DIVIDER_ATTR + "]:focus-visible .se-curtain-chip{" +
+    "color:var(--bt-ink,CanvasText);border-color:var(--bt-line-2,rgba(128,128,128,.4));" +
+    "background:var(--bt-hover,rgba(128,128,128,.08))}",
+  "[" + SE_CURTAIN_DIVIDER_ATTR + "]:focus-visible{outline:none}",
+  "[" + SE_CURTAIN_DIVIDER_ATTR + "] .se-curtain-chev{" +
+    "width:12px;height:12px;flex:none;transition:transform .14s ease}",
+  "[" + SE_CURTAIN_DIVIDER_ATTR + '][aria-expanded="true"] .se-curtain-chev{transform:rotate(90deg)}',
+  "[" + SE_CURTAIN_DIVIDER_ATTR + "] .se-curtain-text{overflow:hidden;text-overflow:ellipsis}",
+  ".bt-head > [" + SE_CURTAIN_TOGGLE_ATTR + "]{" +
+    "flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;" +
+    "height:28px;min-width:28px;width:auto;padding:0 6px;margin-left:2px;" +
+    "border-radius:999px;border:1px solid transparent;background:transparent;" +
+    "color:var(--bt-ink-2,var(--bt-ink,CanvasText));pointer-events:auto;" +
+    "-webkit-app-region:no-drag;cursor:pointer;font:inherit;font-size:11.5px;font-weight:500;" +
+    "line-height:1;white-space:nowrap;box-sizing:border-box;" +
+    "transition:background-color .12s ease,color .12s ease,border-color .12s ease}",
+  ".bt-head > [" + SE_CURTAIN_TOGGLE_ATTR + '][aria-pressed="false"]{width:28px;padding:0;gap:0}',
+  ".bt-head > [" + SE_CURTAIN_TOGGLE_ATTR + "]:hover{background:var(--bt-hover,rgba(128,128,128,.1));color:var(--bt-ink,CanvasText)}",
+  ".bt-head > [" + SE_CURTAIN_TOGGLE_ATTR + '][aria-pressed="true"]{' +
+    "padding:0 8px;background:color-mix(in srgb,var(--bt-accent,#5865f2) 14%,transparent);" +
+    "border-color:color-mix(in srgb,var(--bt-accent,#5865f2) 34%,transparent);" +
+    "color:var(--bt-accent,#5865f2)}",
+  ".bt-head > [" + SE_CURTAIN_TOGGLE_ATTR + "] svg{width:15px;height:15px;flex:none;display:block}",
+  ".bt-head > [" + SE_CURTAIN_TOGGLE_ATTR + "] .se-curtain-toggle-label:empty{display:none}",
+  "@media (max-width:640px){" +
+    ".bt-head > [" + SE_CURTAIN_TOGGLE_ATTR + '][aria-pressed="true"]{width:28px;padding:0;gap:0}' +
+    ".bt-head > [" + SE_CURTAIN_TOGGLE_ATTR + "] .se-curtain-toggle-label{display:none}}"
 ].join("\n");
 
 /**

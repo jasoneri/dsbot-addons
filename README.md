@@ -47,6 +47,7 @@ Keep every collapsed session recognizable with live name pills, extend sections 
 | **Paired section move row** | Replaces the native stacked up/down items with one row of paired half-width buttons that reorder sections without closing the menu; rapid clicks stay ordered, boundary hits disable the used button, and the sidebar scrolls the moved group to the top. | Native move items are hidden by marking, never removed; the section counter only appears where the menu overlaps the list. |
 | **Smart ranking & layout** | Orders grouped and ungrouped queues independently by urgency and moves Ungrouped after named sections. | Toggleable in the Sidebar Enhance tab; falls back to native order when disabled. |
 | **Four scroll corners & Focus Float** | Adds top/bottom/prev-section/next-section jump triangles and extracts frequent groups into a body-level floating rail that survives sidebar collapse. | Extracted rows hide cleanly in place and return immediately when restored or disabled. |
+| **Signal-only collapse curtain** | Folds consecutive intermediate bot chatter and tool-progress events in group chats into a muted inline divider that expands/collapses in place, synced via Settings and a group-header toggle. | Always keeps user messages, media/files/receipts, `ask_user`/approval cards, turn-final bot replies, live streams, and unclassifiable items; restores DOM tracelessly when disabled. |
 
 </details>
 

@@ -44,4 +44,11 @@ module.exports = {
   seLensDelete,
   seLensNext,
   seLensApplyAtomic,
+  seCurtainPlan,
+  seCurtainReadEnabled,
+  seCurtainWriteEnabled,
+  SE_CURTAIN_ENABLED_KEY,
+  SE_CURTAIN_EVENT,
+  syncCollapseCurtain,
+  seCurtainDispose,
 };

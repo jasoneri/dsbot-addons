@@ -1760,3 +1760,784 @@ test('workspace-lens: settings CAS route persists presets and server adopt notif
   assert.equal(lensSynced, 1)
   assert.equal(lensNotified, 1)
 })
+
+async function curtainCoreApi() {
+  const source = await readFile(clientUrl, 'utf8')
+  const startMarker = '// >>> CURTAIN-CORE'
+  const endMarker = '// <<< CURTAIN-CORE'
+  const start = source.indexOf(startMarker)
+  const end = source.indexOf(endMarker)
+  assert.notEqual(start, -1, 'CURTAIN-CORE start marker must exist')
+  assert.notEqual(end, -1, 'CURTAIN-CORE end marker must exist')
+  assert.equal(source.indexOf(startMarker, start + 1), -1)
+  assert.equal(source.indexOf(endMarker, end + 1), -1)
+  assert.ok(end > start)
+  const core = source.slice(start, end)
+  return {
+    core,
+    ...new Function(`${core}
+      return {
+        seCurtainPlan,
+        seCurtainIsReceiptToken,
+        seCurtainDividerText,
+        seCurtainIsApprovalPauseText,
+      }
+    `)(),
+  }
+}
+
+async function loadCurtainDomHarness(options = {}) {
+  const source = await readFile(clientUrl, 'utf8')
+  const coreStart = source.indexOf('// >>> CURTAIN-CORE')
+  const coreEnd = source.indexOf('// <<< CURTAIN-CORE')
+  const domStart = source.indexOf('// >>> CURTAIN-DOM')
+  const domEnd = source.indexOf('// <<< CURTAIN-DOM')
+  assert.notEqual(coreStart, -1, 'CURTAIN-CORE start marker must exist')
+  assert.notEqual(coreEnd, -1, 'CURTAIN-CORE end marker must exist')
+  assert.notEqual(domStart, -1, 'CURTAIN-DOM start marker must exist')
+  assert.notEqual(domEnd, -1, 'CURTAIN-DOM end marker must exist')
+  const core = source.slice(coreStart, coreEnd)
+  const domCode = source.slice(domStart, domEnd)
+
+  class CurtainEl {
+    constructor(tagName, ownerDoc) {
+      this.tagName = String(tagName || 'div').toUpperCase()
+      this.nodeType = 1
+      this.ownerDocument = ownerDoc
+      this.attributes = new Map()
+      this.children = []
+      this.parentNode = null
+      this.listeners = new Map()
+      this._text = ''
+      this.type = ''
+      this.style = {}
+      this.classList = {
+        contains: name => String(this.getAttribute('class') || '').split(/\s+/).filter(Boolean).includes(name),
+        add: (...names) => {
+          const set = new Set(String(this.getAttribute('class') || '').split(/\s+/).filter(Boolean))
+          for (const n of names) if (n) set.add(n)
+          this.setAttribute('class', [...set].join(' '))
+        },
+        remove: (...names) => {
+          const set = new Set(String(this.getAttribute('class') || '').split(/\s+/).filter(Boolean))
+          for (const n of names) set.delete(n)
+          this.setAttribute('class', [...set].join(' '))
+        },
+      }
+    }
+    get parentElement() { return this.parentNode }
+    get textContent() {
+      if (this.children.length === 0) return this._text
+      return this._text + this.children.map(c => c.textContent).join('')
+    }
+    set textContent(v) {
+      this.children.forEach(c => { c.parentNode = null })
+      this.children = []
+      this._text = v == null ? '' : String(v)
+    }
+    get isConnected() {
+      let cur = this
+      while (cur) {
+        if (cur === this.ownerDocument.body) return true
+        cur = cur.parentNode
+      }
+      return false
+    }
+    get nextSibling() {
+      if (!this.parentNode) return null
+      const idx = this.parentNode.children.indexOf(this)
+      return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null
+    }
+    get nextElementSibling() { return this.nextSibling }
+    get previousElementSibling() {
+      if (!this.parentNode) return null
+      const idx = this.parentNode.children.indexOf(this)
+      return idx > 0 ? this.parentNode.children[idx - 1] : null
+    }
+    set className(v) { this.setAttribute('class', v) }
+    get className() { return this.getAttribute('class') || '' }
+    setAttribute(k, v) { this.attributes.set(String(k), String(v)) }
+    getAttribute(k) { return this.attributes.has(String(k)) ? this.attributes.get(String(k)) : null }
+    hasAttribute(k) { return this.attributes.has(String(k)) }
+    removeAttribute(k) { this.attributes.delete(String(k)) }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child)
+      child.parentNode = this
+      this.children.push(child)
+      return child
+    }
+    insertBefore(child, ref) {
+      if (!ref) return this.appendChild(child)
+      const idx = this.children.indexOf(ref)
+      if (idx === -1) return this.appendChild(child)
+      if (child.parentNode) child.parentNode.removeChild(child)
+      child.parentNode = this
+      this.children.splice(idx, 0, child)
+      return child
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child)
+      if (idx >= 0) {
+        this.children.splice(idx, 1)
+        child.parentNode = null
+      }
+      return child
+    }
+    remove() {
+      if (this.parentNode) this.parentNode.removeChild(this)
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || []
+      list.push(fn)
+      this.listeners.set(type, list)
+    }
+    click() {
+      const ev = {
+        type: 'click',
+        target: this,
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true },
+        stopPropagation() {},
+      }
+      for (const fn of this.listeners.get('click') || []) fn.call(this, ev)
+    }
+    _matchesSimple(part) {
+      let s = part.trim()
+      if (!s) return false
+      // Support :not(...) suffixes
+      const notMatches = []
+      s = s.replace(/:not\(([^)]+)\)/g, (_, inner) => {
+        notMatches.push(inner)
+        return ''
+      })
+      for (const neg of notMatches) {
+        if (this._matchesSimple(neg)) return false
+      }
+      const tagM = s.match(/^[a-zA-Z][a-zA-Z0-9-]*/)
+      if (tagM) {
+        if (this.tagName !== tagM[0].toUpperCase()) return false
+        s = s.slice(tagM[0].length)
+      }
+      const attrRe = /\[([^\]=]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/g
+      let m
+      while ((m = attrRe.exec(s)) !== null) {
+        const key = m[1].trim()
+        const expected = m[2] ?? m[3] ?? m[4]
+        if (expected === undefined) {
+          if (!this.hasAttribute(key)) return false
+        } else if (this.getAttribute(key) !== expected) {
+          return false
+        }
+      }
+      s = s.replace(attrRe, '')
+      const clsRe = /\.([A-Za-z0-9_-]+)/g
+      while ((m = clsRe.exec(s)) !== null) {
+        if (!this.classList.contains(m[1])) return false
+      }
+      return true
+    }
+    _matchesCompound(sel) {
+      const tokens = sel.trim().split(/\s+/)
+      if (!this._matchesSimple(tokens[tokens.length - 1])) return false
+      let cur = this.parentNode
+      for (let i = tokens.length - 2; i >= 0; i--) {
+        if (tokens[i] === '>') {
+          const parentTok = tokens[--i]
+          if (!cur || !cur._matchesSimple(parentTok)) return false
+          cur = cur.parentNode
+          continue
+        }
+        let found = false
+        while (cur) {
+          if (cur._matchesSimple(tokens[i])) { found = true; cur = cur.parentNode; break }
+          cur = cur.parentNode
+        }
+        if (!found) return false
+      }
+      return true
+    }
+    matches(selector) {
+      return String(selector).split(',').some(part => this._matchesCompound(part))
+    }
+    closest(selector) {
+      let cur = this
+      while (cur) {
+        if (cur.matches(selector)) return cur
+        cur = cur.parentNode
+      }
+      return null
+    }
+    querySelectorAll(selector) {
+      const out = []
+      const walk = node => {
+        for (const c of node.children) {
+          if (c.matches(selector)) out.push(c)
+          walk(c)
+        }
+      }
+      walk(this)
+      return out
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null
+    }
+  }
+
+  const doc = {
+    documentElement: { lang: options.lang ?? 'zh-CN' },
+    body: null,
+    createElement(tag) { return new CurtainEl(tag, doc) },
+    createElementNS(_ns, tag) { return new CurtainEl(tag, doc) },
+    querySelectorAll(sel) { return doc.body.querySelectorAll(sel) },
+    querySelector(sel) { return doc.body.querySelector(sel) },
+  }
+  doc.body = new CurtainEl('body', doc)
+  if (options.isGroupRoom !== false) doc.body.setAttribute('data-bt-room', '')
+
+  const storageMap = new Map(Object.entries(options.storage || {}))
+  const localStorageMock = {
+    getItem: k => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => { storageMap.set(k, String(v)) },
+  }
+  const pushed = []
+  const events = []
+  const winMock = {
+    localStorage: localStorageMock,
+    dispatchEvent(ev) { events.push(ev) },
+  }
+  let liveCount = 1
+  const fibre = {}
+
+  const apiObj = new Function(
+    'document',
+    'window',
+    'localStorage',
+    'CustomEvent',
+    'FIBRE',
+    'liveFibres',
+    'seSettingPush',
+    'seHostStatusSource',
+    'SE_CURTAIN_HIDDEN_ATTR',
+    'SE_CURTAIN_EMPTY_ATTR',
+    'SE_CURTAIN_UNCHAIN_ATTR',
+    'SE_CURTAIN_DIVIDER_ATTR',
+    'SE_CURTAIN_TOGGLE_ATTR',
+    `${core}\n${domCode}
+    return {
+      SE_CURTAIN_ENABLED_KEY,
+      SE_CURTAIN_EVENT,
+      seCurtainPlan,
+      seCurtainReadEnabled,
+      seCurtainWriteEnabled,
+      seCurtainInspectElement,
+      seCurtainCollectItems,
+      syncCollapseCurtain,
+      seCurtainDispose,
+    }`,
+  )(
+    doc,
+    winMock,
+    localStorageMock,
+    function CustomEvent(type, init) { this.type = type; this.detail = init?.detail },
+    fibre,
+    () => liveCount,
+    (k, v) => pushed.push([k, v]),
+    options.hostStatusSource || null,
+    'data-se-curtain-hidden',
+    'data-se-curtain-empty',
+    'data-se-curtain-unchain',
+    'data-se-curtain-divider',
+    'data-se-curtain-toggle',
+  )
+
+  return {
+    doc,
+    storageMap,
+    pushed,
+    events,
+    api: apiObj,
+    setLiveFibres(n) { liveCount = n },
+  }
+}
+
+test('collapse-curtain: CURTAIN-CORE enforces turn boundaries and keeps every turn final bot reply', async () => {
+  const c = await curtainCoreApi()
+  const items = [
+    { id: 'u1', role: 'user' },
+    { id: 'b1', role: 'bot' },
+    { id: 'e1', role: 'event', isIntermediateEvent: true },
+    { id: 'b2', role: 'bot' },
+    { id: 'b3', role: 'bot' }, // Turn 1 final bot reply
+    { id: 'u2', role: 'user' },
+    { id: 'b4', role: 'bot' },
+    { id: 'b5', role: 'bot' }, // Turn 2 final bot reply
+    { id: 'u3', role: 'user' },
+    { id: 'b6', role: 'bot' }, // Turn 3 single bot reply (nothing to fold)
+  ]
+  const plan = c.seCurtainPlan(items, { enabled: true, isGroupRoom: true })
+  assert.equal(plan.spans.length, 2)
+  assert.deepEqual(plan.spans[0].itemIds, ['b1', 'e1', 'b2'])
+  assert.equal(plan.spans[0].messageCount, 3)
+  assert.deepEqual(plan.spans[1].itemIds, ['b4'])
+  assert.equal(plan.spans[1].messageCount, 1)
+  const hiddenIds = plan.decisions.filter(d => d.hidden).map(d => d.id)
+  assert.deepEqual(hiddenIds, ['b1', 'e1', 'b2', 'b4'])
+  for (const keptId of ['u1', 'b3', 'u2', 'b5', 'u3', 'b6']) {
+    const dec = plan.decisions.find(d => d.id === keptId)
+    assert.equal(dec.hidden, false, `${keptId} must stay visible`)
+  }
+  assert.equal(plan.decisions.find(d => d.id === 'b3').reason, 'turn-final-bot')
+  assert.equal(plan.decisions.find(d => d.id === 'b5').reason, 'turn-final-bot')
+
+  // Disabled or non-group room folds nothing
+  assert.equal(c.seCurtainPlan(items, { enabled: false, isGroupRoom: true }).spans.length, 0)
+  assert.equal(c.seCurtainPlan(items, { enabled: true, isGroupRoom: false }).spans.length, 0)
+})
+
+test('collapse-curtain: hard-keep anchors (user, media, file/receipt, ask/approval, error) are never folded', async () => {
+  const c = await curtainCoreApi()
+  const items = [
+    { id: 'u1', role: 'user' },
+    { id: 'b1', role: 'bot' },
+    { id: 'b-img', role: 'bot', hasMedia: true },
+    { id: 'b2', role: 'bot' },
+    { id: 'b-file', role: 'bot', hasFileOrReceipt: true },
+    { id: 'e1', role: 'event', isIntermediateEvent: true },
+    { id: 'b-ask', role: 'bot', hasAskOrApproval: true },
+    { id: 'b3', role: 'bot' },
+    { id: 'e-err', role: 'event', isError: true },
+    { id: 'b4', role: 'bot' },
+    { id: 'b-final', role: 'bot' },
+  ]
+  const plan = c.seCurtainPlan(items, { enabled: true, isGroupRoom: true })
+  const hiddenIds = plan.decisions.filter(d => d.hidden).map(d => d.id)
+  assert.deepEqual(hiddenIds, ['b1', 'b2', 'e1', 'b3', 'b4'])
+  for (const anchor of ['u1', 'b-img', 'b-file', 'b-ask', 'e-err', 'b-final']) {
+    const dec = plan.decisions.find(d => d.id === anchor)
+    assert.equal(dec.hidden, false, `anchor ${anchor} must never be folded`)
+  }
+  assert.equal(plan.spans.length, 5)
+
+  // Receipt token check is deterministic (structured artifact filename, never casual prose)
+  assert.equal(c.seCurtainIsReceiptToken('RECEIPT.md'), true)
+  assert.equal(c.seCurtainIsReceiptToken('deliverables/task/MAC-CANARY-RECEIPT.md'), true)
+  assert.equal(c.seCurtainIsReceiptToken('I will write a receipt soon'), false)
+  assert.equal(c.seCurtainIsReceiptToken('receipt'), false)
+})
+
+test('collapse-curtain: streaming or running turn never folds while earlier finished turns still collapse', async () => {
+  const c = await curtainCoreApi()
+  const items = [
+    { id: 'u1', role: 'user' },
+    { id: 'b1', role: 'bot' },
+    { id: 'b2', role: 'bot' }, // Turn 1 finished
+    { id: 'u2', role: 'user' },
+    { id: 'b3', role: 'bot' },
+    { id: 'e2', role: 'event', isIntermediateEvent: true },
+    { id: 'act', role: 'activity', isStreaming: true }, // Turn 2 live streaming!
+  ]
+  const livePlan = c.seCurtainPlan(items, { enabled: true, isGroupRoom: true })
+  assert.deepEqual(livePlan.decisions.filter(d => d.hidden).map(d => d.id), ['b1'])
+  for (const liveId of ['u2', 'b3', 'e2', 'act']) {
+    const dec = livePlan.decisions.find(d => d.id === liveId)
+    assert.equal(dec.hidden, false, `${liveId} in streaming turn must stay visible`)
+  }
+
+  // roomRunning=true also shields trailing turn even without an activity DOM node
+  const runningItems = [
+    { id: 'u1', role: 'user' },
+    { id: 'b1', role: 'bot' },
+    { id: 'b2', role: 'bot' },
+    { id: 'u2', role: 'user' },
+    { id: 'b3', role: 'bot' },
+    { id: 'b4', role: 'bot' },
+  ]
+  const runPlan = c.seCurtainPlan(runningItems, { enabled: true, isGroupRoom: true, roomRunning: true })
+  assert.deepEqual(runPlan.decisions.filter(d => d.hidden).map(d => d.id), ['b1'])
+  assert.equal(runPlan.decisions.find(d => d.id === 'b3').hidden, false)
+  assert.equal(runPlan.decisions.find(d => d.id === 'b4').hidden, false)
+})
+
+test('collapse-curtain: fail-safe preserves unknown/ambiguous roles and non-intermediate events', async () => {
+  const c = await curtainCoreApi()
+  const items = [
+    { id: 'u1', role: 'user' },
+    { id: 'b1', role: 'bot' },
+    { id: 'mystery', role: 'unknown' },
+    { id: 'e-ambig', role: 'event', isIntermediateEvent: false },
+    { id: 'b2', role: 'bot' },
+    { id: 'b-final', role: 'bot' },
+  ]
+  const plan = c.seCurtainPlan(items, { enabled: true, isGroupRoom: true })
+  assert.equal(plan.decisions.find(d => d.id === 'mystery').hidden, false)
+  assert.equal(plan.decisions.find(d => d.id === 'mystery').reason, 'failsafe-unknown')
+  assert.equal(plan.decisions.find(d => d.id === 'e-ambig').hidden, false)
+  assert.equal(plan.decisions.find(d => d.id === 'e-ambig').reason, 'failsafe-unknown')
+  assert.deepEqual(plan.decisions.filter(d => d.hidden).map(d => d.id), ['b1', 'b2'])
+})
+
+test('collapse-curtain: bridged time separators fold silently inside spans without inflating count', async () => {
+  const c = await curtainCoreApi()
+  const items = [
+    { id: 'b1', role: 'bot' },
+    { id: 'sep1', role: 'separator', isTimeSep: true },
+    { id: 'b2', role: 'bot' },
+    { id: 'sep2', role: 'separator', isTimeSep: true },
+    { id: 'b3', role: 'bot' }, // final bot reply
+  ]
+  const plan = c.seCurtainPlan(items, { enabled: true, isGroupRoom: true })
+  assert.equal(plan.spans.length, 1)
+  assert.equal(plan.spans[0].messageCount, 2, 'time separator must not inflate folded message count')
+  assert.deepEqual(plan.spans[0].itemIds, ['b1', 'sep1', 'b2'])
+  assert.equal(plan.decisions.find(d => d.id === 'sep2').hidden, false, 'separator adjacent to kept final reply stays visible')
+})
+
+test('collapse-curtain: DOM integration folds/expands in place, unchains kept replies, syncs header toggle, and disposes tracelessly', async () => {
+  const h = await loadCurtainDomHarness({
+    lang: 'zh-CN',
+    isGroupRoom: true,
+    storage: { 'dsh-sidebar-enhance:collapse-curtain-enabled': '1' },
+  })
+  const { doc, api } = h
+
+  // Header
+  const head = doc.createElement('div')
+  head.className = 'bt-head'
+  const pill = doc.createElement('button')
+  pill.className = 'bt-pill'
+  const search = doc.createElement('button')
+  search.className = 'bt-icon-btn bt-head-search'
+  head.appendChild(pill)
+  head.appendChild(search)
+  doc.body.appendChild(head)
+
+  // Chat flow matching real DS-Bot DOM
+  const flow = doc.createElement('div')
+  flow.setAttribute('data-slot', 'conversation.chat.flow')
+  doc.body.appendChild(flow)
+
+  const makeFlowBot = (key, botId, text, { chained = false, withAvatar = true, withImg = false, withFile = false, withReceiptCode = false, withApproval = false } = {}) => {
+    const wrap = doc.createElement('div')
+    wrap.className = 'EvIC1a_flowItem'
+    wrap.setAttribute('data-chat-flow-kind', 'turn-trigger')
+    wrap.setAttribute('data-chat-flow-key', key)
+    const slot = doc.createElement('div')
+    slot.setAttribute('data-slot', 'conversation.chat.node')
+    const msg = doc.createElement('div')
+    msg.className = 'bt-group-msg'
+    msg.setAttribute('data-bot-id', botId)
+    msg.setAttribute('data-bt-message-role', 'response')
+    msg.setAttribute('data-bt-message-id', key)
+    if (chained) msg.setAttribute('data-chain-prev', '')
+    const name = doc.createElement('span')
+    name.className = 'bt-group-name'
+    name.textContent = botId
+    msg.appendChild(name)
+    if (withAvatar) {
+      const lead = doc.createElement('button')
+      lead.className = 'bt-lead'
+      const img = doc.createElement('img')
+      img.className = 'bt-mark-img'
+      lead.appendChild(img)
+      msg.appendChild(lead)
+    }
+    const bubble = doc.createElement('div')
+    bubble.className = 'bt-bubble'
+    bubble.textContent = text
+    if (withImg) {
+      const shot = doc.createElement('img')
+      shot.setAttribute('src', '/shot.png')
+      bubble.appendChild(shot)
+    }
+    if (withReceiptCode) {
+      const code = doc.createElement('code')
+      code.textContent = 'RECEIPT.md'
+      bubble.appendChild(code)
+    }
+    msg.appendChild(bubble)
+    if (withFile) {
+      const pfile = doc.createElement('button')
+      pfile.className = 'bt-ufile bt-pfile'
+      msg.appendChild(pfile)
+    }
+    if (withApproval) {
+      const card = doc.createElement('div')
+      card.className = 'bt-approval'
+      card.setAttribute('data-approval-card', '')
+      msg.appendChild(card)
+    }
+    slot.appendChild(msg)
+    wrap.appendChild(slot)
+    return { wrap, msg }
+  }
+
+  const makeStepProcessEvent = (key, text) => {
+    const sp = doc.createElement('div')
+    sp.setAttribute('data-step-process', 'true')
+    sp.setAttribute('data-chat-flow-key', key)
+    const body = doc.createElement('div')
+    body.setAttribute('data-step-process-body', 'true')
+    const node = doc.createElement('div')
+    node.setAttribute('data-slot', 'conversation.chat.node')
+    const replies = doc.createElement('div')
+    replies.className = 'bt-group-replies'
+    const ev = doc.createElement('div')
+    ev.className = 'bt-event'
+    ev.textContent = text
+    replies.appendChild(ev)
+    node.appendChild(replies)
+    body.appendChild(node)
+    sp.appendChild(body)
+    return { sp, ev }
+  }
+
+  // User prompt
+  const u1 = doc.createElement('div')
+  u1.className = 'EvIC1a_flowItem'
+  u1.setAttribute('data-chat-flow-kind', 'user')
+  u1.setAttribute('data-chat-flow-key', 'u1')
+  const uSlot = doc.createElement('div')
+  uSlot.setAttribute('data-slot', 'conversation.chat.node')
+  const uMsg = doc.createElement('div')
+  uMsg.className = 'bt-umsg'
+  uMsg.textContent = 'Check build'
+  uSlot.appendChild(uMsg)
+  u1.appendChild(uSlot)
+
+  // Intermediate bot chatter (mentions "receipt" in prose -> must STILL fold because not a deliverable!)
+  const b1 = makeFlowBot('b1', 'lead-dev', 'Checking now, will produce a receipt later')
+  const ev1 = makeStepProcessEvent('ev1', 'qa-gate 开始做了')
+  // Deliverable anchor with RECEIPT.md code token
+  const bReceipt = makeFlowBot('b2', 'qa-gate', 'Done: ', { withReceiptCode: true })
+  // Intermediate bot after receipt
+  const b3 = makeFlowBot('b3', 'Chief', 'Reviewing...')
+  // Final bot reply (chained from Chief -> must unchain so speaker header stays visible!)
+  const bFinal = makeFlowBot('b4', 'Chief', 'All green and shipped.', { chained: true })
+
+  flow.appendChild(u1)
+  flow.appendChild(b1.wrap)
+  flow.appendChild(ev1.sp)
+  flow.appendChild(bReceipt.wrap)
+  flow.appendChild(b3.wrap)
+  flow.appendChild(bFinal.wrap)
+
+  api.syncCollapseCurtain()
+
+  // Header toggle exists in .bt-head and reflects enabled=true
+  const toggleBtn = head.querySelector('[data-se-curtain-toggle]')
+  assert.ok(toggleBtn, 'header toggle must mount in .bt-head')
+  assert.equal(toggleBtn.getAttribute('aria-pressed'), 'true')
+
+  // Verify hidden/kept states
+  assert.equal(u1.hasAttribute('data-se-curtain-hidden'), false)
+  assert.equal(b1.wrap.getAttribute('data-se-curtain-hidden'), 'true')
+  assert.equal(ev1.ev.getAttribute('data-se-curtain-hidden'), 'true')
+  assert.equal(ev1.sp.getAttribute('data-se-curtain-empty'), 'true', 'fully hidden step-process wrapper must collapse')
+  assert.equal(bReceipt.wrap.hasAttribute('data-se-curtain-hidden'), false, 'RECEIPT.md deliverable must stay visible')
+  assert.equal(b3.wrap.getAttribute('data-se-curtain-hidden'), 'true')
+  assert.equal(bFinal.wrap.hasAttribute('data-se-curtain-hidden'), false, 'final bot reply must stay visible')
+  assert.equal(bFinal.msg.getAttribute('data-se-curtain-unchain'), 'true', 'chained final reply after curtain must unchain speaker header')
+
+  // Two inline dividers with accurate counts
+  const dividers = flow.querySelectorAll('[data-se-curtain-divider]')
+  assert.equal(dividers.length, 2)
+  assert.match(dividers[0].textContent, /已折叠 2 条中间协作/)
+  assert.match(dividers[1].textContent, /已折叠 1 条中间协作/)
+
+  // Click first divider -> expands in place; click again -> collapses back
+  dividers[0].click()
+  assert.equal(b1.wrap.hasAttribute('data-se-curtain-hidden'), false)
+  assert.equal(ev1.ev.hasAttribute('data-se-curtain-hidden'), false)
+  assert.equal(ev1.sp.hasAttribute('data-se-curtain-empty'), false)
+  assert.equal(dividers[0].getAttribute('aria-expanded'), 'true')
+  assert.match(dividers[0].textContent, /已展开 2 条中间协作/)
+
+  dividers[0].click()
+  assert.equal(b1.wrap.getAttribute('data-se-curtain-hidden'), 'true')
+  assert.equal(dividers[0].getAttribute('aria-expanded'), 'false')
+
+  // Click header toggle -> turns off curtain live, restores all messages while keeping toggle OFF
+  toggleBtn.click()
+  assert.equal(api.seCurtainReadEnabled(), false)
+  assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false')
+  assert.equal(doc.querySelectorAll('[data-se-curtain-divider]').length, 0)
+  assert.equal(doc.querySelectorAll('[data-se-curtain-hidden]').length, 0)
+  assert.equal(doc.querySelectorAll('[data-se-curtain-empty]').length, 0)
+  assert.equal(doc.querySelectorAll('[data-se-curtain-unchain]').length, 0)
+
+  // Turn back on, then dispose -> ZERO DOM trace remains (including header toggle)
+  toggleBtn.click()
+  assert.equal(doc.querySelectorAll('[data-se-curtain-divider]').length, 2)
+  h.setLiveFibres(0)
+  api.seCurtainDispose()
+  assert.equal(doc.querySelectorAll('[data-se-curtain-toggle]').length, 0)
+  assert.equal(doc.querySelectorAll('[data-se-curtain-divider]').length, 0)
+  assert.equal(doc.querySelectorAll('[data-se-curtain-hidden]').length, 0)
+  assert.equal(doc.querySelectorAll('[data-se-curtain-empty]').length, 0)
+  assert.equal(doc.querySelectorAll('[data-se-curtain-unchain]').length, 0)
+})
+
+test('collapse-curtain: backend normalizeSettings & settings-sync persist collapse-curtain-enabled', async t => {
+  const { normalizeSettings, SETTING_KEYS } = await import('../lib/components/sidebar-enhance/index.js')
+  assert.ok(SETTING_KEYS.includes('collapse-curtain-enabled'), 'SETTING_KEYS must include collapse-curtain-enabled')
+  assert.deepEqual(normalizeSettings({ 'collapse-curtain-enabled': true }), { 'collapse-curtain-enabled': true })
+  assert.deepEqual(normalizeSettings({ 'collapse-curtain-enabled': false }), { 'collapse-curtain-enabled': false })
+  assert.equal(normalizeSettings({ 'collapse-curtain-enabled': 'yes' }), null)
+
+  const directory = await mkdtemp(join(tmpdir(), 'dsbot-curtain-sync-test-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const registrations = []
+  const ctx = {
+    effect(effect) { return effect() },
+    connection: { fetch: { register(route) { registrations.push(route); return () => {} } } },
+  }
+  apply(ctx, { dataPath: join(directory, 'colors.json'), settingsPath: join(directory, 'settings.json') })
+  const handler = registrations[1].fetch
+  const url = 'http://dsbot.test/api/dsbot-sidebar-enhance/settings'
+  const res = await handler(new Request(url, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', [ACTOR_HEADER]: 'user' },
+    body: JSON.stringify({ rev: 0, settings: { 'collapse-curtain-enabled': true } }),
+  }))
+  assert.equal(res.status, 200)
+  const fetched = await (await handler(new Request(url))).json()
+  assert.equal(fetched.settings['collapse-curtain-enabled'], true)
+
+  const syncSrc = await readFile(new URL('../src/client/sidebar-enhance/71-settings-sync.js', import.meta.url), 'utf8')
+  const store = new Map()
+  let curtainSynced = 0
+  let curtainNotified = 0
+  const env = new Function('window', 'setTimeout', 'syncCollapseCurtain', 'seCurtainNotifyChange', `${syncSrc}
+    return { seSettingParseLocal, seSettingServerAdopt, seSettingReReadAll }
+  `)(
+    {
+      localStorage: {
+        getItem: k => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(k, String(v)) },
+      },
+      dispatchEvent: () => {},
+    },
+    () => {},
+    () => { curtainSynced++ },
+    () => { curtainNotified++ },
+  )
+  assert.equal(env.seSettingServerAdopt({ 'collapse-curtain-enabled': true }), true)
+  assert.equal(store.get('dsh-sidebar-enhance:collapse-curtain-enabled'), '1')
+  assert.equal(env.seSettingParseLocal('dsh-sidebar-enhance:collapse-curtain-enabled'), true)
+  env.seSettingReReadAll()
+  assert.equal(curtainSynced, 1)
+  assert.equal(curtainNotified, 1)
+})
+
+test('collapse-curtain: non-group chat and .bt-dialog header are untouched; live streaming DOM shields active turn', async () => {
+  // 1) Non-group 1-on-1 chat + .bt-dialog .bt-head must get zero toggles and zero folds
+  const h1 = await loadCurtainDomHarness({
+    lang: 'en-US',
+    isGroupRoom: false,
+    storage: { 'dsh-sidebar-enhance:collapse-curtain-enabled': '1' },
+  })
+  const dialog = h1.doc.createElement('div')
+  dialog.className = 'bt-dialog'
+  const dialogHead = h1.doc.createElement('div')
+  dialogHead.className = 'bt-head'
+  dialog.appendChild(dialogHead)
+  h1.doc.body.appendChild(dialog)
+  const soloHead = h1.doc.createElement('div')
+  soloHead.className = 'bt-head'
+  h1.doc.body.appendChild(soloHead)
+  const soloFlow = h1.doc.createElement('div')
+  soloFlow.setAttribute('data-slot', 'conversation.chat.flow')
+  const msgA = h1.doc.createElement('div')
+  msgA.className = 'bt-group-msg'
+  const msgB = h1.doc.createElement('div')
+  msgB.className = 'bt-group-msg'
+  soloFlow.appendChild(msgA)
+  soloFlow.appendChild(msgB)
+  h1.doc.body.appendChild(soloFlow)
+
+  h1.api.syncCollapseCurtain()
+  assert.equal(h1.doc.querySelectorAll('[data-se-curtain-toggle]').length, 0)
+  assert.equal(h1.doc.querySelectorAll('[data-se-curtain-divider]').length, 0)
+  assert.equal(h1.doc.querySelectorAll('[data-se-curtain-hidden]').length, 0)
+
+  // 2) Live group chat with running hostStatusSource + real image/file/approval/error DOM anchors
+  const statusMap = new Map([['room-live', { running: true }]])
+  const h2 = await loadCurtainDomHarness({
+    lang: 'en-US',
+    isGroupRoom: true,
+    storage: { 'dsh-sidebar-enhance:collapse-curtain-enabled': '1' },
+    hostStatusSource: { getSnapshot: () => statusMap },
+  })
+  const conv = h2.doc.createElement('div')
+  conv.setAttribute('data-conversation-session', 'room-live')
+  const flow2 = h2.doc.createElement('div')
+  flow2.setAttribute('data-slot', 'conversation.chat.flow')
+  conv.appendChild(flow2)
+  h2.doc.body.appendChild(conv)
+
+  const addBot = (key, opts = {}) => {
+    const item = h2.doc.createElement('div')
+    item.setAttribute('data-chat-flow-kind', 'turn-trigger')
+    item.setAttribute('data-chat-flow-key', key)
+    const msg = h2.doc.createElement('div')
+    msg.className = 'bt-group-msg'
+    msg.setAttribute('data-bt-message-id', key)
+    if (opts.img) {
+      const im = h2.doc.createElement('img')
+      im.setAttribute('src', '/preview.png')
+      msg.appendChild(im)
+    }
+    if (opts.file) {
+      const f = h2.doc.createElement('button')
+      f.className = 'bt-pfile'
+      msg.appendChild(f)
+    }
+    if (opts.ask) {
+      const q = h2.doc.createElement('div')
+      q.className = 'bt-q-inline'
+      msg.appendChild(q)
+    }
+    item.appendChild(msg)
+    flow2.appendChild(item)
+    return item
+  }
+  const addUser = (key) => {
+    const item = h2.doc.createElement('div')
+    item.setAttribute('data-chat-flow-kind', 'user')
+    item.setAttribute('data-chat-flow-key', key)
+    const u = h2.doc.createElement('div')
+    u.className = 'bt-umsg'
+    item.appendChild(u)
+    flow2.appendChild(item)
+    return item
+  }
+
+  // Turn 1 (settled): u1 -> b1 (fold) -> bImg (keep) -> bAsk (keep) -> bFile (keep) -> b2 (fold) -> bEnd (keep)
+  addUser('u1')
+  const t1Fold1 = addBot('t1-b1')
+  const t1Img = addBot('t1-img', { img: true })
+  const t1Ask = addBot('t1-ask', { ask: true })
+  const t1File = addBot('t1-file', { file: true })
+  const t1Fold2 = addBot('t1-b2')
+  const t1Final = addBot('t1-final')
+  // Turn 2 (actively running via hostStatusSource): u2 -> bLive1 -> bLive2 -> MUST NOT FOLD!
+  addUser('u2')
+  const t2Live1 = addBot('t2-b1')
+  const t2Live2 = addBot('t2-b2')
+
+  h2.api.syncCollapseCurtain()
+  assert.equal(t1Fold1.getAttribute('data-se-curtain-hidden'), 'true')
+  assert.equal(t1Img.hasAttribute('data-se-curtain-hidden'), false)
+  assert.equal(t1Ask.hasAttribute('data-se-curtain-hidden'), false)
+  assert.equal(t1File.hasAttribute('data-se-curtain-hidden'), false)
+  assert.equal(t1Fold2.getAttribute('data-se-curtain-hidden'), 'true')
+  assert.equal(t1Final.hasAttribute('data-se-curtain-hidden'), false)
+  assert.equal(t2Live1.hasAttribute('data-se-curtain-hidden'), false, 'running turn must not fold')
+  assert.equal(t2Live2.hasAttribute('data-se-curtain-hidden'), false, 'running turn must not fold')
+
+  // Once room finishes running, Turn 2 intermediate message folds cleanly while Turn 2 final stays visible
+  statusMap.set('room-live', { running: false })
+  h2.api.syncCollapseCurtain()
+  assert.equal(t2Live1.getAttribute('data-se-curtain-hidden'), 'true')
+  assert.equal(t2Live2.hasAttribute('data-se-curtain-hidden'), false)
+})
