@@ -95,6 +95,7 @@ function seMenuOpen(pill, x, y, secId) {
         if (!m) return false;
         var r = seMenuAppendSecItems(m, id);
         if (r === 1) seMenuReclamp(m);
+        if (r !== 0 && typeof seMenuFlyoutSync === "function") seMenuFlyoutSync(m);
         return r !== 0;  // False means roster/actions are not ready yet.
       };
     }

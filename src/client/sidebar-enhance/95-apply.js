@@ -647,6 +647,8 @@ function seTeardownDom(core) {
   try { seLensDispose(); } catch (eLn) {}
   /* Signal-only collapse curtain cleanup. */
   try { seCurtainDispose(); } catch (eCu) {}
+  /* Menu top-right icon flyout & Room Peek cleanup. */
+  try { seMenuFlyoutDispose(); } catch (eMf) {}
   if (window.__SE_SPRING_ACTIVE__) delete window.__SE_SPRING_ACTIVE__;
   if (window.__SE_SPRING_PENDING__) delete window.__SE_SPRING_PENDING__;
   /* Cancel optimistic animations; their map entries do not cross generations. */

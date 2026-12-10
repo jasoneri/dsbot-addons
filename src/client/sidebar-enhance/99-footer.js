@@ -51,4 +51,10 @@ module.exports = {
   SE_CURTAIN_EVENT,
   syncCollapseCurtain,
   seCurtainDispose,
+  seMenuFlyoutComputeRect,
+  sePeekComputeRect,
+  sePeekExtractMessages,
+  seMenuFlyoutSync,
+  seMenuFlyoutHide,
+  seMenuFlyoutDispose,
 };

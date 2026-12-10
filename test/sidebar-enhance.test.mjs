@@ -2541,3 +2541,593 @@ test('collapse-curtain: non-group chat and .bt-dialog header are untouched; live
   assert.equal(t2Live1.getAttribute('data-se-curtain-hidden'), 'true')
   assert.equal(t2Live2.hasAttribute('data-se-curtain-hidden'), false)
 })
+
+/* ---- Menu Top-Right Icon Flyout + Room Peek (UX-3) ------------------------ */
+async function menuFlyoutCoreApi() {
+  const source = await readFile(clientUrl, 'utf8')
+  const startMarker = '// >>> MENU-FLYOUT-CORE'
+  const endMarker = '// <<< MENU-FLYOUT-CORE'
+  const start = source.indexOf(startMarker)
+  const end = source.indexOf(endMarker)
+  assert.notEqual(start, -1, 'MENU-FLYOUT-CORE start marker must exist in lib/client.js')
+  assert.notEqual(end, -1, 'MENU-FLYOUT-CORE end marker must exist in lib/client.js')
+  assert.equal(source.indexOf(startMarker, start + 1), -1)
+  assert.equal(source.indexOf(endMarker, end + 1), -1)
+  assert.ok(end > start)
+  const core = source.slice(start, end)
+  return {
+    source,
+    ...new Function(`${core}
+      return {
+        seMenuFlyoutComputeRect,
+        sePeekComputeRect,
+        sePeekExtractMessages,
+        sePeekExtractMarkdownImages,
+      }`)(),
+  }
+}
+
+async function loadMenuFlyoutDomHarness(opts = {}) {
+  const src = await readFile(new URL('../src/client/sidebar-enhance/82-menu-flyout-peek.js', import.meta.url), 'utf8')
+  const headerSrc = await readFile(new URL('../src/client/sidebar-enhance/00-header.js', import.meta.url), 'utf8')
+
+  const storageMap = new Map(Object.entries(opts.storage || {}))
+  const listeners = new Map()
+  const winListeners = new Map()
+  const addTo = (map, type, fn) => {
+    if (!map.has(type)) map.set(type, new Set())
+    map.get(type).add(fn)
+  }
+  const removeFrom = (map, type, fn) => {
+    const s = map.get(type)
+    if (s) s.delete(fn)
+  }
+
+  class MiniEl {
+    constructor(tag) {
+      this.tagName = String(tag || 'DIV').toUpperCase()
+      this.nodeType = 1
+      this.attrs = new Map()
+      this.children = []
+      this.parentNode = null
+      this.className = ''
+      this.style = {}
+      this.disabled = false
+      this.hidden = false
+      this._text = ''
+      this._rect = { left: 60, top: 100, right: 266, bottom: 340, width: 206, height: 240 }
+      this.listeners = new Map()
+      this.classList = {
+        add: (...names) => {
+          const cur = new Set(String(this.className || '').split(/\s+/).filter(Boolean))
+          names.forEach(n => cur.add(n))
+          this.className = [...cur].join(' ')
+        },
+        remove: (...names) => {
+          const cur = new Set(String(this.className || '').split(/\s+/).filter(Boolean))
+          names.forEach(n => cur.delete(n))
+          this.className = [...cur].join(' ')
+        },
+        contains: n => String(this.className || '').split(/\s+/).includes(n),
+      }
+    }
+    get isConnected() {
+      let cur = this
+      while (cur) {
+        if (cur === doc.body || cur === doc.documentElement) return true
+        cur = cur.parentNode
+      }
+      return false
+    }
+    get textContent() {
+      if (this.children.length === 0) return this._text
+      return this.children.map(c => c.textContent).join('')
+    }
+    set textContent(v) {
+      this.children = []
+      this._text = String(v == null ? '' : v)
+    }
+    get firstChild() { return this.children[0] || null }
+    setAttribute(k, v) { this.attrs.set(k, String(v)) }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null }
+    hasAttribute(k) { return this.attrs.has(k) }
+    removeAttribute(k) { this.attrs.delete(k) }
+    getBoundingClientRect() {
+      const left = Number.isFinite(parseFloat(this.style.left)) ? parseFloat(this.style.left) : this._rect.left
+      const top = Number.isFinite(parseFloat(this.style.top)) ? parseFloat(this.style.top) : this._rect.top
+      const width = Number.isFinite(parseFloat(this.style.width)) ? parseFloat(this.style.width) : this._rect.width
+      const height = Number.isFinite(parseFloat(this.style.height)) ? parseFloat(this.style.height) : this._rect.height
+      return { left, top, width, height, right: left + width, bottom: top + height }
+    }
+    appendChild(child) {
+      if (child.parentNode) child.remove()
+      child.parentNode = this
+      this.children.push(child)
+      return child
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child)
+      if (idx >= 0) {
+        this.children.splice(idx, 1)
+        child.parentNode = null
+      }
+      return child
+    }
+    remove() {
+      if (this.parentNode) this.parentNode.removeChild(this)
+    }
+    addEventListener(type, fn) { addTo(this.listeners, type, fn) }
+    removeEventListener(type, fn) { removeFrom(this.listeners, type, fn) }
+    dispatchEvent(ev) {
+      const e = ev || {}
+      e.target = e.target || this
+      e.preventDefault = e.preventDefault || (() => {})
+      e.stopPropagation = e.stopPropagation || (() => { e._stopped = true })
+      const set = this.listeners.get(e.type)
+      if (set) for (const fn of [...set]) fn.call(this, e)
+      if (!e._stopped && this.parentNode && e.bubbles !== false) this.parentNode.dispatchEvent(e)
+      return true
+    }
+    matches(sel) {
+      return sel.split(',').some(raw => {
+        const s = raw.trim()
+        if (!s) return false
+        const attrRe = /^\[([^=\]]+)(?:=["']?([^"'\]]*)["']?)?\]$/
+        const am = attrRe.exec(s)
+        if (am) {
+          if (!this.hasAttribute(am[1])) return false
+          return am[2] === undefined ? true : this.getAttribute(am[1]) === am[2]
+        }
+        if (s.startsWith('.')) return this.classList.contains(s.slice(1))
+        return this.tagName.toLowerCase() === s.toLowerCase()
+      })
+    }
+    closest(sel) {
+      let cur = this
+      while (cur) {
+        if (typeof cur.matches === 'function' && cur.matches(sel)) return cur
+        cur = cur.parentNode
+      }
+      return null
+    }
+    querySelectorAll(sel) {
+      const out = []
+      const walk = node => {
+        for (const c of node.children) {
+          if (c.matches(sel)) out.push(c)
+          walk(c)
+        }
+      }
+      walk(this)
+      return out
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null }
+  }
+
+  const doc = {
+    documentElement: new MiniEl('html'),
+    body: new MiniEl('body'),
+    createElement: tag => {
+      const el = new MiniEl(tag)
+      if (tag === 'div') el._rect = { left: 0, top: 0, right: 38, bottom: 100, width: 38, height: 100 }
+      return el
+    },
+    createElementNS: (_ns, tag) => new MiniEl(tag),
+    querySelector: sel => doc.body.querySelector(sel),
+    querySelectorAll: sel => doc.body.querySelectorAll(sel),
+    addEventListener: (type, fn) => addTo(listeners, type, fn),
+    removeEventListener: (type, fn) => removeFrom(listeners, type, fn),
+    dispatchEvent: ev => {
+      const set = listeners.get(ev.type)
+      if (set) for (const fn of [...set]) fn(ev)
+      return true
+    },
+  }
+  doc.documentElement.lang = opts.lang || 'zh-CN'
+  doc.documentElement.appendChild(doc.body)
+
+  const win = {
+    innerWidth: opts.vw || 1280,
+    innerHeight: opts.vh || 900,
+    localStorage: {
+      getItem: k => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => { storageMap.set(k, String(v)) },
+      removeItem: k => { storageMap.delete(k) },
+    },
+    addEventListener: (type, fn) => addTo(winListeners, type, fn),
+    removeEventListener: (type, fn) => removeFrom(winListeners, type, fn),
+    dispatchEvent: ev => {
+      const set = winListeners.get(ev.type)
+      if (set) for (const fn of [...set]) fn(ev)
+      return true
+    },
+  }
+
+  const state = {
+    focusRooms: new Set(opts.focusRooms || []),
+    focusEnabled: opts.focusEnabled !== false,
+    unreadIds: new Set(opts.unreadIds || []),
+    dismissCalls: 0,
+    kickCalls: 0,
+    syncFfCalls: 0,
+    syncPillsCalls: 0,
+    fetchCalls: [],
+    abortedSignals: 0,
+  }
+
+  const fetchMock = async (url, init) => {
+    const body = init && init.body ? JSON.parse(init.body) : {}
+    state.fetchCalls.push({ url, body })
+    if (init && init.signal) {
+      init.signal.addEventListener('abort', () => { state.abortedSignals++ })
+    }
+    if (typeof opts.fetchHandler === 'function') {
+      return opts.fetchHandler(url, body, init)
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: true, value: { items: [] } }),
+      json: async () => ({ ok: true, value: { items: [] } }),
+    }
+  }
+
+  const observers = []
+  class FakeMutationObserver {
+    constructor(cb) { this.cb = cb; this.disconnected = false; observers.push(this) }
+    observe(target, cfg) { this.target = target; this.cfg = cfg }
+    disconnect() { this.disconnected = true }
+    trigger(recs = []) { if (!this.disconnected) this.cb(recs) }
+  }
+
+  const env = new Function(
+    'document', 'window', 'localStorage', 'fetch', 'AbortController', 'MutationObserver',
+    'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout',
+    'SE_MENU_FLYOUT_ATTR', 'SE_PEEK_CARD_ATTR', 'FIBRE', 'liveFibres',
+    'seMenuSecTruth', 'seMenuSecMembers', 'seMenuDismiss', 'seMenuKickPass',
+    'seFocusFloatReadEnabled', 'seFocusFloatHas', 'seFocusFloatExtract', 'seFocusFloatRestore',
+    'syncFocusFloat', 'syncPills', 'readUnreadMarks',
+    `${src}
+    return {
+      seMenuFlyoutSync,
+      seMenuFlyoutHide,
+      seMenuFlyoutDispose,
+      sePeekOpen,
+      sePeekClose,
+      seMenuFlyoutComputeRect,
+      sePeekComputeRect,
+      sePeekExtractMessages,
+      seMenuMarkReadTarget,
+    }`
+  )(
+    doc, win, win.localStorage, fetchMock, AbortController, FakeMutationObserver,
+    fn => { fn(); return 1 }, () => {}, setTimeout, clearTimeout,
+    'data-se-menu-flyout', 'data-se-peek-card', { id: 'f1' }, () => 1,
+    opts.truthFn || (() => ({ roster: null, actions: null, sectionId: null, kind: null, id: null })),
+    (roster, secId) => {
+      const out = []
+      for (const arr of [roster?.bots, roster?.rooms]) {
+        if (!Array.isArray(arr)) continue
+        for (const it of arr) if (it && it.sectionId === secId) out.push(it)
+      }
+      return out
+    },
+    (_m, acts) => { state.dismissCalls++; if (acts && acts.closeMenu) acts.closeMenu() },
+    () => { state.kickCalls++ },
+    () => state.focusEnabled,
+    id => state.focusRooms.has(String(id)),
+    id => { state.focusRooms.add(String(id)); return true },
+    id => { state.focusRooms.delete(String(id)); return true },
+    () => { state.syncFfCalls++ },
+    () => { state.syncPillsCalls++ },
+    () => new Set(state.unreadIds),
+  )
+
+  return { doc, win, state, env, observers, headerSrc }
+}
+
+test('menu-flyout-peek: MENU-FLYOUT-CORE viewport placement & flip-clamp on 1280x900 and 584x900', async () => {
+  const api = await menuFlyoutCoreApi()
+
+  // 1) Desktop 1280x900: anchors cleanly to top-right outside .bt-menu with zero overlap
+  const m1 = { left: 72, top: 120, right: 280, bottom: 380, width: 208, height: 260 }
+  const f1 = api.seMenuFlyoutComputeRect(m1, { width: 38, height: 96 }, { width: 1280, height: 900 })
+  assert.equal(f1.side, 'right')
+  assert.equal(f1.orient, 'col')
+  assert.ok(f1.left >= m1.right + 4, 'flyout must sit outside right edge of .bt-menu')
+  assert.equal(f1.top, m1.top)
+  assert.ok(f1.left + 38 <= 1280 - 8)
+
+  // 2) Narrow 584x900 near right edge: flips to top-left outside .bt-menu without overflowing viewport
+  const mRight = { left: 370, top: 140, right: 576, bottom: 400, width: 206, height: 260 }
+  const fFlip = api.seMenuFlyoutComputeRect(mRight, { width: 38, height: 96 }, { width: 584, height: 900 })
+  assert.equal(fFlip.side, 'left')
+  assert.ok(fFlip.left + 38 <= mRight.left - 4, 'flipped flyout must sit outside left edge of .bt-menu')
+  assert.ok(fFlip.left >= 8)
+
+  // 3) Ultra-narrow fallback: flips above .bt-menu as horizontal row when neither side fits
+  const mFull = { left: 10, top: 120, right: 270, bottom: 360, width: 260, height: 240 }
+  const fTop = api.seMenuFlyoutComputeRect(mFull, { width: 38, height: 96, rowWidth: 104, rowHeight: 38 }, { width: 280, height: 600 })
+  assert.equal(fTop.side, 'top')
+  assert.equal(fTop.orient, 'row')
+  assert.ok(fTop.top + 38 <= mFull.top - 4)
+  assert.ok(fTop.left >= 8 && fTop.left + 104 <= 280 - 8)
+
+  // 4) Room Peek placement on 584x900 rail menu: adapts width to fit beside flyout with ZERO overlap and ZERO overflow
+  const mRail = { left: 60, top: 120, right: 266, bottom: 380, width: 206, height: 260 }
+  const fRail = api.seMenuFlyoutComputeRect(mRail, { width: 38, height: 96 }, { width: 584, height: 900 })
+  const flyoutRect = { left: fRail.left, top: fRail.top, right: fRail.left + 38, bottom: fRail.top + 96, width: 38, height: 96 }
+  const peek584 = api.sePeekComputeRect(mRail, flyoutRect, { width: 304, height: 280 }, { width: 584, height: 900 })
+  assert.ok(peek584.left >= flyoutRect.right + 4, 'peek card must not overlap flyout')
+  assert.ok(peek584.left + peek584.width <= 584 - 8, 'peek card must clamp inside 584px viewport')
+  assert.ok(peek584.width >= 220, 'peek card must remain readable')
+})
+
+test('menu-flyout-peek: MENU-FLYOUT-CORE extracts latest 2-3 substantive messages, image thumbnails, and deliverable chips', async () => {
+  const api = await menuFlyoutCoreApi()
+  const items = [
+    { id: '1', kind: 'user', text: 'First older message', time: 1000, sessionId: 's1' },
+    { id: '2', kind: 'bot', name: 'lead-dev', text: '[PASS]', time: 2000, sessionId: 's1' },
+    { id: '3', kind: 'event', event: 'working', name: 'lead-dev', time: 2500, sessionId: 's1' },
+    {
+      id: '4', kind: 'user', text: 'Please check this screenshot', time: 3000, sessionId: 's1',
+      imageRefs: [{ attachmentId: 'att-1', mime: 'image/png', name: 'shot.png' }],
+    },
+    {
+      id: '5', kind: 'bot', name: 'dev-ui', botId: 'b-ui',
+      text: 'Fixed the overlap.\n![preview](/tmp/after.png)\nSee report below.',
+      time: 4000, sessionId: 's1',
+      files: [
+        { name: 'RECEIPT.md', path: '/deliver/RECEIPT.md' },
+        { name: 'hero.webp', path: '/deliver/hero.webp' },
+      ],
+    },
+    { id: '6', kind: 'event', event: 'done', name: 'dev-ui', time: 4100, sessionId: 's1' },
+    { id: '7', kind: 'bot', name: 'qa-gate', text: 'Verified PASS on 1280x900 and 584x900.', time: 5000, sessionId: 's1' },
+  ]
+
+  const extracted = api.sePeekExtractMessages(items, { limit: 3, fallbackSessionId: 's1', zh: true })
+  assert.equal(extracted.length, 3, 'must pick latest 3 substantive messages')
+  assert.deepEqual(extracted.map(m => m.id), ['4', '5', '7'], 'must skip [PASS] and working/done events and keep chronological order')
+  assert.equal(extracted[0].thumbs.length, 1)
+  assert.equal(extracted[0].thumbs[0].kind, 'image')
+  assert.equal(extracted[0].thumbs[0].attachmentId, 'att-1')
+  assert.equal(extracted[1].thumbs.length, 2, 'must extract both markdown image and image deliverable')
+  assert.equal(extracted[1].thumbs[0].path, '/tmp/after.png')
+  assert.equal(extracted[1].thumbs[1].path, '/deliver/hero.webp')
+  assert.equal(extracted[1].files.length, 1, 'non-image deliverable stays as file chip')
+  assert.equal(extracted[1].files[0].name, 'RECEIPT.md')
+  assert.equal(extracted[1].text.includes('![preview]'), false, 'markdown image syntax must be stripped from text excerpt')
+})
+
+test('menu-flyout-peek: DOM flyout, read-only Room Peek, mark-read, and zero-trace cleanup', async () => {
+  const openSessionCalls = []
+  const beginVisitCalls = []
+  const clearUnreadCalls = []
+  const closeMenuCalls = []
+  const actions = {
+    openSession: id => openSessionCalls.push(id),
+    beginVisit: id => beginVisitCalls.push(id),
+    clearUnread: id => clearUnreadCalls.push(id),
+    closeMenu: () => closeMenuCalls.push(1),
+    setFlags: () => {},
+  }
+  const roster = {
+    roomsById: { 'room-alpha': { id: 'room-alpha', name: 'Alpha Room', sessionId: 'room-alpha', sectionId: 'sec-1' } },
+    byId: { 'bot-1': { id: 'bot-1', name: 'Helper Bot', sessionId: 'sess-b1', sectionId: 'sec-1' } },
+    rooms: [{ id: 'room-alpha', name: 'Alpha Room', sessionId: 'room-alpha', sectionId: 'sec-1' }],
+    bots: [{ id: 'bot-1', name: 'Helper Bot', sessionId: 'sess-b1', sectionId: 'sec-1' }],
+    sections: [{ id: 'sec-1', name: 'Core' }],
+  }
+
+  let activeTruth = { roster, actions, sectionId: null, kind: 'room', id: 'room-alpha' }
+  const h = await loadMenuFlyoutDomHarness({
+    vw: 1280,
+    vh: 900,
+    unreadIds: ['room-alpha'],
+    truthFn: () => activeTruth,
+    fetchHandler: async (_url, body) => {
+      if (body.endpoint === 'room-chat') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            value: {
+              roomId: 'room-alpha',
+              items: [
+                {
+                  id: 'm1', kind: 'user', text: 'Check the mockup', time: 1700000001000, sessionId: 'room-alpha',
+                  imageRefs: [{ attachmentId: 'img-1', mime: 'image/png', name: 'mock.png' }],
+                },
+                {
+                  id: 'm2', kind: 'bot', name: 'dev-ui', text: 'Looks sharp and clamped.', time: 1700000005000, sessionId: 'room-alpha',
+                  files: [{ name: 'UX3-RECEIPT.md', path: '/deliver/UX3-RECEIPT.md' }],
+                },
+              ],
+            },
+          }),
+        }
+      }
+      if (body.endpoint === 'image') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            value: { mime: 'image/png', data: 'iVBORw0KGgo=' },
+          }),
+        }
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, value: { items: [] } }) }
+    },
+  })
+
+  // Simulate an active chat scroll container that MUST NOT lose scrollTop
+  const chatScroll = h.doc.createElement('div')
+  chatScroll.className = 'bt-chat-rows'
+  chatScroll.scrollTop = 432
+  h.doc.body.appendChild(chatScroll)
+
+  const menu = h.doc.createElement('div')
+  menu.className = 'bt-menu'
+  const nativeBtn = h.doc.createElement('button')
+  nativeBtn.setAttribute('role', 'menuitem')
+  menu.appendChild(nativeBtn)
+  h.doc.body.appendChild(menu)
+
+  // 1) Sync flyout on room menu -> zero rows added to .bt-menu; flyout mounted on body with 3 icon buttons
+  h.env.seMenuFlyoutSync(menu)
+  assert.equal(menu.children.length, 1, 'flyout must NOT add rows inside .bt-menu')
+  const flyout = h.doc.querySelector('[data-se-menu-flyout]')
+  assert.ok(flyout, 'flyout must mount on document.body')
+  const btns = flyout.querySelectorAll('button')
+  assert.deepEqual(btns.map(b => b.getAttribute('data-se-flyout-act')), ['peek', 'mark-read', 'focus-float'])
+
+  // 2) Click Peek icon -> read-only fetch room-chat + thumbnail, zero session switch, scrollTop preserved
+  const peekBtn = btns[0]
+  peekBtn.dispatchEvent({ type: 'click', bubbles: true })
+  await new Promise(r => setTimeout(r, 20))
+  const card = h.doc.querySelector('[data-se-peek-card]')
+  assert.ok(card, 'Room Peek card must appear on clicking Peek icon')
+  assert.equal(openSessionCalls.length, 0, 'Room Peek must NEVER switch active conversation')
+  assert.equal(beginVisitCalls.length, 0, 'Room Peek must NEVER call beginVisit')
+  assert.equal(chatScroll.scrollTop, 432, 'Room Peek must NEVER alter active scroll position')
+  assert.ok(h.state.fetchCalls.some(c => c.body.endpoint === 'room-chat' && c.body.payload.roomId === 'room-alpha'))
+  assert.ok(h.state.fetchCalls.some(c => c.body.endpoint === 'image' && c.body.payload.attachmentId === 'img-1'))
+  assert.ok(card.textContent.includes('Looks sharp and clamped.'))
+  assert.ok(card.textContent.includes('UX3-RECEIPT.md'))
+  const thumbImg = card.querySelector('img')
+  assert.ok(thumbImg && thumbImg.getAttribute('src') === 'data:image/png;base64,iVBORw0KGgo=')
+
+  // 3) One-click Mark Read inside Peek card clears unread without switching session
+  const peekMarkRead = card.querySelector('[data-se-peek-mark-read]')
+  assert.ok(peekMarkRead, 'Peek card must provide one-click mark-as-read button')
+  peekMarkRead.dispatchEvent({ type: 'click', bubbles: true })
+  assert.deepEqual(clearUnreadCalls, ['room-alpha'])
+  assert.equal(openSessionCalls.length, 0)
+
+  // 4) Escape cleans up BOTH flyout and Room Peek card with zero leftovers
+  h.doc.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault: () => {}, stopPropagation: () => {} })
+  assert.equal(h.doc.querySelector('[data-se-menu-flyout]'), null, 'Escape must remove flyout')
+  assert.equal(h.doc.querySelector('[data-se-peek-card]'), null, 'Escape must remove Room Peek card')
+
+  // 5) Re-open, then menu data-leaving cleans up immediately
+  h.env.seMenuFlyoutSync(menu)
+  assert.ok(h.doc.querySelector('[data-se-menu-flyout]'))
+  menu.setAttribute('data-leaving', '')
+  h.observers.forEach(o => o.trigger([{ type: 'attributes', attributeName: 'data-leaving', target: menu }]))
+  assert.equal(h.doc.querySelector('[data-se-menu-flyout]'), null, 'menu leaving must tear down flyout immediately')
+
+  // 6) Non-sidebar .bt-menu gets NO flyout; dispose leaves zero DOM behind
+  menu.removeAttribute('data-leaving')
+  activeTruth = { roster: null, actions: null, sectionId: null, kind: null, id: null }
+  h.env.seMenuFlyoutSync(menu)
+  assert.equal(h.doc.querySelector('[data-se-menu-flyout]'), null, 'non-sidebar .bt-menu must not get flyout')
+
+  activeTruth = { roster, actions, sectionId: null, kind: 'room', id: 'room-alpha' }
+  h.env.seMenuFlyoutSync(menu)
+  assert.ok(h.doc.querySelector('[data-se-menu-flyout]'))
+  h.env.seMenuFlyoutDispose()
+  assert.equal(h.doc.querySelector('[data-se-menu-flyout]'), null, 'dispose must remove flyout')
+  assert.equal(h.doc.querySelector('[data-se-peek-card]'), null, 'dispose must remove peek card')
+})
+
+test('menu-flyout-peek: bot DM, section bulk mark-read/focus, outside-click cleanup, and in-flight abort', async () => {
+  const clearUnreadCalls = []
+  const actions = {
+    openSession: () => { throw new Error('openSession must never be called by flyout or peek') },
+    clearUnread: id => clearUnreadCalls.push(id),
+    closeMenu: () => {},
+    setFlags: () => {},
+  }
+  const roster = {
+    roomsById: {
+      'room-1': { id: 'room-1', name: 'Room One', sessionId: 'room-1', sectionId: 'sec-a' },
+      'room-2': { id: 'room-2', name: 'Room Two', sessionId: 'room-2', sectionId: 'sec-a' },
+    },
+    byId: {
+      'bot-dm': { id: 'bot-dm', name: 'DM Bot', sessionId: 'sess-dm', sectionId: 'sec-a' },
+    },
+    rooms: [
+      { id: 'room-1', name: 'Room One', sessionId: 'room-1', sectionId: 'sec-a' },
+      { id: 'room-2', name: 'Room Two', sessionId: 'room-2', sectionId: 'sec-a' },
+    ],
+    bots: [{ id: 'bot-dm', name: 'DM Bot', sessionId: 'sess-dm', sectionId: 'sec-a' }],
+    sections: [{ id: 'sec-a', name: 'Sec A' }],
+  }
+
+  let activeTruth = { roster, actions, sectionId: null, kind: 'bot', id: 'bot-dm' }
+  let pendingResolve = null
+  const h = await loadMenuFlyoutDomHarness({
+    vw: 584,
+    vh: 900,
+    unreadIds: ['room-2', 'bot-dm'],
+    truthFn: () => activeTruth,
+    fetchHandler: async (_url, body, init) => {
+      if (body.endpoint === 'chat') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            value: {
+              sessionId: 'sess-dm',
+              items: [{ id: 'b1', kind: 'bot', text: 'DM latest reply', time: 1700000010000 }],
+            },
+          }),
+        }
+      }
+      // Delay room-chat so we can verify AbortController aborts on outside click
+      return await new Promise((resolve, reject) => {
+        pendingResolve = resolve
+        if (init && init.signal) {
+          init.signal.addEventListener('abort', () => reject(new Error('aborted')))
+        }
+      })
+    },
+  })
+
+  const menu = h.doc.createElement('div')
+  menu.className = 'bt-menu'
+  h.doc.body.appendChild(menu)
+
+  // 1) Bot DM menu gets 2 icons (peek + mark-read, no focus-float) and peeks via /api/bot chat
+  h.env.seMenuFlyoutSync(menu)
+  const botBtns = h.doc.querySelector('[data-se-menu-flyout]').querySelectorAll('button')
+  assert.deepEqual(botBtns.map(b => b.getAttribute('data-se-flyout-act')), ['peek', 'mark-read'])
+  botBtns[0].dispatchEvent({ type: 'click', bubbles: true })
+  await new Promise(r => setTimeout(r, 15))
+  assert.ok(h.state.fetchCalls.some(c => c.body.endpoint === 'chat' && c.body.payload.botId === 'bot-dm'))
+  assert.ok(h.doc.querySelector('[data-se-peek-card]').textContent.includes('DM latest reply'))
+
+  // 2) Outside pointerdown removes both flyout and peek card cleanly
+  const blank = h.doc.createElement('div')
+  h.doc.body.appendChild(blank)
+  h.doc.dispatchEvent({ type: 'pointerdown', target: blank })
+  assert.equal(h.doc.querySelector('[data-se-menu-flyout]'), null)
+  assert.equal(h.doc.querySelector('[data-se-peek-card]'), null)
+
+  // 3) Section menu: peek targets first unread room (room-2), outside click aborts in-flight fetch
+  activeTruth = { roster, actions, sectionId: 'sec-a', kind: 'section', id: 'sec-a' }
+  h.env.seMenuFlyoutSync(menu)
+  const secBtns = h.doc.querySelector('[data-se-menu-flyout]').querySelectorAll('button')
+  assert.deepEqual(secBtns.map(b => b.getAttribute('data-se-flyout-act')), ['peek', 'mark-read', 'focus-float'])
+  secBtns[0].dispatchEvent({ type: 'click', bubbles: true })
+  assert.ok(h.state.fetchCalls.some(c => c.body.endpoint === 'room-chat' && c.body.payload.roomId === 'room-2'))
+  h.doc.dispatchEvent({ type: 'pointerdown', target: blank })
+  assert.ok(h.state.abortedSignals >= 1, 'closing peek while in-flight must abort fetch')
+  if (pendingResolve) pendingResolve({ ok: true, status: 200, text: async () => '{"ok":true,"value":{"items":[]}}' })
+
+  // 4) Section mark-read clears unread across all section members; focus-float extracts section rooms
+  h.env.seMenuFlyoutSync(menu)
+  h.doc.querySelector('[data-se-flyout-act="mark-read"]').dispatchEvent({ type: 'click', bubbles: true })
+  assert.ok(clearUnreadCalls.includes('room-1') && clearUnreadCalls.includes('room-2') && clearUnreadCalls.includes('bot-dm'))
+
+  h.env.seMenuFlyoutSync(menu)
+  h.doc.querySelector('[data-se-flyout-act="focus-float"]').dispatchEvent({ type: 'click', bubbles: true })
+  assert.ok(h.state.focusRooms.has('room-1') && h.state.focusRooms.has('room-2'))
+
+  // 5) recIsOwnMutation recognizes flyout and peek attributes
+  assert.ok(h.headerSrc.includes('SE_MENU_FLYOUT_ATTR') && h.headerSrc.includes('SE_PEEK_CARD_ATTR'))
+})

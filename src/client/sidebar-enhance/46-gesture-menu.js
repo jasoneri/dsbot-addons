@@ -8,7 +8,7 @@ function seMenuSwallowRelease(e, kind) {
   /* Guard only while the menu is open; the next real gesture must pass through. */
   if (!seMenuVisibleOpen()) { seMenuReleaseDisarm(); return false; }
   var t = e && e.target;
-  var inMenu = !!(t && t.closest && t.closest(".bt-menu"));
+  var inMenu = !!(t && t.closest && t.closest(".bt-menu, [" + SE_MENU_FLYOUT_ATTR + "], [" + SE_PEEK_CARD_ATTR + "]"));
   /* Let menu clicks proceed. Touch release is still cancelled because a finger
    * over the newly opened menu must not activate an item through compat events. */
   if (inMenu && kind !== "up") { seMenuReleaseDisarm(); return false; }

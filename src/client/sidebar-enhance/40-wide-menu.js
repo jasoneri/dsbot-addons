@@ -27,7 +27,7 @@ function seMenuHookMark(e) {
   try {
     var t = e && e.target;
     if (t && t.nodeType === 1 && t.closest &&
-        t.closest(".bt-rail-sec-pill, .bt-sec-act, .bt-rail-folder, .bt-sec-head-wrap, .bt-row[data-room-id], [data-se-focus-float] [data-room-id], [aria-haspopup]")) {
+        t.closest(".bt-rail-sec-pill, .bt-sec-act, .bt-rail-folder, .bt-sec-head-wrap, .bt-row[data-room-id], .bt-row[data-bot-id], [data-se-focus-float] [data-room-id], [aria-haspopup]")) {
       seMenuHookSchedule(30);
     }
   } catch (e2) {}
@@ -95,14 +95,27 @@ function seMenuHookPass(left) {
       if (cr === 1) { seMenuReclamp(m); }
       // Injection may need another frame for dimensions or fiber props.
       var r = seMenuAppendSecItems(m, null);
-      if (r === 1) { seMenuReclamp(m); return; }
+      if (r === 1) {
+        seMenuReclamp(m);
+        if (typeof seMenuFlyoutSync === "function") seMenuFlyoutSync(m);
+        return;
+      }
       if (r === 0) {
         if (left > 0) seMenuHookSchedule(left - 1);
         return;
       }
       var rr = typeof seMenuAppendRoomItems === "function" ? seMenuAppendRoomItems(m) : 3;
-      if (rr === 1) { seMenuReclamp(m); return; }
-      if (rr !== 0) return;
+      if (rr === 1) {
+        seMenuReclamp(m);
+        if (typeof seMenuFlyoutSync === "function") seMenuFlyoutSync(m);
+        return;
+      }
+      if (rr !== 0) {
+        if (typeof seMenuFlyoutSync === "function") seMenuFlyoutSync(m);
+        return;
+      }
+    } else if (typeof seMenuFlyoutHide === "function") {
+      seMenuFlyoutHide();
     }
     if (left > 0) seMenuHookSchedule(left - 1);
   } catch (e) {}
