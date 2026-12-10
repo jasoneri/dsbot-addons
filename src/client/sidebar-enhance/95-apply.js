@@ -14,6 +14,7 @@ var SE_REGISTRARS = [
   ["firstPass", seSetupFirstPass],
   ["springCapture", seSetupSpringCapture],
   ["menuCapture", seSetupMenuCapture],
+  ["ambientDrop", seSetupAmbientDrop],
   ["observer", seSetupObserver]
 ];
 
@@ -556,6 +557,11 @@ function seMaybeScrollToCurrent(core, records) {
   else setTimeout(reveal, 0);
 }
 
+/* Mount Ambient Drop-to-Room drag listeners and return a clean disposer. */
+function seSetupAmbientDrop(ctx, core) {
+  return seAmbientDropMount();
+}
+
 /* Observe host DOM changes and coalesce them into render-aligned passes. */
 function seSetupObserver(ctx, core) {
   let pendingRecords = [];
@@ -649,6 +655,8 @@ function seTeardownDom(core) {
   try { seCurtainDispose(); } catch (eCu) {}
   /* Menu top-right icon flyout & Room Peek cleanup. */
   try { seMenuFlyoutDispose(); } catch (eMf) {}
+  /* Ambient Drop-to-Room cleanup. */
+  try { seAmbientDropDispose(); } catch (eAd) {}
   if (window.__SE_SPRING_ACTIVE__) delete window.__SE_SPRING_ACTIVE__;
   if (window.__SE_SPRING_PENDING__) delete window.__SE_SPRING_PENDING__;
   /* Cancel optimistic animations; their map entries do not cross generations. */

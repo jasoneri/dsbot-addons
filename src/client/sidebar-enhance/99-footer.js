@@ -57,4 +57,13 @@ module.exports = {
   seMenuFlyoutSync,
   seMenuFlyoutHide,
   seMenuFlyoutDispose,
+  seDropComputeBarRect,
+  seDropExtractPayload,
+  seDropHasDragPayload,
+  seDropComposeText,
+  seDropResolveTarget,
+  seDropSendPayload,
+  seAmbientDropMount,
+  seAmbientDropClose,
+  seAmbientDropDispose,
 };

@@ -3131,3 +3131,712 @@ test('menu-flyout-peek: bot DM, section bulk mark-read/focus, outside-click clea
   // 5) recIsOwnMutation recognizes flyout and peek attributes
   assert.ok(h.headerSrc.includes('SE_MENU_FLYOUT_ATTR') && h.headerSrc.includes('SE_PEEK_CARD_ATTR'))
 })
+
+/* ---- Ambient Drop-to-Room (UX-4) ------------------------------------------ */
+async function ambientDropCoreApi() {
+  const source = await readFile(clientUrl, 'utf8')
+  const startMarker = '// >>> AMBIENT-DROP-CORE'
+  const endMarker = '// <<< AMBIENT-DROP-CORE'
+  const start = source.indexOf(startMarker)
+  const end = source.indexOf(endMarker)
+  assert.notEqual(start, -1, 'AMBIENT-DROP-CORE start marker must exist in lib/client.js')
+  assert.notEqual(end, -1, 'AMBIENT-DROP-CORE end marker must exist in lib/client.js')
+  assert.equal(source.indexOf(startMarker, start + 1), -1)
+  assert.equal(source.indexOf(endMarker, end + 1), -1)
+  assert.ok(end > start)
+  const core = source.slice(start, end)
+  return {
+    source,
+    ...new Function(`${core}
+      return {
+        seDropComputeBarRect,
+        seDropExtractPayload,
+        seDropHasDragPayload,
+        seDropComposeText,
+        seDropBytesToBase64,
+      }`)(),
+  }
+}
+
+async function loadAmbientDropDomHarness(opts = {}) {
+  const src = await readFile(new URL('../src/client/sidebar-enhance/83-ambient-drop.js', import.meta.url), 'utf8')
+  const headerSrc = await readFile(new URL('../src/client/sidebar-enhance/00-header.js', import.meta.url), 'utf8')
+
+  const docListeners = new Map()
+  const winListeners = new Map()
+  const addTo = (map, type, fn) => {
+    if (!map.has(type)) map.set(type, new Set())
+    map.get(type).add(fn)
+  }
+  const removeFrom = (map, type, fn) => {
+    const s = map.get(type)
+    if (s) s.delete(fn)
+  }
+  const countMap = map => {
+    let n = 0
+    for (const s of map.values()) n += s.size
+    return n
+  }
+
+  class MiniEl {
+    constructor(tag) {
+      this.tagName = String(tag || 'DIV').toUpperCase()
+      this.nodeType = 1
+      this.attrs = new Map()
+      this.children = []
+      this.parentNode = null
+      this.className = ''
+      this.style = {}
+      this.disabled = false
+      this.hidden = false
+      this.value = ''
+      this.type = ''
+      this.placeholder = ''
+      this.focused = false
+      this._text = ''
+      this._rect = { left: 16, top: 140, right: 92, bottom: 196, width: 76, height: 56 }
+      this.listeners = new Map()
+      this.classList = {
+        add: (...names) => {
+          const cur = new Set(String(this.className || '').split(/\s+/).filter(Boolean))
+          names.forEach(n => cur.add(n))
+          this.className = [...cur].join(' ')
+        },
+        remove: (...names) => {
+          const cur = new Set(String(this.className || '').split(/\s+/).filter(Boolean))
+          names.forEach(n => cur.delete(n))
+          this.className = [...cur].join(' ')
+        },
+        contains: n => String(this.className || '').split(/\s+/).includes(n),
+      }
+    }
+    get isConnected() {
+      let cur = this
+      while (cur) {
+        if (cur === doc.body || cur === doc.documentElement) return true
+        cur = cur.parentNode
+      }
+      return false
+    }
+    get textContent() {
+      if (this.children.length === 0) return this._text
+      return this.children.map(c => c.textContent).join('')
+    }
+    set textContent(v) {
+      this.children = []
+      this._text = String(v == null ? '' : v)
+    }
+    get firstChild() { return this.children[0] || null }
+    setAttribute(k, v) {
+      this.attrs.set(k, String(v))
+      if (k === 'class') this.className = String(v)
+    }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null }
+    hasAttribute(k) { return this.attrs.has(k) }
+    removeAttribute(k) { this.attrs.delete(k) }
+    focus() { this.focused = true }
+    select() {}
+    setSelectionRange() {}
+    contains(node) {
+      let cur = node
+      while (cur) {
+        if (cur === this) return true
+        cur = cur.parentNode
+      }
+      return false
+    }
+    getBoundingClientRect() {
+      const left = Number.isFinite(parseFloat(this.style.left)) ? parseFloat(this.style.left) : this._rect.left
+      const top = Number.isFinite(parseFloat(this.style.top)) ? parseFloat(this.style.top) : this._rect.top
+      const width = Number.isFinite(parseFloat(this.style.width)) ? parseFloat(this.style.width) : this._rect.width
+      const height = Number.isFinite(parseFloat(this.style.height)) ? parseFloat(this.style.height) : this._rect.height
+      return { left, top, width, height, right: left + width, bottom: top + height }
+    }
+    appendChild(child) {
+      if (child.parentNode) child.remove()
+      child.parentNode = this
+      this.children.push(child)
+      return child
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child)
+      if (idx >= 0) {
+        this.children.splice(idx, 1)
+        child.parentNode = null
+      }
+      return child
+    }
+    remove() {
+      if (this.parentNode) this.parentNode.removeChild(this)
+    }
+    addEventListener(type, fn) { addTo(this.listeners, type, fn) }
+    removeEventListener(type, fn) { removeFrom(this.listeners, type, fn) }
+    dispatchEvent(ev) {
+      const e = ev || {}
+      e.target = e.target || this
+      e.defaultPrevented = !!e.defaultPrevented
+      const origPrevent = e.preventDefault
+      e.preventDefault = () => {
+        e.defaultPrevented = true
+        if (origPrevent) origPrevent()
+      }
+      e.stopPropagation = e.stopPropagation || (() => { e._stopped = true })
+      const set = this.listeners.get(e.type)
+      if (set) for (const fn of [...set]) fn.call(this, e)
+      if (!e._stopped && this.parentNode && e.bubbles !== false) this.parentNode.dispatchEvent(e)
+      return !e.defaultPrevented
+    }
+    matchesSimple(sel) {
+      const s = sel.trim()
+      if (!s) return false
+      // Parse compound selector like button.bt-row[data-room-id="x"]
+      const re = /([a-zA-Z0-9_-]+)?((?:\.[a-zA-Z0-9_-]+|\[[^=\]]+(?:=["']?[^"'\]]*["']?)?\])*)/
+      const m = re.exec(s)
+      if (!m || m[0] !== s) return false
+      if (m[1] && this.tagName.toLowerCase() !== m[1].toLowerCase()) return false
+      const rest = m[2] || ''
+      const tokRe = /\.([a-zA-Z0-9_-]+)|\[([^=\]]+)(?:=["']?([^"'\]]*)["']?)?\]/g
+      let t
+      while ((t = tokRe.exec(rest)) !== null) {
+        if (t[1]) {
+          if (!this.classList.contains(t[1])) return false
+        } else if (t[2]) {
+          if (!this.hasAttribute(t[2])) return false
+          if (t[3] !== undefined && this.getAttribute(t[2]) !== t[3]) return false
+        }
+      }
+      return true
+    }
+    matches(sel) {
+      return sel.split(',').some(raw => {
+        const parts = raw.trim().split(/\s+/).filter(Boolean)
+        if (!parts.length) return false
+        if (!this.matchesSimple(parts[parts.length - 1])) return false
+        let cur = this.parentNode
+        for (let i = parts.length - 2; i >= 0; i--) {
+          let found = false
+          while (cur) {
+            if (typeof cur.matchesSimple === 'function' && cur.matchesSimple(parts[i])) {
+              found = true
+              cur = cur.parentNode
+              break
+            }
+            cur = cur.parentNode
+          }
+          if (!found) return false
+        }
+        return true
+      })
+    }
+    closest(sel) {
+      let cur = this
+      while (cur) {
+        if (typeof cur.matches === 'function' && cur.matches(sel)) return cur
+        cur = cur.parentNode
+      }
+      return null
+    }
+    querySelectorAll(sel) {
+      const out = []
+      const walk = node => {
+        for (const c of node.children) {
+          if (c.matches(sel)) out.push(c)
+          walk(c)
+        }
+      }
+      walk(this)
+      return out
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null }
+  }
+
+  const doc = {
+    documentElement: new MiniEl('html'),
+    body: new MiniEl('body'),
+    createElement: tag => {
+      const el = new MiniEl(tag)
+      if (tag === 'form' || tag === 'div') el._rect = { left: 0, top: 0, right: 340, bottom: 44, width: 340, height: 44 }
+      return el
+    },
+    createElementNS: (_ns, tag) => new MiniEl(tag),
+    querySelector: sel => doc.body.querySelector(sel),
+    querySelectorAll: sel => doc.body.querySelectorAll(sel),
+    addEventListener: (type, fn) => addTo(docListeners, type, fn),
+    removeEventListener: (type, fn) => removeFrom(docListeners, type, fn),
+    dispatchEvent: ev => {
+      const e = ev || {}
+      e.defaultPrevented = !!e.defaultPrevented
+      e.preventDefault = e.preventDefault || (() => { e.defaultPrevented = true })
+      e.stopPropagation = e.stopPropagation || (() => { e._stopped = true })
+      const set = docListeners.get(e.type)
+      if (set) for (const fn of [...set]) fn(e)
+      return !e.defaultPrevented
+    },
+  }
+  doc.documentElement.lang = opts.lang || 'zh-CN'
+  doc.documentElement.appendChild(doc.body)
+
+  const win = {
+    innerWidth: opts.vw || 1280,
+    innerHeight: opts.vh || 900,
+    addEventListener: (type, fn) => addTo(winListeners, type, fn),
+    removeEventListener: (type, fn) => removeFrom(winListeners, type, fn),
+    dispatchEvent: ev => {
+      const set = winListeners.get(ev.type)
+      if (set) for (const fn of [...set]) fn(ev)
+      return true
+    },
+  }
+
+  const state = {
+    fetchCalls: [],
+    abortedSignals: 0,
+    revokedUrls: [],
+    createdUrls: [],
+    ffDragActive: false,
+  }
+
+  const fakeURL = {
+    createObjectURL: f => {
+      const u = 'blob:mock-' + (state.createdUrls.length + 1) + '-' + (f && f.name ? f.name : 'file')
+      state.createdUrls.push(u)
+      return u
+    },
+    revokeObjectURL: u => { state.revokedUrls.push(u) },
+  }
+
+  const fetchMock = async (url, init) => {
+    let body = null
+    if (init && typeof init.body === 'string') {
+      try { body = JSON.parse(init.body) } catch { body = init.body }
+    } else if (init) {
+      body = init.body
+    }
+    state.fetchCalls.push({ url, body, headers: (init && init.headers) || {} })
+    if (init && init.signal) {
+      init.signal.addEventListener('abort', () => { state.abortedSignals++ })
+    }
+    if (typeof opts.fetchHandler === 'function') {
+      return opts.fetchHandler(url, body, init)
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: true, value: true }),
+    }
+  }
+
+  const ffRowMap = opts.ffRowMap || new Map()
+  const rowToPill = opts.rowToPill || new Map()
+
+  const env = new Function(
+    'document', 'window', 'fetch', 'AbortController', 'URL', 'Uint8Array', 'btoa',
+    'setTimeout', 'clearTimeout', 'requestAnimationFrame',
+    'SE_DROP_OVER_ATTR', 'SE_DROP_BAR_ATTR', 'SE_DROP_TOAST_ATTR', 'SE_DROP_ACTIVE_ATTR',
+    'SE_FOCUS_FLOAT_ATTR', 'PILL_ATTR', 'FIBRE', 'liveFibres',
+    'seFfResolveHost', 'seFfRowMap', 'rowToPill', 'getSeFfDragState',
+    `${src}
+    return {
+      seDropComputeBarRect,
+      seDropExtractPayload,
+      seDropHasDragPayload,
+      seDropComposeText,
+      seDropResolveTarget,
+      seDropSendPayload,
+      seAmbientDropMount,
+      seAmbientDropClose,
+      seAmbientDropDispose,
+    }`
+  )(
+    doc, win, fetchMock, AbortController, fakeURL, Uint8Array, btoa,
+    setTimeout, clearTimeout, fn => { fn(); return 1 },
+    'data-se-drop-over', 'data-se-drop-bar', 'data-se-drop-toast', 'data-se-drop-active',
+    'data-se-focus-float', 'data-title-pill', { id: 'f-drop' }, () => 1,
+    opts.resolveHost || (() => null),
+    ffRowMap, rowToPill, () => (state.ffDragActive ? {} : null),
+  )
+
+  return {
+    doc,
+    win,
+    state,
+    env,
+    headerSrc,
+    docListenerCount: () => countMap(docListeners),
+    winListenerCount: () => countMap(winListeners),
+  }
+}
+
+test('ambient-drop: AMBIENT-DROP-CORE viewport placement, clamp, and payload extraction on 1280x900 and 584x900', async () => {
+  const api = await ambientDropCoreApi()
+
+  // 1) Desktop 1280x900: bar anchors to right of Focus Float capsule with zero overlap
+  const anchor = { left: 16, top: 220, right: 104, bottom: 276, width: 88, height: 56 }
+  const r1280 = api.seDropComputeBarRect(anchor, { width: 340, height: 46 }, { width: 1280, height: 900 })
+  assert.equal(r1280.side, 'right')
+  assert.ok(r1280.left >= anchor.right + 6, 'drop bar must sit outside right edge of capsule')
+  assert.ok(r1280.left + r1280.width <= 1280 - 8, 'drop bar must clamp inside 1280px viewport')
+  assert.ok(r1280.top >= 8 && r1280.top + 46 <= 900 - 8)
+
+  // 2) Narrow 584x900: adapts cleanly with zero overflow and zero overlap
+  const r584 = api.seDropComputeBarRect(anchor, { width: 340, height: 46 }, { width: 584, height: 900 })
+  assert.ok(r584.left >= anchor.right + 6, 'drop bar on 584px must clear rail/Focus Float')
+  assert.ok(r584.left + r584.width <= 584 - 8, 'drop bar must never overflow 584px viewport')
+  assert.ok(r584.width >= 260, 'drop bar must stay usable on 584px viewport')
+
+  // 3) Near right edge: flips left without overflowing
+  const rightAnchor = { left: 480, top: 200, right: 572, bottom: 256, width: 92, height: 56 }
+  const rFlip = api.seDropComputeBarRect(rightAnchor, { width: 340, height: 46 }, { width: 584, height: 900 })
+  assert.equal(rFlip.side, 'left')
+  assert.ok(rFlip.left >= 8 && rFlip.left + rFlip.width <= rightAnchor.left - 6)
+
+  // 4) Payload extraction: classifies images (including extension fallback), files, and text
+  const fakeImg = { name: 'shot.png', type: 'image/png', size: 120 }
+  const fakeExtImg = { name: 'cover.webp', type: '', size: 80 }
+  const fakeDoc = { name: 'report.md', type: 'text/markdown', size: 40 }
+  const dtMixed = {
+    types: ['Files', 'text/plain'],
+    files: [fakeImg, fakeExtImg, fakeDoc],
+    getData: k => (k === 'text/plain' ? 'Check this artifact' : ''),
+  }
+  const pMixed = api.seDropExtractPayload(dtMixed)
+  assert.ok(pMixed)
+  assert.equal(pMixed.images.length, 2, 'image/png and .webp must classify as images')
+  assert.equal(pMixed.images[1].mediaType, 'image/webp')
+  assert.equal(pMixed.files.length, 1, '.md must classify as file')
+  assert.equal(pMixed.droppedText, 'Check this artifact')
+
+  // 5) Text-only and empty payloads
+  const pText = api.seDropExtractPayload({ types: ['text/plain'], files: [], getData: k => (k === 'text/plain' ? '  hello world  ' : '') })
+  assert.ok(pText && pText.droppedText === 'hello world' && pText.images.length === 0 && pText.files.length === 0)
+  const pEmpty = api.seDropExtractPayload({ types: [], files: [], getData: () => '' })
+  assert.equal(pEmpty, null)
+
+  // 6) Compose final text for single-line, multiline+note, and attachment+note
+  assert.equal(api.seDropComposeText({ droppedText: 'hello', images: [], files: [] }, 'hello updated', true), 'hello updated')
+  assert.equal(api.seDropComposeText({ droppedText: 'line1\nline2', images: [], files: [] }, 'please review', false), 'please review\n\nline1\nline2')
+  assert.equal(api.seDropComposeText({ droppedText: 'line1\nline2', images: [], files: [] }, '', false), 'line1\nline2')
+})
+
+test('ambient-drop: Focus Float highlight, 1-line bar, silent image+file /api/bot delivery, scroll preserved, and jump toast', async () => {
+  const openSessionCalls = []
+  const actions = { openSession: id => openSessionCalls.push(id) }
+  const roster = {
+    roomsById: { 'room-alpha': { id: 'room-alpha', name: 'Alpha Room', sessionId: 'sess-alpha', sectionId: 'sec-1' } },
+    rooms: [{ id: 'room-alpha', name: 'Alpha Room', sessionId: 'sess-alpha', sectionId: 'sec-1' }],
+    bots: [],
+    sections: [{ id: 'sec-1', name: 'Core' }],
+  }
+
+  const ffRowMap = new Map()
+  const h = await loadAmbientDropDomHarness({
+    vw: 1280,
+    vh: 900,
+    resolveHost: () => ({ roster, actions }),
+    ffRowMap,
+    fetchHandler: async (_url, body) => {
+      if (body && body.endpoint === 'stage-image') {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, value: { id: 'img-staged-1' } }) }
+      }
+      if (body && body.endpoint === 'stage-file') {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, value: { id: 'file-staged-1' } }) }
+      }
+      if (body && body.endpoint === 'send') {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, value: true }) }
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, value: true }) }
+    },
+  })
+
+  // Active chat scroll container MUST stay untouched
+  const chatScroll = h.doc.createElement('div')
+  chatScroll.className = 'bt-chat-rows'
+  chatScroll.scrollTop = 512
+  h.doc.body.appendChild(chatScroll)
+
+  // Focus Float layer with one room capsule + companion pill
+  const ffLayer = h.doc.createElement('div')
+  ffLayer.setAttribute('data-se-focus-float', 'true')
+  const ffBtn = h.doc.createElement('button')
+  ffBtn.className = 'bt-row se-ff-row'
+  ffBtn.setAttribute('data-room-id', 'room-alpha')
+  ffBtn.setAttribute('data-se-ff-row', 'room-alpha')
+  ffBtn.setAttribute('title', 'Alpha Room')
+  ffBtn._rect = { left: 16, top: 200, right: 72, bottom: 256, width: 56, height: 56 }
+  ffLayer.appendChild(ffBtn)
+  const ffPill = h.doc.createElement('span')
+  ffPill.setAttribute('data-title-pill', '')
+  ffPill._rect = { left: 42, top: 194, right: 112, bottom: 214, width: 70, height: 20 }
+  ffLayer.appendChild(ffPill)
+  ffRowMap.set('room-alpha', { btn: ffBtn, pill: ffPill })
+  h.doc.body.appendChild(ffLayer)
+
+  h.env.seAmbientDropMount()
+
+  // 1) Dragover Focus Float capsule highlights both capsule & companion pill
+  const dtOver = { types: ['Files'], dropEffect: 'none' }
+  const evOver = { type: 'dragover', target: ffBtn, clientX: 40, clientY: 220, dataTransfer: dtOver }
+  h.doc.dispatchEvent(evOver)
+  assert.equal(evOver.defaultPrevented, true, 'dragover over Focus Float capsule must preventDefault')
+  assert.equal(dtOver.dropEffect, 'copy')
+  assert.equal(ffBtn.getAttribute('data-se-drop-over'), 'true')
+  assert.equal(ffPill.getAttribute('data-se-drop-over'), 'true')
+
+  // 2) Drop image + markdown file opens 1-line bar beside capsule without switching session
+  const imgBytes = new Uint8Array([137, 80, 78, 71])
+  const docBytes = new Uint8Array([35, 32, 79, 75])
+  const dropImg = { name: 'shot.png', type: 'image/png', size: imgBytes.length, arrayBuffer: async () => imgBytes.buffer }
+  const dropFile = { name: 'spec.md', type: 'text/markdown', size: docBytes.length, arrayBuffer: async () => docBytes.buffer }
+  const evDrop = {
+    type: 'drop',
+    target: ffBtn,
+    clientX: 40,
+    clientY: 220,
+    dataTransfer: { types: ['Files'], files: [dropImg, dropFile], getData: () => '' },
+  }
+  h.doc.dispatchEvent(evDrop)
+  assert.equal(evDrop.defaultPrevented, true)
+  assert.equal(ffBtn.hasAttribute('data-se-drop-over'), false, 'drop must clear hover highlight')
+  const bar = h.doc.querySelector('[data-se-drop-bar]')
+  assert.ok(bar, 'inline 1-line drop bar must appear after drop')
+  assert.ok(bar.textContent.includes('Alpha Room'))
+  assert.equal(openSessionCalls.length, 0, 'opening drop bar must NEVER switch active session')
+  assert.equal(chatScroll.scrollTop, 512, 'opening drop bar must NEVER alter scroll position')
+
+  // 3) Type plain-language note and submit -> stage-image, stage-file, send(queue) without switching session
+  const input = bar.querySelector('input')
+  assert.ok(input, 'drop bar must contain 1-line text input')
+  input.value = '帮我看下这张图和文档'
+  bar.dispatchEvent({ type: 'submit', bubbles: true })
+  await new Promise(r => setTimeout(r, 25))
+
+  assert.equal(h.state.fetchCalls.length, 3, 'must stage image, stage file, then send via /api/bot')
+  assert.equal(h.state.fetchCalls[0].url, '/api/bot')
+  assert.equal(h.state.fetchCalls[0].body.endpoint, 'stage-image')
+  assert.equal(h.state.fetchCalls[0].body.payload.mediaType, 'image/png')
+  assert.equal(h.state.fetchCalls[0].body.payload.name, 'shot.png')
+  assert.equal(h.state.fetchCalls[1].body.endpoint, 'stage-file')
+  assert.equal(h.state.fetchCalls[1].body.payload.name, 'spec.md')
+  assert.equal(h.state.fetchCalls[2].body.endpoint, 'send')
+  assert.equal(h.state.fetchCalls[2].body.payload.sessionId, 'sess-alpha')
+  assert.equal(h.state.fetchCalls[2].body.payload.text, '帮我看下这张图和文档')
+  assert.equal(h.state.fetchCalls[2].body.payload.mode, 'queue')
+  assert.deepEqual(h.state.fetchCalls[2].body.payload.images, ['img-staged-1'])
+  assert.deepEqual(h.state.fetchCalls[2].body.payload.files, ['file-staged-1'])
+  assert.equal(openSessionCalls.length, 0, 'silent send must NOT switch active session')
+  assert.equal(chatScroll.scrollTop, 512, 'silent send must NOT disturb scroll position')
+  assert.equal(h.doc.querySelector('[data-se-drop-bar]'), null, 'bar must close after send')
+  assert.ok(h.state.revokedUrls.length >= 1, 'preview object URL must be revoked on close')
+
+  // 4) Confirmation toast shows target room and Jump button switches session on click
+  const toast = h.doc.querySelector('[data-se-drop-toast]')
+  assert.ok(toast, 'top confirmation toast must appear after delivery')
+  assert.ok(toast.textContent.includes('已投递至 Alpha Room'))
+  assert.ok(toast.textContent.includes('跳转'))
+  const jumpBtn = toast.querySelector('[data-se-drop-jump]')
+  assert.ok(jumpBtn)
+  jumpBtn.dispatchEvent({ type: 'click', bubbles: true })
+  assert.deepEqual(openSessionCalls, ['room-alpha'], 'clicking Jump must open target room')
+  assert.equal(h.doc.querySelector('[data-se-drop-toast]'), null, 'clicking Jump must dismiss toast')
+
+  h.env.seAmbientDropDispose()
+  assert.equal(h.docListenerCount(), 0, 'dispose must unbind all document listeners')
+  assert.equal(h.winListenerCount(), 0, 'dispose must unbind all window listeners')
+})
+
+test('ambient-drop: collapsed section pill & rail row text drop, Esc/outside-click cancel, and zero-trace dispose', async () => {
+  const openSessionCalls = []
+  const actions = { openSession: id => openSessionCalls.push(id) }
+  const roster = {
+    roomsById: {
+      'room-1': { id: 'room-1', name: 'Room One', sessionId: 'room-1', sectionId: 'sec-a' },
+      'room-2': { id: 'room-2', name: 'Room Two', sessionId: 'room-2', sectionId: 'sec-a' },
+    },
+    byId: { 'bot-dm': { id: 'bot-dm', name: 'Helper Bot', sessionId: 'sess-dm', sectionId: 'sec-a' } },
+    rooms: [
+      { id: 'room-1', name: 'Room One', sessionId: 'room-1', sectionId: 'sec-a' },
+      { id: 'room-2', name: 'Room Two', sessionId: 'room-2', sectionId: 'sec-a' },
+    ],
+    bots: [{ id: 'bot-dm', name: 'Helper Bot', sessionId: 'sess-dm', sectionId: 'sec-a' }],
+    sections: [{ id: 'sec-a', name: 'Work' }],
+  }
+
+  const h = await loadAmbientDropDomHarness({
+    vw: 584,
+    vh: 900,
+    resolveHost: () => ({ roster, actions }),
+  })
+
+  // Collapsed sidebar structure: section pill + rail bot row
+  const leftcol = h.doc.createElement('div')
+  leftcol.className = 'bt-leftcol'
+  const side = h.doc.createElement('div')
+  side.className = 'bt-side bt-rail'
+  const sec = h.doc.createElement('div')
+  sec.className = 'bt-rail-sec'
+  sec.setAttribute('data-sec-id', 'sec-a')
+  const secDiv = h.doc.createElement('div')
+  secDiv.className = 'bt-rail-sec-div'
+  secDiv.setAttribute('data-sec-id', 'sec-a')
+  secDiv.setAttribute('title', 'Work')
+  const secPill = h.doc.createElement('span')
+  secPill.className = 'bt-rail-sec-pill'
+  secPill._rect = { left: 10, top: 80, right: 86, bottom: 104, width: 76, height: 24 }
+  secDiv.appendChild(secPill)
+  sec.appendChild(secDiv)
+  side.appendChild(sec)
+
+  const botRow = h.doc.createElement('button')
+  botRow.className = 'bt-row'
+  botRow.setAttribute('data-bot-id', 'bot-dm')
+  botRow.setAttribute('title', 'Helper Bot')
+  botRow._rect = { left: 16, top: 130, right: 72, bottom: 186, width: 56, height: 56 }
+  side.appendChild(botRow)
+  leftcol.appendChild(side)
+  h.doc.body.appendChild(leftcol)
+
+  h.env.seAmbientDropMount()
+
+  // 1) Drop text onto collapsed section pill -> shows target selector for section rooms & sends on Enter
+  h.doc.dispatchEvent({
+    type: 'drop',
+    target: secPill,
+    clientX: 40,
+    clientY: 92,
+    dataTransfer: { types: ['text/plain'], files: [], getData: k => (k === 'text/plain' ? 'Quick status ping' : '') },
+  })
+  const bar1 = h.doc.querySelector('[data-se-drop-bar]')
+  assert.ok(bar1, 'section pill drop must open inline bar')
+  const select = bar1.querySelector('select')
+  assert.ok(select, 'multi-room section pill drop should offer target room selector')
+  select.value = 'room-2'
+  select.dispatchEvent({ type: 'change', bubbles: true })
+  const inp1 = bar1.querySelector('input')
+  assert.equal(inp1.value, 'Quick status ping', 'short single-line text should prefill for instant Enter send')
+  bar1.dispatchEvent({ type: 'submit', bubbles: true })
+  await new Promise(r => setTimeout(r, 20))
+  assert.equal(h.state.fetchCalls.length, 1)
+  assert.equal(h.state.fetchCalls[0].body.endpoint, 'send')
+  assert.equal(h.state.fetchCalls[0].body.payload.sessionId, 'room-2')
+  assert.equal(h.state.fetchCalls[0].body.payload.text, 'Quick status ping')
+  assert.equal(openSessionCalls.length, 0)
+
+  // 2) Drop onto rail bot row, then press Escape -> cancels with zero extra API calls
+  h.doc.dispatchEvent({
+    type: 'drop',
+    target: botRow,
+    clientX: 40,
+    clientY: 150,
+    dataTransfer: { types: ['text/plain'], files: [], getData: k => (k === 'text/plain' ? 'Cancel me' : '') },
+  })
+  assert.ok(h.doc.querySelector('[data-se-drop-bar]'))
+  h.doc.dispatchEvent({ type: 'keydown', key: 'Escape' })
+  assert.equal(h.doc.querySelector('[data-se-drop-bar]'), null, 'Escape must cancel and remove drop bar')
+  assert.equal(h.state.fetchCalls.length, 1, 'Escape must not send anything')
+
+  // 3) Re-open and click blank area -> outside pointerdown cancels cleanly
+  h.doc.dispatchEvent({
+    type: 'drop',
+    target: botRow,
+    clientX: 40,
+    clientY: 150,
+    dataTransfer: { types: ['text/plain'], files: [], getData: k => (k === 'text/plain' ? 'Cancel outside' : '') },
+  })
+  assert.ok(h.doc.querySelector('[data-se-drop-bar]'))
+  const blank = h.doc.createElement('div')
+  h.doc.body.appendChild(blank)
+  h.doc.dispatchEvent({ type: 'pointerdown', target: blank })
+  assert.equal(h.doc.querySelector('[data-se-drop-bar]'), null, 'outside click must cancel and remove drop bar')
+  assert.equal(h.state.fetchCalls.length, 1)
+
+  // 4) Dispose clears active bar, toast, hover marks, and ALL listeners
+  h.doc.dispatchEvent({
+    type: 'dragover',
+    target: botRow,
+    clientX: 40,
+    clientY: 150,
+    dataTransfer: { types: ['text/plain'], dropEffect: 'none' },
+  })
+  assert.equal(botRow.getAttribute('data-se-drop-over'), 'true')
+  h.env.seAmbientDropDispose()
+  assert.equal(botRow.hasAttribute('data-se-drop-over'), false, 'dispose must clear drop-over highlight')
+  assert.equal(h.doc.querySelector('[data-se-drop-bar]'), null)
+  assert.equal(h.doc.querySelector('[data-se-drop-toast]'), null)
+  assert.equal(h.docListenerCount(), 0)
+  assert.equal(h.winListenerCount(), 0)
+
+  // 5) recIsOwnMutation recognizes ambient-drop attributes
+  assert.ok(
+    h.headerSrc.includes('SE_DROP_OVER_ATTR') &&
+    h.headerSrc.includes('SE_DROP_BAR_ATTR') &&
+    h.headerSrc.includes('SE_DROP_TOAST_ATTR')
+  )
+})
+
+test('ambient-drop: ignores non-target drags, respects Focus Float vertical drag, and keeps draft on /api/bot error', async () => {
+  const h = await loadAmbientDropDomHarness({
+    vw: 1280,
+    vh: 900,
+    resolveHost: () => ({
+      roster: {
+        roomsById: { 'room-err': { id: 'room-err', name: 'Err Room', sessionId: 'room-err' } },
+        rooms: [{ id: 'room-err', name: 'Err Room', sessionId: 'room-err' }],
+        bots: [],
+      },
+      actions: { openSession: () => {} },
+    }),
+    fetchHandler: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: false, error: { code: 'bot/refused', message: 'Host busy' } }),
+    }),
+  })
+
+  const chatArea = h.doc.createElement('div')
+  chatArea.className = 'bt-chat-rows'
+  h.doc.body.appendChild(chatArea)
+
+  const ffLayer = h.doc.createElement('div')
+  ffLayer.setAttribute('data-se-focus-float', 'true')
+  const ffBtn = h.doc.createElement('button')
+  ffBtn.className = 'bt-row se-ff-row'
+  ffBtn.setAttribute('data-room-id', 'room-err')
+  ffBtn.setAttribute('title', 'Err Room')
+  ffLayer.appendChild(ffBtn)
+  h.doc.body.appendChild(ffLayer)
+
+  h.env.seAmbientDropMount()
+
+  // 1) Drag over non-capsule chat area must not preventDefault
+  const evChat = { type: 'dragover', target: chatArea, clientX: 500, clientY: 400, dataTransfer: { types: ['Files'], dropEffect: 'none' } }
+  h.doc.dispatchEvent(evChat)
+  assert.equal(evChat.defaultPrevented, false)
+
+  // 2) Active Focus Float vertical drag handle disables drop target highlight
+  h.state.ffDragActive = true
+  const evBusy = { type: 'dragover', target: ffBtn, clientX: 40, clientY: 160, dataTransfer: { types: ['Files'], dropEffect: 'none' } }
+  h.doc.dispatchEvent(evBusy)
+  assert.equal(evBusy.defaultPrevented, false)
+  assert.equal(ffBtn.hasAttribute('data-se-drop-over'), false)
+  h.state.ffDragActive = false
+
+  // 3) Failed /api/bot send keeps bar open with visible error and preserves input text
+  h.doc.dispatchEvent({
+    type: 'drop',
+    target: ffBtn,
+    clientX: 40,
+    clientY: 160,
+    dataTransfer: { types: ['text/plain'], files: [], getData: k => (k === 'text/plain' ? 'Retry draft' : '') },
+  })
+  const bar = h.doc.querySelector('[data-se-drop-bar]')
+  assert.ok(bar)
+  bar.dispatchEvent({ type: 'submit', bubbles: true })
+  await new Promise(r => setTimeout(r, 20))
+  const barAfter = h.doc.querySelector('[data-se-drop-bar]')
+  assert.ok(barAfter, 'bar must remain open when /api/bot returns ok:false')
+  assert.ok(barAfter.textContent.includes('Host busy'), 'error message must be shown inline')
+  assert.equal(barAfter.querySelector('input').value, 'Retry draft', 'draft text must be preserved on error')
+  assert.equal(barAfter.querySelector('input').disabled, false, 'input must re-enable for retry')
+
+  h.env.seAmbientDropDispose()
+})

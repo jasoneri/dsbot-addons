@@ -10,6 +10,7 @@ The project follows [Semantic Versioning](https://semver.org/).
 - Sidebar Enhance: a paired up/down move row inside the section context menu reorders groups without closing the menu, keeps rapid clicks in order, and scrolls the moved group to the top of the sidebar list.
 - Sidebar Enhance: Workspace Lens lets you save hidden sections, Focus Float rooms, and an optional default room as named presets in Settings and switch between them atomically from a sidebar capsule.
 - Sidebar Enhance: Signal-Only Collapse Curtain adds a Settings switch and group-header toggle that folds intermediate bot chatter and tool progress between deterministic anchors (user messages, media/files/receipts, `ask_user`/approval cards, turn-final bot replies, and live streams) into an inline expandable divider.
+- Sidebar Enhance: Ambient Drop-to-Room highlights Focus Float capsules, collapsed section pills, and sidebar rows on dragover, opens a 1-line inline compose bar on drop to stage attachments and send silently through `/api/bot` without switching rooms or disturbing scroll, and shows a top confirmation toast with a one-click jump action.
 - Todolist: every expanded todo now shows a three-line plain-language receipt (original words, where it is stuck, and the suggested reply) with a five-button reply strip: accept, resume, complete, reword, or drop with undo. Showing the receipt writes nothing on its own.
 
 ## [0.1.0] - 2026-12-05

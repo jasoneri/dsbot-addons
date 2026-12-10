@@ -41,6 +41,11 @@ const SE_CURTAIN_TOGGLE_ATTR = "data-se-curtain-toggle";
 /** Menu top-right icon flyout & Room Peek card stamped by 82-menu-flyout-peek. */
 const SE_MENU_FLYOUT_ATTR = "data-se-menu-flyout";
 const SE_PEEK_CARD_ATTR = "data-se-peek-card";
+/** Ambient Drop-to-Room hover target, compose bar & toast stamped by 83-ambient-drop. */
+const SE_DROP_OVER_ATTR = "data-se-drop-over";
+const SE_DROP_BAR_ATTR = "data-se-drop-bar";
+const SE_DROP_TOAST_ATTR = "data-se-drop-toast";
+const SE_DROP_ACTIVE_ATTR = "data-se-drop-active";
 
 /** The observer watches `class`; identity writes must not schedule another pass. */
 function setAttrOnce(el, name, value) {
@@ -70,7 +75,9 @@ function recIsOwnMutation(rec) {
     rec.attributeName === SE_FF_EXTRACTED_ATTR ||
     rec.attributeName === SE_CURTAIN_HIDDEN_ATTR ||
     rec.attributeName === SE_CURTAIN_EMPTY_ATTR ||
-    rec.attributeName === SE_CURTAIN_UNCHAIN_ATTR
+    rec.attributeName === SE_CURTAIN_UNCHAIN_ATTR ||
+    rec.attributeName === SE_DROP_OVER_ATTR ||
+    rec.attributeName === SE_DROP_ACTIVE_ATTR
   )) return true;
   var nodes = [n];
   if (rec.type === "childList") {
@@ -117,7 +124,9 @@ function recIsOwnMutation(rec) {
       el.hasAttribute(SE_CURTAIN_DIVIDER_ATTR) ||
       el.hasAttribute(SE_CURTAIN_TOGGLE_ATTR) ||
       el.hasAttribute(SE_MENU_FLYOUT_ATTR) ||
-      el.hasAttribute(SE_PEEK_CARD_ATTR)
+      el.hasAttribute(SE_PEEK_CARD_ATTR) ||
+      el.hasAttribute(SE_DROP_BAR_ATTR) ||
+      el.hasAttribute(SE_DROP_TOAST_ATTR)
     )) return true;
     if (el.closest && el.closest("[" + SE_SCROLLJUMP_LAYER_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_UPD_LAYER_ATTR + "]")) return true;
@@ -130,6 +139,8 @@ function recIsOwnMutation(rec) {
     if (el.closest && el.closest("[" + SE_CURTAIN_TOGGLE_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_MENU_FLYOUT_ATTR + "]")) return true;
     if (el.closest && el.closest("[" + SE_PEEK_CARD_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_DROP_BAR_ATTR + "]")) return true;
+    if (el.closest && el.closest("[" + SE_DROP_TOAST_ATTR + "]")) return true;
     /* 宿主 rail 升级钮被浮层吸收时加的类（我们写的），其 class 变化不能反过来
      * 触发 pass，否则形成自激。 */
     if (el.classList && el.classList.contains("se-upd-absorbed")) return true;

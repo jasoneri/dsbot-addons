@@ -48,6 +48,7 @@ Keep every collapsed session recognizable with live name pills, extend sections 
 | **Smart ranking & layout** | Orders grouped and ungrouped queues independently by urgency and moves Ungrouped after named sections. | Toggleable in the Sidebar Enhance tab; falls back to native order when disabled. |
 | **Four scroll corners & Focus Float** | Adds top/bottom/prev-section/next-section jump triangles and extracts frequent groups into a body-level floating rail that survives sidebar collapse. | Extracted rows hide cleanly in place and return immediately when restored or disabled. |
 | **Signal-only collapse curtain** | Folds consecutive intermediate bot chatter and tool-progress events in group chats into a muted inline divider that expands/collapses in place, synced via Settings and a group-header toggle. | Always keeps user messages, media/files/receipts, `ask_user`/approval cards, turn-final bot replies, live streams, and unclassifiable items; restores DOM tracelessly when disabled. |
+| **Ambient drop-to-room** | Dragging images, files, or text onto Focus Float capsules, collapsed section pills, or sidebar rows highlights the drop target and opens a 1-line inline compose bar to deliver silently via `/api/bot` with a top confirmation toast and one-click jump. | Never switches the active conversation or alters scroll position; cancels cleanly on `Esc` or outside click and tears down all drag listeners on dispose. |
 
 </details>
 
