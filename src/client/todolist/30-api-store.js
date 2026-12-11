@@ -22,7 +22,13 @@
       };
     }
     function setDone(id, done) {
-      return (items) => items.map((x) => (x.id === id ? { ...x, done: !!done } : x));
+      const nextDone = !!done;
+      return (items) => {
+        const base = Array.isArray(items) ? items : [];
+        const target = base.find((x) => x.id === id);
+        if (!target || !!target.done === nextDone) return base;
+        return base.map((x) => (x.id === id ? { ...x, done: nextDone } : x));
+      };
     }
     function setText(id, text) {
       const t = clipText(text);

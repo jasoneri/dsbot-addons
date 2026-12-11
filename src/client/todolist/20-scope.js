@@ -135,15 +135,31 @@
       });
     }
 
+    function itemsUnchanged(prev, next) {
+      if (prev === next) return true;
+      if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) return false;
+      for (let i = 0; i < prev.length; i++) {
+        const a = prev[i], b = next[i];
+        if (!a || !b) return false;
+        if (a.id !== b.id || a.text !== b.text || !!a.done !== !!b.done ||
+            (Number(a.order) || 0) !== (Number(b.order) || 0) || a.source !== b.source) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     // Replaying a pure mutation on a fresh revision preserves intent after a 409 conflict.
     async function mutateAndSave(mutation) {
       if (store.scopeState !== "ready") return false;
       const ctx = captureCtx();
       const run = async () => {
         if (!ctxLive(ctx)) return false;
+        const nextItems = mutation(store.items);
+        if (!Array.isArray(nextItems) || itemsUnchanged(store.items, nextItems)) return true;
         let res;
         try {
-          res = await put(ctx, store.rev, mutation(store.items));
+          res = await put(ctx, store.rev, nextItems);
         } catch (e) {
           if (!ctxLive(ctx)) return false;
           store.error = { phase: "save", msg: e && e.message ? e.message : "保存失败" };
@@ -158,7 +174,13 @@
               const base = Array.isArray(d.items) ? d.items : store.items;
               const baseRev = typeof d.rev === "number" ? d.rev : store.rev;
               if (d.contexts && typeof d.contexts === "object") store.contexts = d.contexts;
-              res = await put(ctx, baseRev, mutation(base));
+              const retried = mutation(base);
+              if (!Array.isArray(retried) || itemsUnchanged(base, retried)) {
+                adoptState({ rev: baseRev, items: base, contexts: d.contexts });
+                render();
+                return true;
+              }
+              res = await put(ctx, baseRev, retried);
             }
           } catch (e) {
             if (!ctxLive(ctx)) return false;

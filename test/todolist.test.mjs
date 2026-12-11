@@ -626,3 +626,533 @@ test('todolist receipt: zombie accept and 5-button strip are absent from bundle 
   assert.ok(panelSrc.includes('tdl-del'), 'delete row button preserved')
   assert.ok(panelSrc.includes('tdl-expand-text'), 'inline textarea editor preserved')
 })
+
+// ---- UX-1 follow-ups: ctx-chip border-box & done-row idempotent write ----
+
+function createTodolistBundleDom(fetchImpl) {
+  const selectorsMatch = (el, sel) => {
+    const s = String(sel).trim()
+    if (!s) return false
+    if (s.includes(',')) return s.split(',').some(part => selectorsMatch(el, part))
+    // Support simple attribute/class/descendant selectors used by todolist client.
+    const parts = s.split(/\s+/)
+    const matchSimple = (node, simple) => {
+      if (!node || node.nodeType !== 1) return false
+      let rest = simple
+      while (rest.length) {
+        if (rest.startsWith('.')) {
+          const m = rest.match(/^\.([A-Za-z0-9_-]+)/)
+          if (!m) return false
+          const cls = String(node.className || '').split(/\s+/)
+          if (!cls.includes(m[1])) return false
+          rest = rest.slice(m[0].length)
+        } else if (rest.startsWith('[')) {
+          const m = rest.match(/^\[([^=\]]+)(?:="([^"]*)")?\]/)
+          if (!m) return false
+          if (!node.hasAttribute(m[1])) return false
+          if (m[2] !== undefined && node.getAttribute(m[1]) !== m[2]) return false
+          rest = rest.slice(m[0].length)
+        } else if (rest.startsWith('#')) {
+          const m = rest.match(/^#([A-Za-z0-9_-]+)/)
+          if (!m || node.id !== m[1]) return false
+          rest = rest.slice(m[0].length)
+        } else {
+          const m = rest.match(/^([A-Za-z0-9_-]+)/)
+          if (!m || node.tagName !== m[1].toUpperCase()) return false
+          rest = rest.slice(m[0].length)
+        }
+      }
+      return true
+    }
+    if (!matchSimple(el, parts[parts.length - 1])) return false
+    let cur = el.parentNode
+    for (let i = parts.length - 2; i >= 0; i--) {
+      while (cur && !matchSimple(cur, parts[i])) cur = cur.parentNode
+      if (!cur) return false
+      cur = cur.parentNode
+    }
+    return true
+  }
+
+  class DomNode {
+    constructor(tag, doc) {
+      this.nodeType = tag === '#text' ? 3 : 1
+      this.tagName = String(tag).toUpperCase()
+      this.ownerDocument = doc
+      this.attributes = new Map()
+      this.children = []
+      this.parentNode = null
+      this.listeners = new Map()
+      this.style = {
+        setProperty(k, v) { this[k] = v },
+        removeProperty(k) { delete this[k] },
+      }
+      this.dataset = new Proxy({}, {
+        get: (_, prop) => this.getAttribute('data-' + String(prop).replace(/[A-Z]/g, m => '-' + m.toLowerCase())) ?? undefined,
+        set: (_, prop, val) => {
+          this.setAttribute('data-' + String(prop).replace(/[A-Z]/g, m => '-' + m.toLowerCase()), String(val))
+          return true
+        },
+        deleteProperty: (_, prop) => {
+          this.removeAttribute('data-' + String(prop).replace(/[A-Z]/g, m => '-' + m.toLowerCase()))
+          return true
+        },
+      })
+      this.hidden = false
+      this.disabled = false
+      this.readOnly = false
+      this.checked = false
+      this.value = ''
+      this.rows = 1
+      this.id = ''
+      this._textContent = ''
+      this.classList = {
+        add: (...names) => {
+          const set = new Set(String(this.className || '').split(/\s+/).filter(Boolean))
+          for (const n of names) set.add(n)
+          this.className = [...set].join(' ')
+        },
+        remove: (...names) => {
+          const rmSet = new Set(names)
+          this.className = String(this.className || '').split(/\s+/).filter(c => c && !rmSet.has(c)).join(' ')
+        },
+        toggle: (name, force) => {
+          const has = this.classList.contains(name)
+          const on = force === undefined ? !has : !!force
+          if (on) this.classList.add(name)
+          else this.classList.remove(name)
+          return on
+        },
+        contains: (name) => String(this.className || '').split(/\s+/).filter(Boolean).includes(name),
+      }
+    }
+    get isConnected() {
+      let cur = this
+      while (cur) {
+        if (cur === this.ownerDocument.documentElement) return true
+        cur = cur.parentNode
+      }
+      return false
+    }
+    get childNodes() { return this.children }
+    get firstChild() { return this.children[0] || null }
+    get lastChild() { return this.children[this.children.length - 1] || null }
+    get nextSibling() {
+      if (!this.parentNode) return null
+      const idx = this.parentNode.children.indexOf(this)
+      return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null
+    }
+    get parentElement() { return this.parentNode }
+    set className(v) { this.setAttribute('class', String(v || '')) }
+    get className() { return this.getAttribute('class') || '' }
+    set textContent(v) {
+      this._textContent = String(v == null ? '' : v)
+      this.children = []
+    }
+    get textContent() {
+      if (this.nodeType === 3) return this._textContent
+      return this.children.length ? this.children.map(c => c.textContent).join('') : this._textContent
+    }
+    setAttribute(k, v) {
+      const key = String(k)
+      const val = String(v)
+      this.attributes.set(key, val)
+      if (key === 'id') this.id = val
+    }
+    getAttribute(k) {
+      const key = String(k)
+      return this.attributes.has(key) ? this.attributes.get(key) : null
+    }
+    hasAttribute(k) { return this.attributes.has(String(k)) }
+    removeAttribute(k) { this.attributes.delete(String(k)) }
+    toggleAttribute(k, force) {
+      const has = this.hasAttribute(k)
+      const on = force === undefined ? !has : !!force
+      if (on) this.setAttribute(k, '')
+      else this.removeAttribute(k)
+      return on
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child)
+      child.parentNode = this
+      this.children.push(child)
+      return child
+    }
+    append(...nodes) {
+      for (const n of nodes) this.appendChild(typeof n === 'string' ? this.ownerDocument.createTextNode(n) : n)
+    }
+    insertBefore(child, ref) {
+      if (child.parentNode) child.parentNode.removeChild(child)
+      child.parentNode = this
+      if (!ref) { this.children.push(child); return child }
+      const idx = this.children.indexOf(ref)
+      if (idx === -1) this.children.push(child)
+      else this.children.splice(idx, 0, child)
+      return child
+    }
+    removeChild(child) {
+      const idx = this.children.indexOf(child)
+      if (idx >= 0) {
+        this.children.splice(idx, 1)
+        child.parentNode = null
+      }
+      return child
+    }
+    remove() {
+      if (this.parentNode) this.parentNode.removeChild(this)
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) || []
+      list.push(fn)
+      this.listeners.set(type, list)
+    }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type) || []
+      this.listeners.set(type, list.filter(x => x !== fn))
+    }
+    dispatchEvent(evt) {
+      const list = this.listeners.get(evt.type) || []
+      for (const fn of [...list]) fn(evt)
+      return true
+    }
+    querySelectorAll(sel) {
+      const out = []
+      const walk = (n) => {
+        for (const c of n.children) {
+          if (c.nodeType === 1 && selectorsMatch(c, sel)) out.push(c)
+          walk(c)
+        }
+      }
+      walk(this)
+      return out
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null }
+    closest(sel) {
+      let cur = this
+      while (cur) {
+        if (cur.nodeType === 1 && selectorsMatch(cur, sel)) return cur
+        cur = cur.parentNode
+      }
+      return null
+    }
+    contains(other) {
+      let cur = other
+      while (cur) {
+        if (cur === this) return true
+        cur = cur.parentNode
+      }
+      return false
+    }
+    getBoundingClientRect() { return { left: 100, right: 320, top: 10, bottom: 48, width: 220, height: 38 } }
+    focus() { this.ownerDocument.activeElement = this }
+  }
+
+  const document = {
+    documentElement: null,
+    head: null,
+    body: null,
+    activeElement: null,
+    listeners: new Map(),
+    createElement(tag) { return new DomNode(tag, document) },
+    createElementNS(_ns, tag) { return new DomNode(tag, document) },
+    createTextNode(text) {
+      const n = new DomNode('#text', document)
+      n._textContent = String(text)
+      return n
+    },
+    querySelector(sel) { return document.documentElement.querySelector(sel) },
+    querySelectorAll(sel) { return document.documentElement.querySelectorAll(sel) },
+    getElementById(id) { return document.documentElement.querySelector('#' + id) },
+    addEventListener(type, fn) {
+      const list = document.listeners.get(type) || []
+      list.push(fn)
+      document.listeners.set(type, list)
+    },
+    removeEventListener(type, fn) {
+      const list = document.listeners.get(type) || []
+      document.listeners.set(type, list.filter(x => x !== fn))
+    },
+    dispatchEvent() { return true },
+  }
+  document.documentElement = new DomNode('html', document)
+  document.head = document.documentElement.appendChild(new DomNode('head', document))
+  document.body = document.documentElement.appendChild(new DomNode('body', document))
+
+  const head = document.createElement('div')
+  head.className = 'bt-head'
+  const island = document.createElement('div')
+  island.className = 'bt-island'
+  head.appendChild(island)
+  const side = document.createElement('div')
+  side.className = 'bt-side'
+  const roomRow = document.createElement('div')
+  roomRow.setAttribute('aria-current', 'page')
+  roomRow.setAttribute('data-room-id', 'room-1')
+  roomRow.setAttribute('title', 'Test Room')
+  side.appendChild(roomRow)
+  document.body.append(head, side)
+
+  const windowObj = {
+    innerWidth: 1280,
+    innerHeight: 900,
+    addEventListener() {},
+    removeEventListener() {},
+    localStorage: {
+      getItem(k) {
+        if (k === 'dsbot-addons:components') {
+          return JSON.stringify({ sidebarEnhance: false, groupTree: false, todolist: true })
+        }
+        return null
+      },
+      setItem() {},
+    },
+    __ModuleLoader__: {
+      load(def) { windowObj.__def = def },
+    },
+  }
+
+  return {
+    document,
+    window: windowObj,
+    fetch: fetchImpl,
+    getComputedStyle: () => ({ position: 'static', lineHeight: '19', paddingTop: '0', paddingBottom: '0', borderTopWidth: '0', borderBottomWidth: '0' }),
+  }
+}
+
+async function mountTodolistFromBundle(fetchImpl) {
+  const source = await readFile(clientBundleUrl, 'utf8')
+  const env = createTodolistBundleDom(fetchImpl)
+  const fn = new Function(
+    'window', 'document', 'fetch', 'getComputedStyle', 'CustomEvent', 'CSS',
+    source,
+  )
+  fn(
+    env.window,
+    env.document,
+    env.fetch,
+    env.getComputedStyle,
+    class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail } },
+    { escape: (v) => String(v) },
+  )
+  const react = {
+    createElement: () => null,
+    useState: v => [typeof v === 'function' ? v() : v, () => {}],
+    useSyncExternalStore: (_s, g) => g(),
+    useEffect: () => {},
+    useRef: v => ({ current: v }),
+  }
+  const exported = env.window.__def.factory(spec => (spec === 'react' ? react : {}))
+  const disposers = []
+  const ctx = {
+    effect(eff) {
+      const d = eff()
+      if (typeof d === 'function') disposers.push(d)
+      return d
+    },
+    slots: {
+      inject() { return () => {} },
+      register() { return () => {} },
+    },
+    plugin(cfg) {
+      const scopeDisposers = []
+      const scope = {
+        effect(eff) {
+          const d = eff()
+          if (typeof d === 'function') scopeDisposers.push(d)
+          return d
+        },
+        slots: ctx.slots,
+      }
+      cfg.apply(scope)
+      return { dispose() { for (const d of scopeDisposers) d() } }
+    },
+  }
+  const rootDispose = exported.apply(ctx)
+  // Let initial load() settle.
+  await new Promise(r => setTimeout(r, 20))
+  return {
+    env,
+    dispose() {
+      rootDispose()
+      for (const d of disposers) d()
+    },
+  }
+}
+
+test('todolist CSS: .tdl-ctx-chip enforces border-box so .bt-tag padding never overflows card border', async () => {
+  const source = await readFile(clientBundleUrl, 'utf8')
+  const chipsMatch = source.match(/\.tdl-ctx-chips\{([^}]*)\}/)
+  const chipMatch = source.match(/\.tdl-ctx-chip\{([^}]*)\}/)
+  assert.ok(chipsMatch, '.tdl-ctx-chips CSS rule must exist in bundle')
+  assert.ok(chipMatch, '.tdl-ctx-chip CSS rule must exist in bundle')
+
+  const chipsRule = chipsMatch[1]
+  const chipRule = chipMatch[1]
+  assert.match(chipsRule, /\bmin-width\s*:\s*0\b/, '.tdl-ctx-chips must allow flex shrinking via min-width:0')
+  assert.match(chipRule, /\bbox-sizing\s*:\s*border-box\b/, '.tdl-ctx-chip must use border-box to absorb .bt-tag horizontal padding')
+  assert.match(chipRule, /\bmin-width\s*:\s*0\b/, '.tdl-ctx-chip must set min-width:0')
+  assert.match(chipRule, /\bmax-width\s*:\s*100%(?=[;\s]|$)/, '.tdl-ctx-chip must clamp max-width to 100%')
+
+  // Box-model verification against host .bt-tag { padding: 1px 6px } inside a 300px card inner width:
+  // content-box would add 12px padding past 100% (4px past 8px card padding), while border-box stays at 300px.
+  const hostTagHorizontalPadding = 6 * 2
+  const cardInnerWidth = 300
+  const unclippedChipTextWidth = 420
+  const hasBorderBox = /\bbox-sizing\s*:\s*border-box\b/.test(chipRule)
+  const renderedBorderBoxWidth = hasBorderBox
+    ? Math.min(unclippedChipTextWidth + hostTagHorizontalPadding, cardInnerWidth)
+    : Math.min(unclippedChipTextWidth, cardInnerWidth) + hostTagHorizontalPadding
+  assert.equal(renderedBorderBoxWidth, cardInnerWidth, 'chip border-box must not overflow card content width')
+})
+
+test('todolist PUT /todos is idempotent for already-done rows and unchanged item sets', async t => {
+  const directory = await temporaryDirectory(t)
+  const { todos, dispose } = registerPlugin({ dataPath: join(directory, 'todos.json') })
+  t.after(dispose)
+
+  const initial = await (await todos(todosRequest('PUT', 'room-1', {
+    rev: 0,
+    items: [todo('done-1', 'Already finished item')],
+  }))).json()
+  assert.equal(initial.rev, 1)
+
+  const markedDone = await (await todos(todosRequest('PUT', 'room-1', {
+    rev: 1,
+    items: [{ ...initial.items[0], done: true }],
+  }))).json()
+  assert.equal(markedDone.rev, 2)
+  assert.equal(markedDone.items[0].done, true)
+  const doneUpdatedAt = markedDone.items[0].updatedAt
+
+  // Re-sending the exact same done state must be idempotent (no rev bump, no updatedAt churn).
+  const idempotent = await todos(todosRequest('PUT', 'room-1', {
+    rev: 2,
+    items: [markedDone.items[0]],
+  }))
+  assert.equal(idempotent.status, 200)
+  const idempotentBody = await idempotent.json()
+  assert.equal(idempotentBody.ok, true)
+  assert.equal(idempotentBody.rev, 2, 're-PUTting an unchanged done row must not bump rev')
+  assert.equal(idempotentBody.items[0].updatedAt, doneUpdatedAt)
+
+  // Positive control: actually toggling done back to false MUST bump rev.
+  const toggled = await (await todos(todosRequest('PUT', 'room-1', {
+    rev: 2,
+    items: [{ ...markedDone.items[0], done: false }],
+  }))).json()
+  assert.equal(toggled.rev, 3, 'real state change must still increment rev')
+  assert.equal(toggled.items[0].done, false)
+})
+
+test('todolist client: done-row idempotent write sends zero PUTs on redundant check or 409-converged done state', async t => {
+  const requests = []
+  let scenario = 'idle'
+  let serverState = {
+    rev: 2,
+    items: [
+      {
+        id: 'done-1',
+        text: 'Already checked item',
+        done: true,
+        order: 1,
+        actor: 'user',
+        source: 'user',
+        createdAt: '2026-12-11T00:00:00.000Z',
+        updatedAt: '2026-12-11T00:00:00.000Z',
+      },
+      {
+        id: 'open-1',
+        text: 'Open item for 409 convergence',
+        done: false,
+        order: 2,
+        actor: 'user',
+        source: 'user',
+        createdAt: '2026-12-11T00:00:00.000Z',
+        updatedAt: '2026-12-11T00:00:00.000Z',
+      },
+    ],
+    contexts: {},
+  }
+
+  const fetchMock = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase()
+    const body = init.body ? JSON.parse(init.body) : null
+    requests.push({ url: String(url), method, body })
+    if (String(url).startsWith('/api/dsbot-addons/components')) {
+      return new Response(JSON.stringify({
+        ok: true,
+        rev: 0,
+        components: { sidebarEnhance: false, groupTree: false, todolist: true },
+        hostActive: { sidebarEnhance: true, groupTree: true, todolist: true },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (method === 'GET') {
+      return new Response(JSON.stringify({ ok: true, scope: 'room-1', ...serverState }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (method === 'PUT') {
+      if (scenario === 'conflict-already-done') {
+        scenario = 'after-conflict'
+        serverState = {
+          ...serverState,
+          rev: 3,
+          items: serverState.items.map(it => (it.id === 'open-1' ? { ...it, done: true } : it)),
+        }
+        return new Response(JSON.stringify({ ok: false, error: { code: 'dsbot-todolist/stale-rev' } }), {
+          status: 409,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      serverState = { ...serverState, rev: body.rev + 1, items: body.items }
+      return new Response(JSON.stringify({ ok: true, scope: 'room-1', rev: serverState.rev, items: serverState.items }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 })
+  }
+
+  const mounted = await mountTodolistFromBundle(fetchMock)
+  t.after(() => mounted.dispose())
+
+  const panel = mounted.env.document.querySelector('#dsbot-todolist-panel')
+  assert.ok(panel, 'todolist panel must mount')
+  const putCount = () => requests.filter(r => r.method === 'PUT' && r.url.includes('/api/dsbot-todolist/todos')).length
+
+  // 1) Re-dispatching change with checked=true on an already-done row must send 0 PUTs.
+  const doneWrap = panel.querySelector('.tdl-row-wrap[data-dtid="done-1"]')
+  assert.ok(doneWrap, 'done row must render')
+  const doneCheck = doneWrap.querySelector('.tdl-check')
+  assert.equal(doneCheck.checked, true)
+  doneCheck.checked = true
+  doneCheck.dispatchEvent({ type: 'change', target: doneCheck })
+  await new Promise(r => setTimeout(r, 20))
+  assert.equal(putCount(), 0, 'redundant change on already-done row must emit zero PUT requests')
+  assert.equal(mounted.env.window.__DSH_TODOLIST_STATE__().rev, 2)
+
+  // 2) Checking an open row that hits 409 where remote state is ALREADY done must adopt rev=3 with no 2nd PUT.
+  scenario = 'conflict-already-done'
+  const openWrap = panel.querySelector('.tdl-row-wrap[data-dtid="open-1"]')
+  assert.ok(openWrap, 'open row must render')
+  const openCheck = openWrap.querySelector('.tdl-check')
+  openCheck.checked = true
+  openCheck.dispatchEvent({ type: 'change', target: openCheck })
+  await new Promise(r => setTimeout(r, 30))
+  assert.equal(putCount(), 1, '409 recovery when remote row is already done must not send a redundant 2nd PUT')
+  assert.equal(mounted.env.window.__DSH_TODOLIST_STATE__().rev, 3)
+  assert.equal(
+    mounted.env.window.__DSH_TODOLIST_STATE__().items.find(x => x.id === 'open-1').done,
+    true,
+  )
+
+  // 3) Positive control: actually unchecking a done row sends 1 PUT and bumps rev.
+  const beforeUncheckPuts = putCount()
+  const updatedOpenCheck = panel.querySelector('.tdl-row-wrap[data-dtid="open-1"] .tdl-check')
+  updatedOpenCheck.checked = false
+  updatedOpenCheck.dispatchEvent({ type: 'change', target: updatedOpenCheck })
+  await new Promise(r => setTimeout(r, 20))
+  assert.equal(putCount(), beforeUncheckPuts + 1, 'real toggle from done=true to done=false must send 1 PUT')
+  assert.equal(mounted.env.window.__DSH_TODOLIST_STATE__().rev, 4)
+})

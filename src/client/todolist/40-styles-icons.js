@@ -247,8 +247,8 @@
 .tdl-ctx-key{flex:none;color:var(--bt-ink-3);white-space:nowrap}
 .tdl-ctx-val{flex:1 1 auto;min-width:0;color:var(--bt-ink-2);display:-webkit-box;
   -webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.tdl-ctx-chips{display:flex;flex-wrap:wrap;gap:3px;margin:2px 0 0}
-.tdl-ctx-chip{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tdl-ctx-chips{display:flex;flex-wrap:wrap;gap:3px;margin:2px 0 0;min-width:0}
+.tdl-ctx-chip{box-sizing:border-box;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tdl-ctx-foot{margin:4px 0 0;color:var(--bt-ink-3);font-variant-numeric:tabular-nums;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 

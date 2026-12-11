@@ -374,6 +374,7 @@
       check.setAttribute("aria-label", (item.done ? "取消完成：" : "标记完成：") + item.text);
       check.addEventListener("change", () => {
         editing.delete(item.id);
+        if (!!cur.done === !!check.checked) return;
         mutateAndSave(setDone(item.id, check.checked));
       });
       checkWrap.appendChild(check);
