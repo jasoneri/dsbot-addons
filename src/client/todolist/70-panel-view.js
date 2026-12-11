@@ -343,8 +343,7 @@
       } catch (_) { return ""; }
     }
 
-    // One delete path shared by the row trash button and the receipt strip, so
-    // both keep the same undo offer and snapshot restore.
+    // Delete a todo row and expose the ephemeral undo bar with snapshot restore.
     function removeRow(item) {
       editing.delete(item.id);
       const ctx = captureCtx();
@@ -525,40 +524,9 @@
         resumeSend.setAttribute("aria-label", "发送恢复推进");
         resumeBar.append(resumeTargetEl, resumeNote, resumeCopy, resumeSend);
 
-        // Receipt card: three plain-language lines plus the five-reply strip.
-        // It renders for every row, including hand-written items with no
-        // snapshot, and it never writes anything by merely appearing.
-        const receiptDeps = {
-          liveItem: () => cur,
-          liveContext: () => store.contexts[String(item.id)] || null,
-          liveItems: () => store.items,
-          accept: (card) => {
-            if (store.scopeState !== "ready") return;
-            tdlReceiptAccept(card, store.items, receipt, {
-              add: (text) => mutateAndSave(addItem(text)),
-            }, clipText);
-          },
-          resume: () => {
-            if (cur.done || !canResume(cur)) {
-              if (open) setPanelFeedback("info", "请切到具体会话后再恢复推进", { autoHideMs: 4000 });
-              return;
-            }
-            sendResume(cur, "", null);
-          },
-          complete: () => {
-            if (store.scopeState !== "ready") return;
-            mutateAndSave(setDone(cur.id, true));
-          },
-          edit: () => {
-            if (store.scopeState !== "ready" || !expandText) return;
-            try { expandText.focus(); expandText.select(); } catch (_) {}
-          },
-          remove: () => {
-            if (store.scopeState !== "ready") return;
-            removeRow(cur);
-          },
-        };
-        receipt = tdlReceiptBuild(document, cur, store.contexts[String(item.id)] || null, receiptDeps, clipText, store.items);
+        // Compact three-line plain-language receipt (read-only); users act via
+        // the existing row controls (checkbox, resume button, textarea, delete).
+        receipt = tdlReceiptBuild(document, cur, store.contexts[String(item.id)] || null, clipText);
         ctxCard = receipt.root;
         receiptDetail = document.createElement("div");
         receiptDetail.className = "tdl-receipt-detail";
@@ -566,7 +534,7 @@
 
         syncReceiptCard = () => {
           const context = store.contexts[String(item.id)] || null;
-          const card = tdlReceiptCard(cur, context, clipText, store.items);
+          const card = tdlReceiptCard(cur, context, clipText);
           tdlReceiptUpdate(receipt, card);
           receiptDetail.textContent = "";
           if (context) {
@@ -600,25 +568,6 @@
               foot.textContent = parts.join(" · ");
               receiptDetail.appendChild(foot);
             }
-          }
-          const writable = store.scopeState === "ready";
-          const button = receipt.buttons;
-          if (button.accept) button.accept.disabled = !writable || !!card.inList;
-          if (button.complete) button.complete.disabled = !writable;
-          if (button.edit) button.edit.disabled = !writable;
-          if (button.remove) button.remove.disabled = !writable;
-          if (button.resume) {
-            button.resume.disabled = !!cur.done || !canResume(cur);
-            const why = canResume(cur) ? "恢复推进" : "请切到具体会话后再恢复推进";
-            if (button.resume.getAttribute("title") !== why) button.resume.setAttribute("title", why);
-          }
-          // A disabled button must never keep the recommended mark, and the
-          // disabled state must be exposed to assistive tech.
-          for (const entry of Object.values(button)) {
-            if (!entry) continue;
-            if (entry.disabled) entry.setAttribute("aria-disabled", "true");
-            else entry.removeAttribute("aria-disabled");
-            if (entry.disabled && entry.hasAttribute("data-rec")) entry.removeAttribute("data-rec");
           }
         };
 

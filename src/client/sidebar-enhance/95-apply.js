@@ -179,11 +179,6 @@ function seNewPassCore() {
       /* Focus float must not affect other layers. */
     }
     try {
-      syncWorkspaceLens();
-    } catch {
-      /* Workspace lens must not affect other layers. */
-    }
-    try {
       syncCollapseCurtain();
     } catch {
       /* Collapse curtain must not affect other layers. */
@@ -296,8 +291,6 @@ function seSetupStorage(ctx, core) {
         e.key !== SE_FOCUS_FLOAT_ENABLED_KEY &&
         e.key !== SE_FOCUS_FLOAT_ROOMS_KEY &&
         e.key !== SE_FOCUS_FLOAT_HEIGHT_KEY &&
-        e.key !== SE_LENS_LIST_KEY &&
-        e.key !== SE_LENS_ACTIVE_KEY &&
         e.key !== SE_CURTAIN_ENABLED_KEY) return;
     core.runNow();
   };
@@ -309,7 +302,6 @@ function seSetupStorage(ctx, core) {
       window.addEventListener("storage", onUnreadSignal);
       window.addEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
       window.addEventListener(SE_FOCUS_FLOAT_EVENT, onFocusSignal);
-      window.addEventListener(SE_LENS_EVENT, onFocusSignal);
       window.addEventListener(SE_CURTAIN_EVENT, onFocusSignal);
     }
   } catch {
@@ -321,7 +313,6 @@ function seSetupStorage(ctx, core) {
         window.removeEventListener("storage", onUnreadSignal);
         window.removeEventListener(SE_FOCUS_CHANGE_EVENT, onFocusSignal);
         window.removeEventListener(SE_FOCUS_FLOAT_EVENT, onFocusSignal);
-        window.removeEventListener(SE_LENS_EVENT, onFocusSignal);
         window.removeEventListener(SE_CURTAIN_EVENT, onFocusSignal);
       }
     } catch (e) {
@@ -649,8 +640,6 @@ function seTeardownDom(core) {
   try { seUpdDispose(); } catch (eUpd) {}
   /* Focus Float 浮层清理（layer/RO/rAF/模块态）。 */
   try { seFocusFloatDispose(); } catch (eFf) {}
-  /* Workspace Lens 胶囊清理。 */
-  try { seLensDispose(); } catch (eLn) {}
   /* Signal-only collapse curtain cleanup. */
   try { seCurtainDispose(); } catch (eCu) {}
   /* Menu top-right icon flyout & Room Peek cleanup. */

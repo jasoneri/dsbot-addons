@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -1572,193 +1572,37 @@ test('scroll-jump A1: dispose clears pending active timer and removes layer clea
   assert.equal(h.doc.querySelector('[data-se-scroll-jump-layer]'), null)
 })
 
-async function lensApi() {
+test('workspace-lens: removed from client bundle, settings schema, and DOM without breaking existing settings load', async t => {
   const source = await readFile(clientUrl, 'utf8')
-  const startMarker = '// >>> LENS-CORE'
-  const endMarker = '// <<< LENS-CORE'
-  const start = source.indexOf(startMarker)
-  const end = source.indexOf(endMarker)
-  assert.notEqual(start, -1, 'LENS-CORE start marker must exist')
-  assert.notEqual(end, -1, 'LENS-CORE end marker must exist')
-  const core = source.slice(start, end)
-  return new Function(
-    `${core}\nreturn { seLensNormalizeList, seLensSaveSnapshot, seLensRename, seLensDelete, seLensNext, seLensApplyAtomic }`
-  )()
-}
+  assert.equal(source.includes('LENS-CORE'), false, 'LENS-CORE must be removed from client bundle')
+  assert.equal(source.includes('data-se-lens-pill'), false, 'no .se-lens-pill attribute may remain in client bundle')
+  assert.equal(source.includes('se-lens-pill'), false, 'no .se-lens-pill class may remain in client bundle')
+  assert.equal(source.includes('workspace-lenses'), false, 'workspace-lenses key must be removed from client bundle')
+  assert.equal(source.includes('syncWorkspaceLens'), false, 'syncWorkspaceLens must be removed from client bundle')
 
-test('workspace-lens: CRUD save/rename/delete/next preserves snapshot shape', async () => {
-  const lens = await lensApi()
-  const r1 = lens.seLensSaveSnapshot([], 'Deep Focus', {
-    hiddenSections: ['sec-a', 'sec-a', 'sec-b'],
-    focusFloatGroups: ['room-1'],
-    defaultRoomId: 'room-1',
-  })
-  assert.equal(r1.ok, true)
-  assert.deepEqual(r1.list, [{
-    name: 'Deep Focus',
-    hiddenSections: ['sec-a', 'sec-b'],
-    focusFloatGroups: ['room-1'],
-    defaultRoomId: 'room-1',
-  }])
+  const { SETTING_KEYS, normalizeSettings, SettingsStore } = await import('../lib/components/sidebar-enhance/index.js')
+  assert.equal(SETTING_KEYS.includes('workspace-lenses'), false)
+  assert.equal(SETTING_KEYS.includes('workspace-lens-active'), false)
+  assert.equal(normalizeSettings({ 'workspace-lenses': [] }), null, 'PUT must reject removed workspace-lenses key')
+  assert.equal(normalizeSettings({ 'workspace-lens-active': 'Focus' }), null, 'PUT must reject removed workspace-lens-active key')
 
-  const r2 = lens.seLensSaveSnapshot(r1.list, 'Ops', {
-    hiddenSections: [],
-    focusFloatGroups: ['room-2'],
-  })
-  assert.equal(r2.ok, true)
-  assert.equal(r2.list.length, 2)
-
-  // Cycle next from Deep Focus -> Ops -> Deep Focus
-  assert.equal(lens.seLensNext(r2.list, 'Deep Focus').name, 'Ops')
-  assert.equal(lens.seLensNext(r2.list, 'Ops').name, 'Deep Focus')
-
-  // Rename active workspace
-  const ren = lens.seLensRename(r2.list, 'Deep Focus', 'Focus Mode', 'Deep Focus')
-  assert.equal(ren.ok, true)
-  assert.equal(ren.activeName, 'Focus Mode')
-  assert.equal(ren.list[0].name, 'Focus Mode')
-
-  // Reject duplicate rename
-  const dup = lens.seLensRename(ren.list, 'Ops', 'Focus Mode', 'Focus Mode')
-  assert.equal(dup.ok, false)
-  assert.equal(dup.reason, 'duplicate-name')
-
-  // Delete active workspace clears activeName
-  const del = lens.seLensDelete(ren.list, 'Focus Mode', 'Focus Mode')
-  assert.equal(del.ok, true)
-  assert.equal(del.activeName, '')
-  assert.equal(del.list.length, 1)
-})
-
-test('workspace-lens: atomic apply updates both hiddenSections and focusFloatGroups and rolls back on failure', async () => {
-  const lens = await lensApi()
-  const list = [{
-    name: 'Dev',
-    hiddenSections: ['sec-1'],
-    focusFloatGroups: ['room-9'],
-    defaultRoomId: 'room-9',
-  }]
-
-  // 1) Happy path: single atomic write + openRoom
-  let state = { hiddenSections: ['sec-0'], focusFloatGroups: ['room-0'], activeName: 'Init' }
-  let writes = 0
-  let opened = null
-  const okRes = lens.seLensApplyAtomic({
-    list,
-    targetName: 'Dev',
-    readCurrent: () => ({ ...state }),
-    writeAtomic: (next) => {
-      writes++
-      state = { ...next }
-      return true
-    },
-    openRoom: (rid) => { opened = rid },
-  })
-  assert.equal(okRes.ok, true)
-  assert.equal(writes, 1)
-  assert.deepEqual(state, { hiddenSections: ['sec-1'], focusFloatGroups: ['room-9'], activeName: 'Dev' })
-  assert.equal(opened, 'room-9')
-
-  // 2) Failure path: write throws on target -> must roll back to previous state and not openRoom
-  let failOpened = null
-  let attempts = 0
-  const failRes = lens.seLensApplyAtomic({
-    list,
-    targetName: 'Dev',
-    readCurrent: () => ({ hiddenSections: ['sec-0'], focusFloatGroups: ['room-0'], activeName: 'Init' }),
-    writeAtomic: (next) => {
-      attempts++
-      if (attempts === 1) throw new Error('disk full')
-      state = { ...next }
-      return true
-    },
-    openRoom: (rid) => { failOpened = rid },
-  })
-  assert.equal(failRes.ok, false)
-  assert.equal(failRes.reason, 'write-failed')
-  assert.equal(failRes.rolledBack, true)
-  assert.deepEqual(state, { hiddenSections: ['sec-0'], focusFloatGroups: ['room-0'], activeName: 'Init' })
-  assert.equal(failOpened, null)
-})
-
-test('workspace-lens: backend normalizeSettings validates workspace-lenses and rejects malformed entries', async () => {
-  const { normalizeSettings } = await import('../lib/components/sidebar-enhance/index.js')
-  const valid = normalizeSettings({
-    'workspace-lens-active': 'Focus',
-    'workspace-lenses': [
-      { name: 'Focus', hiddenSections: ['sec-1'], focusFloatGroups: ['room-1'], defaultRoomId: 'room-1' },
-    ],
-  })
-  assert.deepEqual(valid, {
-    'workspace-lens-active': 'Focus',
-    'workspace-lenses': [
-      { name: 'Focus', hiddenSections: ['sec-1'], focusFloatGroups: ['room-1'], defaultRoomId: 'room-1' },
-    ],
-  })
-  const invalid = normalizeSettings({
-    'workspace-lenses': [{ name: '', hiddenSections: [], focusFloatGroups: [] }],
-  })
-  assert.equal(invalid, null)
-})
-
-test('workspace-lens: settings CAS route persists presets and server adopt notifies settings UI', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'dsbot-lens-sync-test-'))
+  // Existing settings.json on disk with stale workspace-lens keys must keep valid settings intact on load.
+  const directory = await mkdtemp(join(tmpdir(), 'dsbot-lens-removed-test-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
-  const dataPath = join(directory, 'section-colors.json')
   const settingsPath = join(directory, 'settings.json')
-  const registrations = []
-  const ctx = {
-    effect(effect) { return effect() },
-    connection: { fetch: { register(route) { registrations.push(route); return () => {} } } },
-  }
-  apply(ctx, { dataPath, settingsPath })
-  const handler = registrations[1].fetch
-  const settingsUrl = 'http://dsbot.test/api/dsbot-sidebar-enhance/settings'
-  const put = (body) => handler(new Request(settingsUrl, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json', [ACTOR_HEADER]: 'user' },
-    body: JSON.stringify(body),
-  }))
-
-  const saved = await put({
-    rev: 0,
+  await writeFile(settingsPath, JSON.stringify({
+    rev: 4,
     settings: {
-      'workspace-lenses': [
-        { name: 'Focus', hiddenSections: ['sec-1'], focusFloatGroups: ['room-1'], defaultRoomId: 'room-1' },
-      ],
-      'workspace-lens-active': 'Focus',
+      'focus-float-enabled': true,
+      'menu-sec-cap': 7,
+      'workspace-lenses': [{ name: 'Old', hiddenSections: [], focusFloatGroups: [] }],
+      'workspace-lens-active': 'Old',
     },
-  })
-  assert.equal(saved.status, 200)
-  const fetched = await (await handler(new Request(settingsUrl))).json()
-  assert.equal(fetched.rev, 1)
-  assert.equal(fetched.settings['workspace-lens-active'], 'Focus')
-  assert.equal(fetched.settings['workspace-lenses'].length, 1)
-
-  // Client settings-sync: empty active lens stays stable and seSettingReReadAll notifies Settings UI.
-  const syncSrc = await readFile(new URL('../src/client/sidebar-enhance/71-settings-sync.js', import.meta.url), 'utf8')
-  const store = new Map([['dsh-sidebar-enhance:workspace-lens-active', '']])
-  let lensNotified = 0
-  let lensSynced = 0
-  const env = new Function('window', 'setTimeout', 'syncWorkspaceLens', 'seLensNotifyChange', `${syncSrc}
-    return { seSettingParseLocal, seSettingServerAdopt, seSettingReReadAll }
-  `)(
-    {
-      localStorage: {
-        getItem: k => (store.has(k) ? store.get(k) : null),
-        setItem: (k, v) => { store.set(k, String(v)) },
-      },
-      dispatchEvent: () => {},
-    },
-    () => {},
-    () => { lensSynced++ },
-    () => { lensNotified++ },
-  )
-  assert.equal(env.seSettingParseLocal('dsh-sidebar-enhance:workspace-lens-active'), '')
-  assert.equal(env.seSettingServerAdopt({ 'workspace-lens-active': '' }), false)
-  env.seSettingReReadAll()
-  assert.equal(lensSynced, 1)
-  assert.equal(lensNotified, 1)
+  }), 'utf8')
+  const store = new SettingsStore(settingsPath)
+  const loaded = await store.load()
+  assert.equal(loaded.rev, 4)
+  assert.deepEqual(loaded.settings, { 'focus-float-enabled': true, 'menu-sec-cap': 7 })
 })
 
 async function curtainCoreApi() {
@@ -2976,13 +2820,15 @@ test('menu-flyout-peek: DOM flyout, read-only Room Peek, mark-read, and zero-tra
   menu.appendChild(nativeBtn)
   h.doc.body.appendChild(menu)
 
-  // 1) Sync flyout on room menu -> zero rows added to .bt-menu; flyout mounted on body with 3 icon buttons
+  // 1) Sync flyout on room menu -> zero rows added to .bt-menu; flyout renders ONLY the single peek icon
   h.env.seMenuFlyoutSync(menu)
   assert.equal(menu.children.length, 1, 'flyout must NOT add rows inside .bt-menu')
   const flyout = h.doc.querySelector('[data-se-menu-flyout]')
   assert.ok(flyout, 'flyout must mount on document.body')
   const btns = flyout.querySelectorAll('button')
-  assert.deepEqual(btns.map(b => b.getAttribute('data-se-flyout-act')), ['peek', 'mark-read', 'focus-float'])
+  assert.deepEqual(btns.map(b => b.getAttribute('data-se-flyout-act')), ['peek'])
+  assert.equal(flyout.querySelector('[data-se-flyout-act="mark-read"]'), null)
+  assert.equal(flyout.querySelector('[data-se-flyout-act="focus-float"]'), null)
 
   // 2) Click Peek icon -> read-only fetch room-chat + thumbnail, zero session switch, scrollTop preserved
   const peekBtn = btns[0]
@@ -3033,7 +2879,7 @@ test('menu-flyout-peek: DOM flyout, read-only Room Peek, mark-read, and zero-tra
   assert.equal(h.doc.querySelector('[data-se-peek-card]'), null, 'dispose must remove peek card')
 })
 
-test('menu-flyout-peek: bot DM, section bulk mark-read/focus, outside-click cleanup, and in-flight abort', async () => {
+test('menu-flyout-peek: bot DM, section peek-only flyout, outside-click cleanup, and in-flight abort', async () => {
   const clearUnreadCalls = []
   const actions = {
     openSession: () => { throw new Error('openSession must never be called by flyout or peek') },
@@ -3092,10 +2938,10 @@ test('menu-flyout-peek: bot DM, section bulk mark-read/focus, outside-click clea
   menu.className = 'bt-menu'
   h.doc.body.appendChild(menu)
 
-  // 1) Bot DM menu gets 2 icons (peek + mark-read, no focus-float) and peeks via /api/bot chat
+  // 1) Bot DM menu gets ONLY the peek icon and peeks via /api/bot chat
   h.env.seMenuFlyoutSync(menu)
   const botBtns = h.doc.querySelector('[data-se-menu-flyout]').querySelectorAll('button')
-  assert.deepEqual(botBtns.map(b => b.getAttribute('data-se-flyout-act')), ['peek', 'mark-read'])
+  assert.deepEqual(botBtns.map(b => b.getAttribute('data-se-flyout-act')), ['peek'])
   botBtns[0].dispatchEvent({ type: 'click', bubbles: true })
   await new Promise(r => setTimeout(r, 15))
   assert.ok(h.state.fetchCalls.some(c => c.body.endpoint === 'chat' && c.body.payload.botId === 'bot-dm'))
@@ -3108,25 +2954,24 @@ test('menu-flyout-peek: bot DM, section bulk mark-read/focus, outside-click clea
   assert.equal(h.doc.querySelector('[data-se-menu-flyout]'), null)
   assert.equal(h.doc.querySelector('[data-se-peek-card]'), null)
 
-  // 3) Section menu: peek targets first unread room (room-2), outside click aborts in-flight fetch
+  // 3) Section menu: flyout renders ONLY peek (zero mark-read / focus-float), targets first unread room, outside click aborts in-flight fetch
   activeTruth = { roster, actions, sectionId: 'sec-a', kind: 'section', id: 'sec-a' }
   h.env.seMenuFlyoutSync(menu)
-  const secBtns = h.doc.querySelector('[data-se-menu-flyout]').querySelectorAll('button')
-  assert.deepEqual(secBtns.map(b => b.getAttribute('data-se-flyout-act')), ['peek', 'mark-read', 'focus-float'])
+  const secFlyout = h.doc.querySelector('[data-se-menu-flyout]')
+  const secBtns = secFlyout.querySelectorAll('button')
+  assert.deepEqual(secBtns.map(b => b.getAttribute('data-se-flyout-act')), ['peek'])
+  assert.equal(secFlyout.querySelector('[data-se-flyout-act="mark-read"]'), null)
+  assert.equal(secFlyout.querySelector('[data-se-flyout-act="focus-float"]'), null)
   secBtns[0].dispatchEvent({ type: 'click', bubbles: true })
   assert.ok(h.state.fetchCalls.some(c => c.body.endpoint === 'room-chat' && c.body.payload.roomId === 'room-2'))
   h.doc.dispatchEvent({ type: 'pointerdown', target: blank })
   assert.ok(h.state.abortedSignals >= 1, 'closing peek while in-flight must abort fetch')
   if (pendingResolve) pendingResolve({ ok: true, status: 200, text: async () => '{"ok":true,"value":{"items":[]}}' })
 
-  // 4) Section mark-read clears unread across all section members; focus-float extracts section rooms
+  // 4) Empty section with no members does not mount an empty flyout
+  activeTruth = { roster, actions, sectionId: 'sec-empty', kind: 'section', id: 'sec-empty' }
   h.env.seMenuFlyoutSync(menu)
-  h.doc.querySelector('[data-se-flyout-act="mark-read"]').dispatchEvent({ type: 'click', bubbles: true })
-  assert.ok(clearUnreadCalls.includes('room-1') && clearUnreadCalls.includes('room-2') && clearUnreadCalls.includes('bot-dm'))
-
-  h.env.seMenuFlyoutSync(menu)
-  h.doc.querySelector('[data-se-flyout-act="focus-float"]').dispatchEvent({ type: 'click', bubbles: true })
-  assert.ok(h.state.focusRooms.has('room-1') && h.state.focusRooms.has('room-2'))
+  assert.equal(h.doc.querySelector('[data-se-menu-flyout]'), null)
 
   // 5) recIsOwnMutation recognizes flyout and peek attributes
   assert.ok(h.headerSrc.includes('SE_MENU_FLYOUT_ATTR') && h.headerSrc.includes('SE_PEEK_CARD_ATTR'))

@@ -1,6 +1,6 @@
 // @segment: menu-flyout-peek
-/* ---- Menu Top-Right Icon-Only Flyout + Room Peek (UX-3) ------------------
- * Anchors a compact icon-only action toolbar at the top-right corner of the
+/* ---- Menu Top-Right Peek Flyout + Room Peek (UX-3) -----------------------
+ * Anchors a compact single-icon Peek trigger at the top-right corner of the
  * host sidebar context menu (.bt-menu) for rooms, bots, and sections without
  * adding rows or height to .bt-menu. Clicking the Peek icon opens a read-only
  * floating preview card showing the latest 2-3 substantive messages plus
@@ -416,9 +416,6 @@ function seFlyoutSvg(kind) {
   } else if (kind === "mark-read") {
     svg.appendChild(mk("path", { d: "M1.8 8.4l2.7 2.8L10 5.4" }));
     svg.appendChild(mk("path", { d: "M6.2 8.4l2.7 2.8L14.4 5.4" }));
-  } else if (kind === "focus-float") {
-    svg.appendChild(mk("rect", { x: "2", y: "3", width: "7", height: "10", rx: "1.5" }));
-    svg.appendChild(mk("rect", { x: "10.5", y: "3", width: "3.5", height: "10", rx: "1.5", fill: "currentColor", "fill-opacity": "0.22" }));
   } else if (kind === "close") {
     svg.appendChild(mk("path", { d: "M4 4l8 8M12 4l-8 8" }));
   } else if (kind === "file") {
@@ -519,8 +516,6 @@ function seMenuFlyoutResolveTarget(menu) {
       return false;
     };
 
-    var ffEnabled = typeof seFocusFloatReadEnabled === "function" ? seFocusFloatReadEnabled() : false;
-
     if (kind === "section" || (!kind && truth.sectionId)) {
       var secId = truth.sectionId || truth.id;
       if (!secId) return null;
@@ -530,7 +525,6 @@ function seMenuFlyoutResolveTarget(menu) {
         if (sections[si] && String(sections[si].id) === String(secId)) { sec = sections[si]; break; }
       }
       var members = typeof seMenuSecMembers === "function" ? seMenuSecMembers(roster, secId) : [];
-      var rooms = [];
       var roomIds = Object.create(null);
       if (roster.roomsById) {
         for (var rk in roster.roomsById) {
@@ -541,7 +535,6 @@ function seMenuFlyoutResolveTarget(menu) {
           if (roster.rooms[rj] && roster.rooms[rj].id) roomIds[String(roster.rooms[rj].id)] = 1;
         }
       }
-      var secUnread = false;
       var firstUnreadRoom = null;
       var firstUnread = null;
       var firstRoom = null;
@@ -550,11 +543,9 @@ function seMenuFlyoutResolveTarget(menu) {
         var mem = members[mi];
         if (!mem || !mem.id) continue;
         var isRoom = !!roomIds[String(mem.id)];
-        if (isRoom) rooms.push(mem);
         if (!firstMember) firstMember = { kind: isRoom ? "room" : "bot", entry: mem };
         if (isRoom && !firstRoom) firstRoom = { kind: "room", entry: mem };
         if (hasUnread(mem)) {
-          secUnread = true;
           if (isRoom && !firstUnreadRoom) firstUnreadRoom = { kind: "room", entry: mem };
           if (!firstUnread) firstUnread = { kind: isRoom ? "room" : "bot", entry: mem };
         }
@@ -569,13 +560,6 @@ function seMenuFlyoutResolveTarget(menu) {
         actions: actions,
         roster: roster,
       } : null;
-      var allPinned = false;
-      if (ffEnabled && rooms.length > 0 && typeof seFocusFloatHas === "function") {
-        allPinned = true;
-        for (var pi = 0; pi < rooms.length; pi++) {
-          if (!seFocusFloatHas(rooms[pi].id)) { allPinned = false; break; }
-        }
-      }
       return {
         kind: "section",
         id: String(secId),
@@ -583,12 +567,7 @@ function seMenuFlyoutResolveTarget(menu) {
         title: (sec && sec.name) ? String(sec.name) : String(secId),
         roster: roster,
         actions: actions,
-        unread: secUnread,
-        canFocusFloat: ffEnabled && rooms.length > 0,
-        focusPinned: allPinned,
         peekTarget: peekTarget,
-        sectionMembers: members,
-        sectionRooms: rooms,
       };
     }
 
@@ -612,8 +591,6 @@ function seMenuFlyoutResolveTarget(menu) {
         roster: roster,
         actions: actions,
         unread: rUnread,
-        canFocusFloat: ffEnabled,
-        focusPinned: ffEnabled && typeof seFocusFloatHas === "function" ? seFocusFloatHas(id) : false,
       };
       rTarget.peekTarget = rTarget;
       return rTarget;
@@ -637,8 +614,6 @@ function seMenuFlyoutResolveTarget(menu) {
         roster: roster,
         actions: actions,
         unread: bUnread,
-        canFocusFloat: false,
-        focusPinned: false,
       };
       bTarget.peekTarget = bTarget;
       return bTarget;
@@ -943,10 +918,6 @@ function sePeekOpen(menu, target) {
       markBtn.removeAttribute("data-se-unread");
       markBtn.setAttribute("data-se-done", "true");
       markBtn.disabled = true;
-      if (seFlyoutEl) {
-        var mr = seFlyoutEl.querySelector('[data-se-flyout-act="mark-read"]');
-        if (mr) mr.removeAttribute("data-se-unread");
-      }
     });
     acts.appendChild(markBtn);
 
@@ -1052,7 +1023,7 @@ function seFlyoutPosition() {
       seMenuFlyoutHide();
       return;
     }
-    var btnCount = seFlyoutEl.querySelectorAll("button").length || 2;
+    var btnCount = seFlyoutEl.querySelectorAll("button").length || 1;
     var colW = 36;
     var colH = btnCount * 28 + Math.max(0, btnCount - 1) * 2 + 8;
     var rowW = btnCount * 28 + Math.max(0, btnCount - 1) * 2 + 8;
@@ -1195,7 +1166,7 @@ function seMenuFlyoutBuild(menu, target) {
   wrap.addEventListener("pointerdown", stopHostClose);
   wrap.addEventListener("mousedown", stopHostClose);
 
-  var mkBtn = function (act, iconKind, label, pressed, unread, onClick) {
+  var mkBtn = function (act, iconKind, label, pressed, onClick) {
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "se-menu-flyout-btn";
@@ -1203,7 +1174,6 @@ function seMenuFlyoutBuild(menu, target) {
     btn.setAttribute("title", label);
     btn.setAttribute("aria-label", label);
     if (pressed !== null) btn.setAttribute("aria-pressed", pressed ? "true" : "false");
-    if (unread) btn.setAttribute("data-se-unread", "true");
     btn.appendChild(seFlyoutSvg(iconKind));
     btn.addEventListener("pointerdown", stopHostClose);
     btn.addEventListener("mousedown", stopHostClose);
@@ -1215,58 +1185,13 @@ function seMenuFlyoutBuild(menu, target) {
     return btn;
   };
 
-  // 1) Room/Chat Peek
+  // Room/Chat Peek
   if (target.peekTarget) {
     var peekLabel = target.kind === "section"
       ? (zh ? ("偷看分组动态：" + target.peekTarget.title) : ("Peek: " + target.peekTarget.title))
       : (zh ? "偷看最近消息" : "Peek recent messages");
-    mkBtn("peek", "peek", peekLabel, false, false, function () {
+    mkBtn("peek", "peek", peekLabel, false, function () {
       sePeekOpen(menu, target);
-    });
-  }
-
-  // 2) Mark as Read
-  var readLabel = target.kind === "section"
-    ? (zh ? "整组标为已读" : "Mark section as read")
-    : (zh ? "标为已读" : "Mark as read");
-  mkBtn("mark-read", "mark-read", readLabel, null, !!target.unread, function () {
-    seMenuMarkReadTarget(target);
-    var acts = target.actions;
-    seMenuFlyoutHide();
-    if (typeof seMenuDismiss === "function") seMenuDismiss(menu, acts);
-  });
-
-  // 3) Focus Float Toggle (rooms and sections with rooms)
-  if (target.canFocusFloat) {
-    var ffLabel = target.kind === "section"
-      ? (target.focusPinned
-        ? (zh ? "将本组从 Focus 浮层移回" : "Return section from Focus")
-        : (zh ? "固定本组群聊到 Focus 浮层" : "Pin section to Focus"))
-      : (target.focusPinned
-        ? (zh ? "从 Focus 浮层移回" : "Return from Focus")
-        : (zh ? "固定到 Focus 浮层" : "Pin to Focus"));
-    mkBtn("focus-float", "focus-float", ffLabel, !!target.focusPinned, false, function () {
-      var acts = target.actions;
-      if (target.kind === "section") {
-        var rooms = target.sectionRooms || [];
-        for (var i = 0; i < rooms.length; i++) {
-          if (target.focusPinned) {
-            if (typeof seFocusFloatRestore === "function") seFocusFloatRestore(rooms[i].id);
-          } else {
-            if (typeof seFocusFloatExtract === "function") seFocusFloatExtract(rooms[i].id);
-          }
-        }
-      } else {
-        if (target.focusPinned) {
-          if (typeof seFocusFloatRestore === "function") seFocusFloatRestore(target.id);
-        } else {
-          if (typeof seFocusFloatExtract === "function") seFocusFloatExtract(target.id);
-        }
-      }
-      seMenuFlyoutHide();
-      if (typeof seMenuDismiss === "function") seMenuDismiss(menu, acts);
-      try { if (typeof syncFocusFloat === "function") syncFocusFloat(); } catch (e1) {}
-      try { if (typeof syncPills === "function") syncPills(); } catch (e2) {}
     });
   }
 
@@ -1276,13 +1201,11 @@ function seMenuFlyoutBuild(menu, target) {
 function seMenuFlyoutSync(menu) {
   try {
     var target = seMenuFlyoutResolveTarget(menu);
-    if (!target) {
+    if (!target || !target.peekTarget) {
       seMenuFlyoutHide();
       return false;
     }
-    var sig = target.kind + "|" + target.id + "|" + (target.unread ? "1" : "0") + "|" +
-      (target.canFocusFloat ? "1" : "0") + "|" + (target.focusPinned ? "1" : "0") + "|" +
-      (target.peekTarget ? target.peekTarget.id : "");
+    var sig = target.kind + "|" + target.id + "|" + target.peekTarget.id;
 
     if (seFlyoutEl && seFlyoutEl.isConnected && seFlyoutMenu === menu && seFlyoutEl.__seFlyoutSig === sig) {
       seFlyoutTarget = target;
