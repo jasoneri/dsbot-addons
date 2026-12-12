@@ -47,10 +47,15 @@ function seSettingParseLocal(key) {
       serverKey === "rank-enabled") {
     return raw !== "0";
   }
-  if (serverKey === "focus-float-y" || serverKey === "focus-float-height" ||
-      serverKey === "menu-sec-cap") {
+  if (serverKey === "focus-float-y" || serverKey === "focus-float-height") {
     var n = Math.round(Number(raw));
-    return isFinite(n) ? n : null;
+    if (!isFinite(n)) return null;
+    return n < 10 ? 10 : (n > 90 ? 90 : n);
+  }
+  if (serverKey === "menu-sec-cap") {
+    var c = Math.round(Number(raw));
+    if (!isFinite(c)) return null;
+    return c < 4 ? 4 : (c > 10 ? 10 : c);
   }
   try {
     var arr = JSON.parse(raw);
@@ -154,7 +159,7 @@ function seSettingMigrateLocal(serverSettings) {
     if (Object.prototype.hasOwnProperty.call(serverSettings, SE_SETTINGS_KEYS[key])) continue;
     var localValue = seSettingParseLocal(key);
     if (localValue === null) continue;
-    seSettingServerPush(key, localValue);
+    seSettingPush(key, localValue);
   }
 }
 
