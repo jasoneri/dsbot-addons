@@ -3685,3 +3685,77 @@ test('ambient-drop: ignores non-target drags, respects Focus Float vertical drag
 
   h.env.seAmbientDropDispose()
 })
+
+test('settings-sync: seSettingMigrateLocal pushes server schema keys accepted by host PUT', async t => {
+  const syncSrc = await readFile(new URL('../src/client/sidebar-enhance/71-settings-sync.js', import.meta.url), 'utf8')
+  const dir = await mkdtemp(join(tmpdir(), 'se-migrate-sync-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dataPath = join(dir, 'section-colors.json')
+  const settingsPath = join(dir, 'settings.json')
+  const registrations = []
+  const ctx = {
+    effect(fn) { return fn() },
+    connection: { fetch: { register(r) { registrations.push(r); return () => {} } } },
+  }
+  apply(ctx, { dataPath, settingsPath })
+  const handler = registrations[1].fetch
+  const statuses = []
+  const localMap = new Map([
+    ['dsh-sidebar-enhance:focus-float-enabled', '1'],
+    ['dsh-sidebar-enhance:focus-float-y', '200'],
+    ['dsh-sidebar-enhance:focus-float-height', '70'],
+    ['dsh-sidebar-enhance:suppress-collapsed-unread', '0'],
+    ['dsh-sidebar-enhance:menu-sec-cap', '4'],
+    ['dsh-sidebar-rank:enabled', '1'],
+    ['dsh-sidebar-enhance:collapse-curtain-enabled', '0'],
+  ])
+  const win = {
+    localStorage: {
+      getItem: k => (localMap.has(k) ? localMap.get(k) : null),
+      setItem: (k, v) => { localMap.set(k, String(v)) },
+    },
+    dispatchEvent() {},
+  }
+  const fetchMock = async (url, opts = {}) => {
+    const req = new Request(`http://dsbot.test${url}`, opts)
+    const res = await handler(req)
+    statuses.push({ method: opts.method || 'GET', status: res.status })
+    return res
+  }
+  const api = new Function(
+    'window',
+    'fetch',
+    'AbortController',
+    'CustomEvent',
+    'setTimeout',
+    'clearTimeout',
+    `${syncSrc}\nreturn { seSettingServerLoad, waitPush: () => seSettingPushChain };`,
+  )(win, fetchMock, AbortController, function CustomEvent(type, init) { this.type = type; this.detail = init?.detail }, () => 0, () => {})
+
+  const loaded = await api.seSettingServerLoad()
+  assert.equal(loaded, true)
+  await api.waitPush()
+
+  const puts = statuses.filter(s => s.method === 'PUT')
+  assert.equal(puts.length, 7, `expected 7 migration PUTs, got ${puts.length}`)
+  assert.deepEqual(puts.filter(s => s.status !== 200), [], `all migration PUTs must return 200, got ${JSON.stringify(puts)}`)
+
+  const finalGet = await (await handler(new Request('http://dsbot.test/api/dsbot-sidebar-enhance/settings'))).json()
+  assert.equal(finalGet.ok, true)
+  assert.deepEqual(finalGet.settings, {
+    'focus-float-enabled': true,
+    'focus-float-y': 90,
+    'focus-float-height': 70,
+    'suppress-collapsed-unread': false,
+    'menu-sec-cap': 4,
+    'rank-enabled': true,
+    'collapse-curtain-enabled': false,
+  })
+
+  // Second load must be a no-op (zero extra migration PUTs once persisted).
+  const beforeSecond = statuses.length
+  assert.equal(await api.seSettingServerLoad(), true)
+  await api.waitPush()
+  const secondPuts = statuses.slice(beforeSecond).filter(s => s.method === 'PUT')
+  assert.equal(secondPuts.length, 0, 'second load after migration must send 0 PUTs')
+})
